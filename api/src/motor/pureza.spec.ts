@@ -30,5 +30,8 @@ function importsProibidos(): string[] {
 }
 
 describe('pureza do motor', () => {
-  it('motor não depende de infraestrutura', () => expect(importsProibidos()).toEqual([]));
+  it('motor não depende de infraestrutura', () => {
+    expect(arquivosDoMotor(__dirname).length).toBeGreaterThan(0);
+    expect(importsProibidos()).toEqual([]);
+  });
 });

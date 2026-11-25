@@ -16,8 +16,9 @@ export function h(hora: string): Instante {
   return t;
 }
 
-/** 'HH:MM:SS' em −03:00; '…' para ±Infinity. */
+/** 'HH:MM:SS' em −03:00; '…' para ±Infinity; 'NaN' para NaN (erro visível). */
 export function hms(t: Instante): string {
+  if (Number.isNaN(t)) return 'NaN';
   if (!Number.isFinite(t)) return '…';
   return new Date(t - DESLOCAMENTO_MS).toISOString().slice(11, 19);
 }
