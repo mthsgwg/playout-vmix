@@ -235,4 +235,60 @@ describe('linhaDoTempo — lives SRT', () => {
       '11:30:00-… redeMinas',
     ]);
   });
+
+  describe('bordas', () => {
+    it('sinal exatamente no início conta como presente', () => {
+      const l = linhaDoTempo(grade([L()]), [sinal('SRT-1', true, '10:00')], T);
+      expect(faixas(l.segmentos)).toEqual(['…-10:00:00 redeMinas', '10:00:00-11:00:00 live L', '11:00:00-… redeMinas']);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:00'), desfecho: 'limite' });
+    });
+
+    it('queda cuja espera passa do fixo: encerrada no fixo, sem invadir', () => {
+      const l = linhaDoTempo(
+        grade([L(), gravado('C', 30, '11:00')]),
+        [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:59:30')],
+        T,
+      );
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:59:33 live L',
+        '10:59:33-11:00:00 contingencia L',
+        '11:00:00-11:30:00 gravado C',
+        '11:30:00-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ fim: h('11:00'), desfecho: 'encerrada' });
+    });
+
+    it('queda nos últimos 3 s: a live sai no limite (R5)', () => {
+      const l = linhaDoTempo(grade([L()]), [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:59:58')], T);
+      expect(faixas(l.segmentos)).toEqual(['…-10:00:00 redeMinas', '10:00:00-11:00:00 live L', '11:00:00-… redeMinas']);
+      expect(l.janelas[0]).toMatchObject({ fim: h('11:00'), desfecho: 'encerrada' });
+    });
+
+    it('reserva imediata que falhou antes do início: contingência só dentro da janela', () => {
+      // Com reservaAposMs > 0 a contingência inicial cobre o trecho e a fusão esconderia o erro.
+      const l = linhaDoTempo(
+        grade([L('11:00', { reserva: reserva('R', 40) })]),
+        [falha('L', 'reserva', '09:58')],
+        { ...T, reservaAposMs: 0 },
+      );
+      expect(faixas(l.segmentos)).toEqual(['…-10:00:00 redeMinas', '10:00:00-11:00:00 contingencia L', '11:00:00-… redeMinas']);
+      expect(l.janelas[0].desfecho).toBe('semSinal');
+    });
+
+    it('volta exatamente 60 s depois da queda já não conta: encerrada', () => {
+      const l = linhaDoTempo(
+        grade([L()]),
+        [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:30'), sinal('SRT-1', true, '10:31')],
+        T,
+      );
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:30:03 live L',
+        '10:30:03-10:31:00 contingencia L',
+        '10:31:00-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ fim: h('10:31'), desfecho: 'encerrada' });
+    });
+  });
 });
