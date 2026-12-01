@@ -26,6 +26,11 @@ describe('Motor', () => {
   it('grade inválida não constrói', () =>
     expect(() => new Motor(grade([gravado('A', 30)]), portas())).toThrow('grade inválida: primeiroNaoFixo'));
 
+  it('grade com id repetido não constrói (o ar ficaria preso no primeiro arquivo)', () =>
+    expect(() => new Motor(grade([gravado('X', 30, '10:00'), gravado('X', 30)]), portas())).toThrow(
+      'grade inválida: idDuplicado',
+    ));
+
   it('observarSinal ignora repetição', () => {
     const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
     motor.observarSinal('SRT-1', true, h('09:59'));

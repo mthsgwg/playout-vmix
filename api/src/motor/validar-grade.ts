@@ -1,19 +1,55 @@
-import { GradeDoDia } from './tipos';
+import { AcaoGc, GradeDoDia, Item } from './tipos';
 
 export type Problema =
   | { tipo: 'gradeVazia' }
-  | { tipo: 'primeiroNaoFixo' | 'fixosForaDeOrdem' | 'limiteInvalido' | 'duracaoInvalida'; itemId: string };
+  | { tipo: 'dataInvalida' }
+  | {
+      tipo:
+        | 'primeiroNaoFixo'
+        | 'idDuplicado'
+        | 'valorInvalido'
+        | 'fixosForaDeOrdem'
+        | 'limiteInvalido'
+        | 'duracaoInvalida'
+        | 'gcInvalido';
+      itemId: string;
+    };
+
+const FORMATO_DATA = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Instantes e durações do item que precisam ser números finitos. */
+function valoresDoItem(item: Item): number[] {
+  const valores = item.inicio.tipo === 'fixo' ? [item.inicio.horario] : [];
+  if (item.tipo === 'gravado') valores.push(item.arquivo.duracaoMs);
+  else {
+    valores.push(item.limite);
+    if (item.reserva) valores.push(item.reserva.duracaoMs);
+  }
+  return valores;
+}
+
+function gcValido({ deslocamentoMs, duracaoMs }: AcaoGc): boolean {
+  return Number.isFinite(deslocamentoMs) && Number.isFinite(duracaoMs) && deslocamentoMs >= 0 && duracaoMs > 0;
+}
 
 export function validarGrade(grade: GradeDoDia): Problema[] {
-  if (grade.itens.length === 0) return [{ tipo: 'gradeVazia' }];
-
   const problemas: Problema[] = [];
+  if (!FORMATO_DATA.test(grade.data)) problemas.push({ tipo: 'dataInvalida' });
+  if (grade.itens.length === 0) return [...problemas, { tipo: 'gradeVazia' }];
+
+  const ids = new Set<string>();
   let ultimoFixo = -Infinity;
 
   grade.itens.forEach((item, indice) => {
     if (indice === 0 && item.inicio.tipo !== 'fixo') {
       problemas.push({ tipo: 'primeiroNaoFixo', itemId: item.id });
     }
+
+    // O executor e os avisos identificam o item pelo id: um repetido confundiria fonte, carga e GC.
+    if (ids.has(item.id)) problemas.push({ tipo: 'idDuplicado', itemId: item.id });
+    ids.add(item.id);
+
+    if (!valoresDoItem(item).every(Number.isFinite)) problemas.push({ tipo: 'valorInvalido', itemId: item.id });
 
     if (item.inicio.tipo === 'fixo') {
       if (item.inicio.horario <= ultimoFixo) {
@@ -29,6 +65,8 @@ export function validarGrade(grade: GradeDoDia): Problema[] {
     if (item.tipo === 'gravado' && !(item.arquivo.duracaoMs > 0)) {
       problemas.push({ tipo: 'duracaoInvalida', itemId: item.id });
     }
+
+    if (!item.gcs.every(gcValido)) problemas.push({ tipo: 'gcInvalido', itemId: item.id });
   });
 
   return problemas;

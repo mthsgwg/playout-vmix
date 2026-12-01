@@ -1,4 +1,4 @@
-import { gravado, live, grade } from './testes/fabricas';
+import { gravado, live, grade, reserva } from './testes/fabricas';
 import { validarGrade } from './validar-grade';
 
 describe('validarGrade', () => {
@@ -22,4 +22,53 @@ describe('validarGrade', () => {
 
   it('duração positiva', () =>
     expect(validarGrade(grade([gravado('A', 0, '10:00')]))).toEqual([{ tipo: 'duracaoInvalida', itemId: 'A' }]));
+
+  it('id repetido: acusa a segunda ocorrência em diante', () =>
+    expect(
+      validarGrade(grade([gravado('X', 30, '10:00'), gravado('Y', 30), gravado('X', 30), gravado('X', 30)])),
+    ).toEqual([
+      { tipo: 'idDuplicado', itemId: 'X' },
+      { tipo: 'idDuplicado', itemId: 'X' },
+    ]));
+
+  it('valores não finitos: horário fixo, limite, duração do arquivo e da reserva', () => {
+    const horario = gravado('A', 30, undefined, { inicio: { tipo: 'fixo', horario: NaN } });
+    const limite = live('L', 'SRT-1', '11:00', '12:00', { limite: Infinity });
+    const arquivo = gravado('B', 30, undefined, { arquivo: { caminho: 'C:/videos/B.mp4', duracaoMs: Infinity } });
+    const daReserva = live('M', 'SRT-2', '13:00', '14:00', { reserva: { ...reserva('R', 10), duracaoMs: NaN } });
+    expect(validarGrade(grade([horario, limite, arquivo, daReserva]))).toEqual([
+      { tipo: 'valorInvalido', itemId: 'A' },
+      { tipo: 'valorInvalido', itemId: 'L' },
+      { tipo: 'valorInvalido', itemId: 'B' },
+      { tipo: 'valorInvalido', itemId: 'M' },
+    ]);
+  });
+
+  it('data fora do formato AAAA-MM-DD', () => {
+    expect(validarGrade(grade([gravado('A', 30, '10:00')], [], '29/11/2026'))).toEqual([{ tipo: 'dataInvalida' }]);
+    expect(validarGrade(grade([gravado('A', 30, '10:00')], [], '2026-11-29 '))).toEqual([{ tipo: 'dataInvalida' }]);
+    expect(validarGrade(grade([gravado('A', 30, '10:00')], [], '2026-11-29'))).toEqual([]);
+  });
+
+  it('GC inválido: deslocamento negativo, duração não positiva ou valor não finito', () => {
+    const gc = (deslocamentoMs: number, duracaoMs: number) => [
+      { gcPadraoId: 'g', referencia: 'inicio' as const, deslocamentoMs, duracaoMs },
+    ];
+    expect(
+      validarGrade(
+        grade([
+          gravado('A', 30, '10:00', { gcs: gc(0, 1_000) }),
+          gravado('B', 30, undefined, { gcs: gc(-1, 1_000) }),
+          gravado('C', 30, undefined, { gcs: gc(0, 0) }),
+          gravado('D', 30, undefined, { gcs: gc(Infinity, 1_000) }),
+          live('E', 'SRT-1', '12:00', '13:00', { gcs: [...gc(0, 1_000), ...gc(0, NaN), ...gc(-5, -5)] }),
+        ]),
+      ),
+    ).toEqual([
+      { tipo: 'gcInvalido', itemId: 'B' },
+      { tipo: 'gcInvalido', itemId: 'C' },
+      { tipo: 'gcInvalido', itemId: 'D' },
+      { tipo: 'gcInvalido', itemId: 'E' },
+    ]);
+  });
 });
