@@ -217,22 +217,44 @@ describe('Executor', () => {
     expect(outro.ocorrencias.map((o) => o.tipo === 'gcFalhou' && o.itemId)).toEqual(['A', 'B']);
   });
 
-  it('GC que não sai é tentado de novo a cada tick até sair', async () => {
+  it('GC que não sai é tentado de novo a cada 5 s (não a cada tick) até sair; gcPreso uma vez por sequência', async () => {
     const { gc, ocorrencias, aplicar } = montar(grade([G]));
     await aplicar('12:00:05');
     gc.falharGc('gc1');
-    await aplicar('12:00:13');
-    await aplicar('12:00:14');
+    for (const hora of ['12:00:13', '12:00:14', '12:00:17', '12:00:18']) await aplicar(hora);
     gc.normalizarGc('gc1');
-    await aplicar('12:00:15');
-    await aplicar('12:00:16');
+    for (const hora of ['12:00:22', '12:00:23', '12:00:24']) await aplicar(hora);
     expect(gc.chamadas).toEqual([
       '12:00:05 gc entrar gc1',
       '12:00:13 gc sair gc1',
-      '12:00:14 gc sair gc1',
-      '12:00:15 gc sair gc1',
+      '12:00:18 gc sair gc1',
+      '12:00:23 gc sair gc1',
     ]);
-    expect(ocorrencias).toEqual([]);
+    expect(ocorrencias).toEqual([{ tipo: 'gcPreso', gcPadraoId: 'gc1', em: h('12:00:13') }]);
+  });
+
+  it('ordem do tick: arquivo do segmento atual, corte, demais cargas, descarga (I4)', async () => {
+    // A 10:00–10:30, B 10:30–10:32, C 10:32–11:02: às 10:30 a carga de C não atrasa o corte para B.
+    const g = grade([gravado('A', 30, '10:00'), gravado('B', 2), gravado('C', 30)]);
+    const { vmix, aplicar } = montar(g);
+    for (const hora of ['09:58', '10:00', '10:28', '10:30']) await aplicar(hora);
+    expect(vmix.chamadas).toEqual([
+      '09:58:00 carregar A:item C:/videos/A.mp4',
+      '10:00:00 noAr carregado:A:item corte pos:0',
+      '10:28:00 carregar B:item C:/videos/B.mp4',
+      '10:30:00 noAr carregado:B:item corte pos:0',
+      '10:30:00 carregar C:item C:/videos/C.mp4',
+      '10:30:00 descarregar A:item',
+    ]);
+
+    // Serviço que (re)começa às 10:30 sem nada carregado: só o arquivo de B vem antes do corte.
+    const novo = montar(g);
+    await novo.aplicar('10:30');
+    expect(novo.vmix.chamadas).toEqual([
+      '10:30:00 carregar B:item C:/videos/B.mp4',
+      '10:30:00 noAr carregado:B:item corte pos:0',
+      '10:30:00 carregar C:item C:/videos/C.mp4',
+    ]);
   });
 
   it('gravação pela diferença', async () => {

@@ -242,6 +242,17 @@ describe('Avisador', () => {
     ]);
   });
 
+  it('GC que não saiu do ar (I4)', () => {
+    const g = grade([gravado('A', 30, '10:00')]);
+    const l = linhaDoTempo(g, [], T);
+    const em = h('10:10');
+    const a = new Avisador(g, T);
+    expect(a.avaliar(l, [], em, [{ tipo: 'gcPreso', gcPadraoId: 'G1', em }])).toEqual([
+      { chave: `gcPreso:G1:${h('10:00')}`, em, texto: '10h10 — GC G1 não saiu do ar (NTV-GC sem resposta) → A no ar' },
+    ]);
+    expect(a.avaliar(l, [], h('10:11'), [{ tipo: 'gcPreso', gcPadraoId: 'G1', em: h('10:11') }])).toEqual([]);
+  });
+
   it('fonte fixa e tela que falham: nada confirmado no ar (C1)', () => {
     const g = grade([gravado('A', 30, '10:00')]);
     const l = linhaDoTempo(g, [], T);

@@ -4,6 +4,7 @@ import { Fato, Fonte, Instante, Segmento, Tempos, Transicao } from './tipos';
 
 export type Ocorrencia =
   | { tipo: 'gcFalhou'; gcPadraoId: string; itemId: string | null; em: Instante }
+  | { tipo: 'gcPreso'; gcPadraoId: string; em: Instante }
   | { tipo: 'fonteFixaFalhou'; papel: 'redeMinas' | 'contingencia'; telaNoAr: boolean; em: Instante }
   | { tipo: 'liveFalhou'; input: string; em: Instante }
   | { tipo: 'gravacaoFalhou'; em: Instante };
@@ -81,6 +82,8 @@ export class Executor {
   private readonly cargasFalhas = new Set<string>();
   private readonly gcsNoAr = new Set<string>();
   private readonly gcsFalhos = new Set<string>();
+  /** GCs cuja saída falhou → instante da última tentativa (`gcPreso` sai uma vez por sequência de falhas). */
+  private readonly gcsPresos = new Map<string, Instante>();
   private gravando = false;
 
   constructor(
@@ -111,12 +114,25 @@ export class Executor {
     const resultado: ResultadoAplicacao = { fatos: [], ocorrencias: [] };
     if (this._manual) return resultado;
 
-    await this.preCarregar(desejado.preCarregar, agora, resultado);
+    // O corte vem logo depois do arquivo que ele usa: nenhuma outra chamada (carga, GC) o atrasa.
+    await this.carregarArquivoDoSegmento(desejado.segmento, agora, resultado);
     await this.aplicarFonte(desejado.segmento, agora, resultado);
+    await this.preCarregar(desejado.preCarregar, agora, resultado);
     await this.descarregarSobras(desejado.preCarregar);
     await this.aplicarGcs(desejado, agora, resultado);
     await this.aplicarGravacao(desejado.gravando, agora, resultado);
     return resultado;
+  }
+
+  /** Só o arquivo (gravado ou reserva) do segmento atual, se ainda não carregado nem falho. */
+  private async carregarArquivoDoSegmento(
+    segmento: Segmento,
+    agora: Instante,
+    resultado: ResultadoAplicacao,
+  ): Promise<void> {
+    const fonte = segmento.fonte;
+    if (!ehArquivo(fonte)) return;
+    await this.preCarregar([{ chave: chaveDoArquivo(fonte), caminho: fonte.caminho }], agora, resultado);
   }
 
   /** Carrega o que falta; uma chave que falhou vira um fato uma vez e nunca é tentada de novo. */
@@ -260,9 +276,10 @@ export class Executor {
   }
 
   /**
-   * GCs pela diferença. Só entram com a fonte própria do item de fato no ar (não sobre a contingência posta
-   * no lugar de um arquivo quase no fim, nem com a troca de fonte falhando). Um GC que falhou ao entrar só é
-   * tentado de novo depois de sair de `desejado.gcs`; um que falhou ao sair é tentado de novo a cada tick.
+   * GCs pela diferença, saídas antes das entradas. Só entram com a fonte própria do item de fato no ar (não
+   * sobre a contingência posta no lugar de um arquivo quase no fim, nem com a troca de fonte falhando). Um GC
+   * que falhou ao entrar só é tentado de novo depois de sair de `desejado.gcs`; um que falhou ao sair é
+   * tentado de novo a cada `retentarGcMs` (não a cada tick, para um NTV-GC fora não segurar todos os ticks).
    */
   private async aplicarGcs(desejado: EstadoDesejado, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
     const desejados = new Set(desejado.gcs);
@@ -272,12 +289,20 @@ export class Executor {
     for (const id of [...this.gcsFalhos]) if (!desejados.has(id)) this.gcsFalhos.delete(id);
 
     for (const id of [...this.gcsNoAr]) {
-      if (queridos.has(id)) continue;
+      if (queridos.has(id)) {
+        this.gcsPresos.delete(id);
+        continue;
+      }
+      const tentativa = this.gcsPresos.get(id);
+      if (tentativa !== undefined && agora - tentativa < this.tempos.retentarGcMs) continue;
       try {
         await this.portas.gc.sair(id);
         this.gcsNoAr.delete(id);
+        this.gcsPresos.delete(id);
       } catch {
-        // Sem ocorrência; o GC continua contado como no ar e a saída é tentada de novo no próximo tick.
+        // O GC continua contado como no ar; a saída é tentada de novo depois do intervalo.
+        if (tentativa === undefined) resultado.ocorrencias.push({ tipo: 'gcPreso', gcPadraoId: id, em: agora });
+        this.gcsPresos.set(id, agora);
       }
     }
 

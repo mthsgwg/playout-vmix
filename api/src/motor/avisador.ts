@@ -212,7 +212,11 @@ export class Avisador {
    * Falhas que podem se repetir ao longo do dia levam o início do segmento atual na chave: dentro do mesmo
    * segmento (ex.: queda total do vMix, uma ocorrência por tick) avisa uma vez; num segmento novo, avisa de novo.
    */
-  private dasOcorrencias({ hora: hh }: Contexto, segmento: Segmento, ocorrencias: readonly Ocorrencia[]): Candidato[] {
+  private dasOcorrencias(
+    { hora: hh, noAr }: Contexto,
+    segmento: Segmento,
+    ocorrencias: readonly Ocorrencia[],
+  ): Candidato[] {
     const trecho = segmento.inicio;
     return ocorrencias.map((o): Candidato => {
       switch (o.tipo) {
@@ -220,6 +224,11 @@ export class Avisador {
           return {
             chave: `gc:${o.gcPadraoId}:${o.itemId ?? ''}`,
             texto: `${hh} — GC ${o.gcPadraoId} não entrou (NTV-GC sem resposta)`,
+          };
+        case 'gcPreso':
+          return {
+            chave: `gcPreso:${o.gcPadraoId}:${trecho}`,
+            texto: `${hh} — GC ${o.gcPadraoId} não saiu do ar (NTV-GC sem resposta) → ${noAr}`,
           };
         case 'fonteFixaFalhou': {
           const fonte = o.papel === 'redeMinas' ? 'Rede Minas' : 'contingência';
