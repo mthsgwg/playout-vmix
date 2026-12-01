@@ -4,7 +4,7 @@ import { Fato, Fonte, Instante, Segmento, Tempos, Transicao } from './tipos';
 
 export type Ocorrencia =
   | { tipo: 'gcFalhou'; gcPadraoId: string; itemId: string | null; em: Instante }
-  | { tipo: 'fonteFixaFalhou'; papel: 'redeMinas' | 'contingencia'; em: Instante }
+  | { tipo: 'fonteFixaFalhou'; papel: 'redeMinas' | 'contingencia'; telaNoAr: boolean; em: Instante }
   | { tipo: 'liveFalhou'; input: string; em: Instante }
   | { tipo: 'gravacaoFalhou'; em: Instante };
 
@@ -16,12 +16,17 @@ export interface ResultadoAplicacao {
 /** Até quanto depois do início do segmento a entrada ainda é "natural" (transição do segmento, posição 0). */
 const TOLERANCIA_NATURAL_MS = 2_000;
 const CORTE: Transicao = { tipo: 'corte' };
+const TELA: FonteVmix = { tipo: 'fixo', papel: 'telaSeguranca' };
 
 type FonteArquivo = Extract<Fonte, { tipo: 'gravado' | 'reserva' }>;
 type PapelFixo = 'redeMinas' | 'contingencia';
 
 function ehArquivo(fonte: Fonte): fonte is FonteArquivo {
   return fonte.tipo === 'gravado' || fonte.tipo === 'reserva';
+}
+
+function ehFixa(fonte: Fonte): fonte is Extract<Fonte, { tipo: PapelFixo }> {
+  return fonte.tipo === 'redeMinas' || fonte.tipo === 'contingencia';
 }
 
 function chaveDoArquivo(fonte: FonteArquivo): string {
@@ -66,6 +71,10 @@ export class Executor {
   private forcarReentrada = false;
   /** Inputs SRT numa sequência de falhas de `colocarNoAr` (a ocorrência sai uma vez por sequência). */
   private readonly livesEmFalha = new Set<string>();
+  /** Fontes fixas numa sequência de falhas; a sequência acaba quando algo além da tela entra no ar. */
+  private readonly fixasEmFalha = new Set<PapelFixo>();
+  /** Última tentativa da fonte fixa pedida pela grade (base do intervalo de nova tentativa com a tela no ar). */
+  private fixaTentadaEm = -Infinity;
   /** O que o executor colocou no ar por último com sucesso (inclui contingência e tela de segurança). */
   private noAr: FonteVmix | null = null;
   private readonly carregadas = new Set<string>();
@@ -127,7 +136,7 @@ export class Executor {
   private async aplicarFonte(segmento: Segmento, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
     const fonte = segmento.fonte;
     const pedido = rotulo(fonte);
-    if (pedido === this.aplicada) return;
+    if (pedido === this.aplicada && !this.retentarFixa(fonte, agora)) return;
     // R6: antes da grade, sem nada aplicado ainda (serviço recém-iniciado), a Rede Minas já está no ar e o
     // playout não mexe. Depois da grade ela sempre vai (o serviço pode ter reiniciado no meio do último item),
     // e depois de `retomar()` também (o estado do vMix é desconhecido).
@@ -138,9 +147,10 @@ export class Executor {
     const natural = agora - segmento.inicio < TOLERANCIA_NATURAL_MS;
     const transicao = natural ? segmento.entrada : CORTE;
 
-    if (fonte.tipo === 'redeMinas' || fonte.tipo === 'contingencia') {
-      await this.colocarFixo(fonte.tipo, transicao, agora, resultado);
-      this.marcarAplicada(pedido);
+    if (ehFixa(fonte)) {
+      // Só conta como aplicada com algo seguro no ar (a fixa ou a tela); senão tenta de novo no próximo tick.
+      this.fixaTentadaEm = agora;
+      if (await this.colocarFixo(fonte.tipo, transicao, agora, resultado)) this.marcarAplicada(pedido);
       return;
     }
 
@@ -163,8 +173,7 @@ export class Executor {
 
     // Retomada (não natural) de um arquivo quase no fim: contingência no lugar até o próximo segmento.
     if (!natural && segmento.fim - agora < this.tempos.retomarMinimoRestanteMs) {
-      await this.colocarFixo('contingencia', CORTE, agora, resultado);
-      this.marcarAplicada(pedido);
+      if (await this.colocarFixo('contingencia', CORTE, agora, resultado)) this.marcarAplicada(pedido);
       return;
     }
 
@@ -183,33 +192,56 @@ export class Executor {
     return this.noAr?.tipo === 'fixo' && this.noAr.papel !== 'redeMinas';
   }
 
+  private telaNoAr(): boolean {
+    return this.noAr?.tipo === 'fixo' && this.noAr.papel === 'telaSeguranca';
+  }
+
+  /** A fonte fixa pedida já foi dada como aplicada, mas é a tela que está no ar: tenta de novo a cada intervalo. */
+  private retentarFixa(fonte: Fonte, agora: Instante): boolean {
+    return ehFixa(fonte) && this.telaNoAr() && agora - this.fixaTentadaEm >= this.tempos.retentarFonteFixaMs;
+  }
+
   private marcarAplicada(pedido: string): void {
     this.aplicada = pedido;
     this.forcarReentrada = false;
   }
 
-  /** Input fixo; se falhar, tela de segurança (erro dela ignorado) e ocorrência. Nunca lança. */
+  /**
+   * Input fixo; se falhar, a tela de segurança (sem novo corte se ela já está no ar) e uma ocorrência por
+   * sequência de falhas. Devolve se algo seguro foi ao ar: a fixa ou a tela. Nunca lança.
+   */
   private async colocarFixo(
     papel: PapelFixo,
     transicao: Transicao,
     agora: Instante,
     resultado: ResultadoAplicacao,
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
       await this.colocar({ tipo: 'fixo', papel }, transicao, 0);
+      return true;
     } catch {
-      resultado.ocorrencias.push({ tipo: 'fonteFixaFalhou', papel, em: agora });
-      try {
-        await this.colocar({ tipo: 'fixo', papel: 'telaSeguranca' }, CORTE, 0);
-      } catch {
-        // Sem a última camada não há mais o que fazer; a ocorrência já foi registrada.
+      let telaNoAr = this.telaNoAr();
+      if (!telaNoAr) {
+        try {
+          await this.colocar(TELA, CORTE, 0);
+          telaNoAr = true;
+        } catch {
+          // Sem a última camada nada está confirmado no ar; quem chamou tenta de novo no próximo tick.
+        }
       }
+      if (!this.fixasEmFalha.has(papel)) {
+        this.fixasEmFalha.add(papel);
+        resultado.ocorrencias.push({ tipo: 'fonteFixaFalhou', papel, telaNoAr, em: agora });
+      }
+      return telaNoAr;
     }
   }
 
   private async colocar(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void> {
     await this.portas.vmix.colocarNoAr(fonte, transicao, posicaoMs);
     this.noAr = fonte;
+    // Algo além da tela entrou: acabam as sequências de falha das fontes fixas.
+    if (fonte.tipo !== 'fixo' || fonte.papel !== 'telaSeguranca') this.fixasEmFalha.clear();
   }
 
   /** Descarrega o que não precisa mais estar carregado e não está no ar (erro ignorado). */

@@ -64,6 +64,12 @@ export interface Tempos {
   esperaVoltaMs: number;
   preCarregarMs: number;
   retomarMinimoRestanteMs: number;
+  /** Com a tela de segurança no ar, de quanto em quanto a fonte fixa pedida é tentada de novo. */
+  retentarFonteFixaMs: number;
+  /** Intervalo mínimo entre tentativas de tirar do ar um GC cuja saída falhou. */
+  retentarGcMs: number;
+  /** Por quanto tempo um arquivo já carregado que não entra no ar é tentado de novo antes de dado como falho. */
+  retentarArquivoMs: number;
 }
 
 export const TEMPOS_PADRAO: Tempos = {
@@ -73,6 +79,9 @@ export const TEMPOS_PADRAO: Tempos = {
   esperaVoltaMs: 60_000,
   preCarregarMs: 120_000,
   retomarMinimoRestanteMs: 30_000,
+  retentarFonteFixaMs: 30_000,
+  retentarGcMs: 5_000,
+  retentarArquivoMs: 10_000,
 };
 
 export type Fonte =

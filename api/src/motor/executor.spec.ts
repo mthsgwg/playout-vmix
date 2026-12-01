@@ -107,13 +107,98 @@ describe('Executor', () => {
     await aplicar('10:00');
     await aplicar('10:30');
     expect(vmix.chamadas).toContain('10:30:00 noAr fixo:telaSeguranca corte pos:0');
-    expect(ocorrencias).toEqual([{ tipo: 'fonteFixaFalhou', papel: 'contingencia', em: h('10:30') }]);
+    expect(ocorrencias).toEqual([{ tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: true, em: h('10:30') }]);
 
-    // A contingência pedida conta como aplicada: o tick seguinte não tenta de novo.
+    // A contingência pedida conta como aplicada (a tela está no ar): o tick seguinte não tenta de novo.
     const antes = vmix.chamadas.length;
     await aplicar('10:30:01');
     expect(vmix.chamadas.slice(antes)).toEqual([]);
     expect(ocorrencias).toHaveLength(1);
+  });
+
+  it('contingência e tela que falham: nada conta como aplicado e tudo é tentado de novo no tick seguinte (C1)', async () => {
+    const { vmix, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00'), gravado('B', 30, '11:00')]));
+    await aplicar('10:00');
+    vmix.falharNoAr('fixo:contingencia');
+    vmix.falharNoAr('fixo:telaSeguranca');
+    await aplicar('10:30');
+    await aplicar('10:30:01');
+    vmix.normalizarNoAr('fixo:contingencia');
+    vmix.normalizarNoAr('fixo:telaSeguranca');
+    await aplicar('10:30:02');
+    await aplicar('10:30:03');
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr carregado:A:item corte pos:0',
+      '10:30:00 noAr fixo:contingencia corte pos:0',
+      '10:30:00 noAr fixo:telaSeguranca corte pos:0',
+      '10:30:01 noAr fixo:contingencia corte pos:0',
+      '10:30:01 noAr fixo:telaSeguranca corte pos:0',
+      '10:30:02 noAr fixo:contingencia corte pos:0',
+    ]);
+    // Uma ocorrência por sequência de falhas, dizendo que nem a tela entrou.
+    expect(ocorrencias).toEqual([{ tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: false, em: h('10:30') }]);
+  });
+
+  it('a mesma fonte fixa falhando numa sequência nova (depois de outra fonte entrar) volta a gerar ocorrência', async () => {
+    const { vmix, ocorrencias, aplicar } = montar(
+      grade([gravado('A', 30, '10:00'), gravado('B', 30, '11:00'), gravado('C', 30, '12:00')]),
+    );
+    vmix.falharNoAr('fixo:contingencia');
+    for (const hora of ['10:00', '10:30', '10:30:01', '11:00', '11:30']) await aplicar(hora);
+    expect(ocorrencias).toEqual([
+      { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: true, em: h('10:30') },
+      { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: true, em: h('11:30') },
+    ]);
+  });
+
+  it('live, contingência e tela que falham: tudo tentado de novo a cada tick, ocorrência uma vez (C1)', async () => {
+    const { vmix, ocorrencias, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+      iniciais: [sinal('SRT-1', true, '09:59')],
+    });
+    vmix.falharNoAr('srt:SRT-1');
+    vmix.falharNoAr('fixo:contingencia');
+    vmix.falharNoAr('fixo:telaSeguranca');
+    await aplicar('10:00');
+    await aplicar('10:00:01');
+    vmix.normalizarNoAr('fixo:contingencia');
+    await aplicar('10:00:02');
+    await aplicar('10:00:03');
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr srt:SRT-1 corte pos:0',
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+      '10:00:00 noAr fixo:telaSeguranca corte pos:0',
+      '10:00:01 noAr srt:SRT-1 corte pos:0',
+      '10:00:01 noAr fixo:contingencia corte pos:0',
+      '10:00:01 noAr fixo:telaSeguranca corte pos:0',
+      '10:00:02 noAr srt:SRT-1 corte pos:0',
+      '10:00:02 noAr fixo:contingencia corte pos:0',
+      '10:00:03 noAr srt:SRT-1 corte pos:0',
+    ]);
+    expect(ocorrencias).toEqual([
+      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:00') },
+      { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: false, em: h('10:00') },
+    ]);
+  });
+
+  it('com a tela no ar, a fonte fixa pedida é tentada de novo a cada 30 s até entrar (I1)', async () => {
+    const { vmix, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]));
+    await aplicar('10:00');
+    vmix.falharNoAr('fixo:redeMinas');
+    await aplicar('10:30');
+    await aplicar('10:30:29');
+    await aplicar('10:30:30'); // falha de novo: a tela continua (sem novo corte para ela)
+    vmix.normalizarNoAr('fixo:redeMinas');
+    await aplicar('10:30:59');
+    await aplicar('10:31:00');
+    await aplicar('10:31:30');
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr carregado:A:item corte pos:0',
+      '10:30:00 noAr fixo:redeMinas corte pos:0',
+      '10:30:00 noAr fixo:telaSeguranca corte pos:0',
+      '10:30:30 noAr fixo:redeMinas corte pos:0',
+      '10:31:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(ocorrencias).toEqual([{ tipo: 'fonteFixaFalhou', papel: 'redeMinas', telaNoAr: true, em: h('10:30') }]);
   });
 
   it('GCs pela diferença; GC que falha não é repetido', async () => {
@@ -212,7 +297,7 @@ describe('Executor', () => {
       '10:30:00 noAr fixo:telaSeguranca corte pos:0',
     ]);
     expect(sem.vmix.chamadas.filter((c) => c.includes(' descarregar '))).toEqual([]);
-    expect(sem.ocorrencias).toEqual([{ tipo: 'fonteFixaFalhou', papel: 'redeMinas', em: h('10:30') }]);
+    expect(sem.ocorrencias).toEqual([{ tipo: 'fonteFixaFalhou', papel: 'redeMinas', telaNoAr: false, em: h('10:30') }]);
   });
 
   it('arquivo que falha ao entrar no ar vira um fato só', async () => {
@@ -272,7 +357,7 @@ describe('Executor', () => {
     ]);
     expect(ocorrencias).toEqual([
       { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:00') },
-      { tipo: 'fonteFixaFalhou', papel: 'contingencia', em: h('10:00') },
+      { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: true, em: h('10:00') },
     ]);
   });
 

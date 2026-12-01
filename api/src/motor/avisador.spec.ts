@@ -223,8 +223,8 @@ describe('Avisador', () => {
     const em = h('10:10');
     const ocorrencias: Ocorrencia[] = [
       { tipo: 'gcFalhou', gcPadraoId: 'G1', itemId: 'A', em },
-      { tipo: 'fonteFixaFalhou', papel: 'contingencia', em },
-      { tipo: 'fonteFixaFalhou', papel: 'redeMinas', em },
+      { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: true, em },
+      { tipo: 'fonteFixaFalhou', papel: 'redeMinas', telaNoAr: true, em },
       { tipo: 'liveFalhou', input: 'SRT-1', em },
       { tipo: 'gravacaoFalhou', em },
     ];
@@ -239,6 +239,29 @@ describe('Avisador', () => {
       { chave: `fonteFixa:redeMinas:${seg}`, em, texto: '10h10 — Rede Minas falhou → tela de segurança no ar' },
       { chave: `liveFalhou:SRT-1:${seg}`, em, texto: '10h10 — vMix não colocou SRT-1 no ar' },
       { chave: `gravacao:${seg}`, em, texto: '10h10 — gravação não respondeu' },
+    ]);
+  });
+
+  it('fonte fixa e tela que falham: nada confirmado no ar (C1)', () => {
+    const g = grade([gravado('A', 30, '10:00')]);
+    const l = linhaDoTempo(g, [], T);
+    const em = h('10:10');
+    const seg = h('10:00');
+    const ocorrencias: Ocorrencia[] = [
+      { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: false, em },
+      { tipo: 'fonteFixaFalhou', papel: 'redeMinas', telaNoAr: false, em },
+    ];
+    expect(new Avisador(g, T).avaliar(l, [], em, ocorrencias)).toEqual([
+      {
+        chave: `fonteFixa:contingencia:${seg}`,
+        em,
+        texto: '10h10 — contingência falhou e a tela de segurança também → nada confirmado no ar',
+      },
+      {
+        chave: `fonteFixa:redeMinas:${seg}`,
+        em,
+        texto: '10h10 — Rede Minas falhou e a tela de segurança também → nada confirmado no ar',
+      },
     ]);
   });
 
@@ -282,7 +305,7 @@ describe('Avisador', () => {
     const g = grade([gravado('A', 30, '10:00')]);
     const l = linhaDoTempo(g, [], T);
     const a = new Avisador(g, T);
-    const oc = (em: number): Ocorrencia[] => [{ tipo: 'fonteFixaFalhou', papel: 'redeMinas', em }];
+    const oc = (em: number): Ocorrencia[] => [{ tipo: 'fonteFixaFalhou', papel: 'redeMinas', telaNoAr: false, em }];
     expect(a.avaliar(l, [], h('09:00:00'), oc(h('09:00:00')))).toHaveLength(1);
     expect(a.avaliar(l, [], h('09:00:01'), oc(h('09:00:01')))).toEqual([]);
     expect(a.avaliar(l, [], h('09:00:02'), [...oc(h('09:00:02')), ...oc(h('09:00:02'))])).toEqual([]);

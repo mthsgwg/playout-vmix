@@ -221,11 +221,15 @@ export class Avisador {
             chave: `gc:${o.gcPadraoId}:${o.itemId ?? ''}`,
             texto: `${hh} — GC ${o.gcPadraoId} não entrou (NTV-GC sem resposta)`,
           };
-        case 'fonteFixaFalhou':
+        case 'fonteFixaFalhou': {
+          const fonte = o.papel === 'redeMinas' ? 'Rede Minas' : 'contingência';
           return {
             chave: `fonteFixa:${o.papel}:${trecho}`,
-            texto: `${hh} — ${o.papel === 'redeMinas' ? 'Rede Minas' : 'contingência'} falhou → tela de segurança no ar`,
+            texto: o.telaNoAr
+              ? `${hh} — ${fonte} falhou → tela de segurança no ar`
+              : `${hh} — ${fonte} falhou e a tela de segurança também → nada confirmado no ar`,
           };
+        }
         case 'liveFalhou':
           return { chave: `liveFalhou:${o.input}:${trecho}`, texto: `${hh} — vMix não colocou ${o.input} no ar` };
         case 'gravacaoFalhou':
