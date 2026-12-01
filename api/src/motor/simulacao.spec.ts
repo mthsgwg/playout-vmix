@@ -128,6 +128,96 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
   });
 });
 
+describe('fim de semana simulado com o vMix travando (passos de 250 ms)', () => {
+  it('domingo com vMix travando: corte de arquivo, contingência e tela, e Rede Minas que falham por instantes', async () => {
+    const g = grade([
+      live('L1', 'SRT-1', '10:00', '11:00', { gravar: true }),
+      live('L2', 'SRT-2', '11:00', '12:00', { reserva: reserva('RB', 40) }),
+      programaG(),
+      gravado('H', 30),
+      live('I', 'SRT-1', '13:30', '14:30'),
+    ]);
+    const { vmix, gc, avisos, motor } = montar(g);
+    // (a) o corte para H falha uma vez (um tick); (b) contingência e tela falham por 1 s; (c) a Rede Minas
+    // falha uma vez (um tick).
+    vmix.falharNoArEntre('carregado:H:item', h('12:45'), h('12:45') + 250);
+    vmix.falharNoArEntre('fixo:contingencia', h('13:15'), h('13:15:01'));
+    vmix.falharNoArEntre('fixo:telaSeguranca', h('13:15'), h('13:15:01'));
+    vmix.falharNoArEntre('fixo:redeMinas', h('14:30'), h('14:30') + 250);
+
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('09:55'),
+      ate: h('14:35'),
+      passoMs: 250,
+      sinais: [
+        ['SRT-1', true, '09:59'],
+        ['SRT-1', false, '10:48'],
+        ['SRT-2', true, '11:20'],
+        ['SRT-2', false, '12:10'],
+      ],
+    });
+
+    const contingenciaETela = ['13:15:00 noAr fixo:contingencia corte pos:0', '13:15:00 noAr fixo:telaSeguranca corte pos:0'];
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr srt:SRT-1 corte pos:0',
+      '10:48:03 noAr fixo:contingencia corte pos:0',
+      '11:05:00 noAr carregado:L2:reserva corte pos:0',
+      '11:20:00 noAr srt:SRT-2 corte pos:0',
+      '12:00:00 noAr carregado:G:item corte pos:0',
+      // (a) 12:45:00.000 o corte falha → contingência por baixo; 12:45:00.250 nova tentativa em corte, pos 250
+      '12:45:00 noAr carregado:H:item corte pos:0',
+      '12:45:00 noAr fixo:contingencia corte pos:0',
+      '12:45:00 noAr carregado:H:item corte pos:250',
+      // (b) 13:15:00.000–13:15:00.750: nada seguro entra, tudo tentado de novo a cada tick; 13:15:01 a contingência
+      ...contingenciaETela,
+      ...contingenciaETela,
+      ...contingenciaETela,
+      ...contingenciaETela,
+      '13:15:01 noAr fixo:contingencia corte pos:0',
+      // (c) a Rede Minas falha → tela; a nova tentativa 30 s depois coloca a Rede Minas
+      '14:30:00 noAr fixo:redeMinas corte pos:0',
+      '14:30:00 noAr fixo:telaSeguranca corte pos:0',
+      '14:30:30 noAr fixo:redeMinas corte pos:0',
+    ]);
+    // H continuou no ar (e carregado) até a contingência de fato entrar.
+    expect(vmix.chamadas.filter((c) => c.includes('descarregar H:item'))).toEqual(['13:15:01 descarregar H:item']);
+    expect(gravacao(vmix.chamadas)).toEqual(['10:00:00 gravacao iniciar', '10:49:00 gravacao parar']);
+    expect(gc.chamadas).toEqual([
+      '12:00:05 gc entrar gc1',
+      '12:00:13 gc sair gc1',
+      '12:43:00 gc entrar gc2',
+      '12:43:10 gc sair gc2',
+    ]);
+    expect(motor.fatos().filter((f) => f.tipo === 'arquivoFalhou')).toEqual([]);
+    expect(registroLegivel(motor, h('14:35'))).toEqual([
+      'L1 10:00:00-10:49:00 encerrada',
+      'L2 11:00:00-12:00:00 limite',
+      'G 12:00:00-12:45:00 ok',
+      'H 12:45:00-13:15:00 ok',
+      'I 13:30:00-14:30:00 semSinal',
+    ]);
+    expect(avisos.avisos.map((a) => a.chave)).toEqual([
+      `caiu:L1:${h('10:48:03')}`,
+      'encerrada:L1',
+      'semSinal:L2',
+      'reserva:L2',
+      'chegou:L2',
+      `fonteFixa:contingencia:${h('13:15')}`,
+      'semSinal:I',
+      `fonteFixa:redeMinas:${h('14:30')}`,
+      'resumo:2026-11-29',
+    ]);
+    expect(avisos.avisos.map((a) => a.texto).filter((t) => t.includes('nada confirmado no ar'))).toEqual([
+      '13h15 — contingência falhou e a tela de segurança também → nada confirmado no ar',
+    ]);
+    expect(avisos.avisos.find((a) => a.chave.startsWith('fonteFixa:redeMinas'))?.texto).toBe(
+      '14h30 — Rede Minas falhou → tela de segurança no ar',
+    );
+  });
+});
+
 describe('simulador', () => {
   it('entrega o sinal no primeiro tick em ou depois da hora do roteiro, com o instante do roteiro', async () => {
     const { vmix, gc, motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));

@@ -37,6 +37,7 @@ abstract class PortaFalsa {
 export class VmixFalso extends PortaFalsa implements PortaVmix {
   private readonly caminhosQueFalham = new Set<string>();
   private readonly rotulosQueFalham = new Set<string>();
+  private readonly falhasNoTempo: Array<{ rotulo: string; de: Instante; ate: Instante }> = [];
   private gravacaoFalha = false;
 
   /** `carregar` de `caminho` passa a lançar. */
@@ -47,6 +48,11 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
   /** `colocarNoAr` da fonte com este rótulo (`carregado:<chave>`, `srt:<input>`, `fixo:<papel>`) passa a lançar. */
   falharNoAr(rotulo: string): void {
     this.rotulosQueFalham.add(rotulo);
+  }
+
+  /** `colocarNoAr` da fonte com este rótulo lança enquanto o relógio da porta estiver em `[de, ate)`. */
+  falharNoArEntre(rotulo: string, de: Instante, ate: Instante): void {
+    this.falhasNoTempo.push({ rotulo, de, ate });
   }
 
   /** Desfaz `falharNoAr(rotulo)`. */
@@ -69,9 +75,10 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
 
   colocarNoAr(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void> {
     const rotulo = rotuloVmix(fonte);
+    const falhaNoTempo = this.falhasNoTempo.some((f) => f.rotulo === rotulo && f.de <= this.agora && this.agora < f.ate);
     return this.registrar(
       `noAr ${rotulo} ${descreverTransicao(transicao)} pos:${posicaoMs}`,
-      this.rotulosQueFalham.has(rotulo),
+      this.rotulosQueFalham.has(rotulo) || falhaNoTempo,
     );
   }
 
