@@ -1,0 +1,147 @@
+import { Motor } from './motor';
+import { GradeDoDia, Instante } from './tipos';
+import { gravado, grade, live, programaG, reserva } from './testes/fabricas';
+import { AvisosFalsos, GcFalso, VmixFalso } from './testes/portas-falsas';
+import { simular } from './testes/simulador';
+import { h, hms } from './testes/tempo';
+
+jest.setTimeout(60_000);
+
+function montar(g: GradeDoDia) {
+  const vmix = new VmixFalso();
+  const gc = new GcFalso();
+  const avisos = new AvisosFalsos();
+  const motor = new Motor(g, { vmix, gc, avisos });
+  return { vmix, gc, avisos, motor };
+}
+
+const noAr = (chamadas: string[]) => chamadas.filter((c) => c.includes(' noAr '));
+const gravacao = (chamadas: string[]) => chamadas.filter((c) => c.includes('gravacao'));
+const registroLegivel = (motor: Motor, agora: Instante) =>
+  motor.registro(agora).map((r) => `${r.itemId} ${hms(r.realInicio)}-${hms(r.realFim)} ${r.desfecho}`);
+
+describe('fim de semana simulado (passos de 250 ms)', () => {
+  it('sábado: gravados, arquivo que falha, gravação e gravado cortado pelo fixo', async () => {
+    const sab = (hora: string) => `2026-11-28 ${hora}`;
+    const g = grade(
+      [
+        gravado('A', 50, sab('06:00')),
+        gravado('B', 30),
+        gravado('C', 70, sab('08:00')),
+        gravado('D', 40, sab('09:30'), { gravar: true }),
+        gravado('E', 60),
+        gravado('F', 30, sab('11:00')),
+      ],
+      [],
+      '2026-11-28',
+    );
+    const { vmix, gc, avisos, motor } = montar(g);
+    vmix.falharCarregar('C:/videos/C.mp4');
+
+    await simular({ motor, relogios: [vmix, gc], de: h(sab('05:55')), ate: h(sab('11:35')), passoMs: 250, sinais: [] });
+
+    expect(noAr(vmix.chamadas)).toEqual([
+      '06:00:00 noAr carregado:A:item corte pos:0',
+      '06:50:00 noAr carregado:B:item corte pos:0',
+      '07:20:00 noAr fixo:contingencia corte pos:0',
+      '09:30:00 noAr carregado:D:item corte pos:0',
+      '10:10:00 noAr carregado:E:item corte pos:0',
+      '11:00:00 noAr carregado:F:item corte pos:0',
+      '11:30:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(gravacao(vmix.chamadas)).toEqual(['09:30:00 gravacao iniciar', '10:10:00 gravacao parar']);
+    expect(gc.chamadas).toEqual([]);
+    expect(registroLegivel(motor, h(sab('11:35')))).toEqual([
+      'A 06:00:00-06:50:00 ok',
+      'B 06:50:00-07:20:00 ok',
+      'C 08:00:00-08:00:00 falhou',
+      'D 09:30:00-10:10:00 ok',
+      'E 10:10:00-11:00:00 cortadoPorFixo',
+      'F 11:00:00-11:30:00 ok',
+    ]);
+    expect(avisos.avisos.map((a) => a.texto)).toEqual([
+      '07h58 — arquivo de C falhou → contingência no ar até 09h30 (D)',
+      '11h00 — E foi cortado pelo horário fixo → F no ar',
+      '11h30 — fim da grade de 28/11: 6 itens, 4 ok, 2 com ocorrência',
+    ]);
+  });
+
+  it('domingo: lives seguidas, queda, reserva, live que não chega e GCs', async () => {
+    const g = grade([
+      live('L1', 'SRT-1', '10:00', '11:00', { gravar: true }),
+      live('L2', 'SRT-2', '11:00', '12:00', { reserva: reserva('RB', 40) }),
+      programaG(),
+      gravado('H', 30),
+      live('I', 'SRT-1', '13:30', '14:30'),
+    ]);
+    const { vmix, gc, avisos, motor } = montar(g);
+
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('09:55'),
+      ate: h('14:35'),
+      passoMs: 250,
+      sinais: [
+        ['SRT-1', true, '09:59'],
+        ['SRT-1', false, '10:48'],
+        ['SRT-2', true, '11:20'],
+        ['SRT-2', false, '12:10'],
+      ],
+    });
+
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr srt:SRT-1 corte pos:0',
+      '10:48:03 noAr fixo:contingencia corte pos:0',
+      '11:05:00 noAr carregado:L2:reserva corte pos:0',
+      '11:20:00 noAr srt:SRT-2 corte pos:0',
+      '12:00:00 noAr carregado:G:item corte pos:0',
+      '12:45:00 noAr carregado:H:item corte pos:0',
+      '13:15:00 noAr fixo:contingencia corte pos:0',
+      '14:30:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(gravacao(vmix.chamadas)).toEqual(['10:00:00 gravacao iniciar', '10:49:00 gravacao parar']);
+    expect(vmix.chamadas).toContain('11:03:00 carregar L2:reserva C:/videos/RB.mp4');
+    expect(vmix.chamadas).toContain('11:20:00 descarregar L2:reserva');
+    expect(gc.chamadas).toEqual([
+      '12:00:05 gc entrar gc1',
+      '12:00:13 gc sair gc1',
+      '12:43:00 gc entrar gc2',
+      '12:43:10 gc sair gc2',
+    ]);
+    expect(registroLegivel(motor, h('14:35'))).toEqual([
+      'L1 10:00:00-10:49:00 encerrada',
+      'L2 11:00:00-12:00:00 limite',
+      'G 12:00:00-12:45:00 ok',
+      'H 12:45:00-13:15:00 ok',
+      'I 13:30:00-14:30:00 semSinal',
+    ]);
+    expect(avisos.avisos.map((a) => a.chave)).toEqual([
+      `caiu:L1:${h('10:48:03')}`,
+      'encerrada:L1',
+      'semSinal:L2',
+      'reserva:L2',
+      'semSinal:I',
+      'resumo:2026-11-29',
+    ]);
+  });
+});
+
+describe('simulador', () => {
+  it('entrega o sinal no primeiro tick em ou depois da hora do roteiro, com o instante do roteiro', async () => {
+    const { vmix, gc, motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('09:59'),
+      ate: h('10:02'),
+      passoMs: 60_000,
+      sinais: [['SRT-1', true, '10:00:30']],
+    });
+    expect(motor.fatos()).toEqual([{ tipo: 'sinal', input: 'SRT-1', presente: true, em: h('10:00:30') }]);
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+      '10:01:00 noAr srt:SRT-1 corte pos:0',
+    ]);
+  });
+});

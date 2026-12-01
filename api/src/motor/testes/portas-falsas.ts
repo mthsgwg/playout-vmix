@@ -1,3 +1,5 @@
+import type { Aviso } from '../avisador';
+import type { PortaAvisos } from '../motor';
 import { FonteVmix, PortaGc, PortaVmix, rotuloVmix } from '../portas';
 import { Instante, Transicao } from '../tipos';
 import { hms } from './tempo';
@@ -101,5 +103,20 @@ export class GcFalso extends PortaFalsa implements PortaGc {
 
   sair(gcPadraoId: string): Promise<void> {
     return this.registrar(`gc sair ${gcPadraoId}`, this.idsQueFalham.has(gcPadraoId));
+  }
+}
+
+export class AvisosFalsos implements PortaAvisos {
+  readonly avisos: Aviso[] = [];
+  private envioFalha = false;
+
+  /** `enviar` passa a lançar (o aviso fica registrado em `avisos` mesmo assim). */
+  falharEnvio(): void {
+    this.envioFalha = true;
+  }
+
+  async enviar(aviso: Aviso): Promise<void> {
+    this.avisos.push(aviso);
+    if (this.envioFalha) throw new Error(`falha simulada: aviso ${aviso.chave}`);
   }
 }

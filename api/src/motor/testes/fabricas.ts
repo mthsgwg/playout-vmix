@@ -19,6 +19,19 @@ export function gravado(id: string, duracaoMin: number, fixoEm?: string, extra: 
   };
 }
 
+/**
+ * O programa G das specs (o "G da Tarefa 5"): gravado de 45 min fixo às 12:00, com gc1 (início +5 s, por 8 s)
+ * e gc2 (fim −120 s, por 10 s).
+ */
+export function programaG(): ItemGravado {
+  return gravado('G', 45, '12:00', {
+    gcs: [
+      { gcPadraoId: 'gc1', referencia: 'inicio', deslocamentoMs: 5_000, duracaoMs: 8_000 },
+      { gcPadraoId: 'gc2', referencia: 'fim', deslocamentoMs: 120_000, duracaoMs: 10_000 },
+    ],
+  });
+}
+
 export function live(
   id: string,
   input: string,

@@ -1,0 +1,153 @@
+import { Motor } from './motor';
+import { GradeDoDia } from './tipos';
+import { gravado, grade, live, sinal } from './testes/fabricas';
+import { AvisosFalsos, GcFalso, VmixFalso } from './testes/portas-falsas';
+import { h } from './testes/tempo';
+
+function portas() {
+  return { vmix: new VmixFalso(), gc: new GcFalso(), avisos: new AvisosFalsos() };
+}
+
+/** Motor com portas falsas; `tick(hora)` acerta o relógio das portas antes de cada tick. */
+function montar(g: GradeDoDia) {
+  const p = portas();
+  const motor = new Motor(g, p);
+  const tick = (agora: number) => {
+    p.vmix.agora = agora;
+    p.gc.agora = agora;
+    return motor.tick(agora);
+  };
+  return { ...p, motor, tick };
+}
+
+const noAr = (chamadas: string[]) => chamadas.filter((c) => c.includes(' noAr '));
+
+describe('Motor', () => {
+  it('grade inválida não constrói', () =>
+    expect(() => new Motor(grade([gravado('A', 30)]), portas())).toThrow('grade inválida: primeiroNaoFixo'));
+
+  it('observarSinal ignora repetição', () => {
+    const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    motor.observarSinal('SRT-1', true, h('09:59'));
+    motor.observarSinal('SRT-1', true, h('10:00'));
+    motor.observarSinal('SRT-1', false, h('10:10'));
+    expect(motor.fatos().length).toBe(2);
+    expect(motor.fatos()).toEqual([sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:10')]);
+  });
+
+  it('linha em cache: recalcula só com fato novo', () => {
+    const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    const inicial = motor.linha();
+    expect(motor.linha()).toBe(inicial);
+
+    motor.observarSinal('SRT-1', true, h('10:05'));
+    const comSinal = motor.linha();
+    expect(comSinal).not.toBe(inicial);
+    expect(comSinal.janelas[0].inicioNoAr).toBe(h('10:05'));
+
+    motor.observarSinal('SRT-1', true, h('10:06'));
+    expect(motor.linha()).toBe(comSinal);
+  });
+
+  it('ticks não se sobrepõem (foco de revisão 5)', async () => {
+    const { vmix, motor, tick } = montar(grade([gravado('A', 30, '10:00')]));
+    vmix.atraso(500);
+    const p1 = tick(h('10:00'));
+    const p2 = tick(h('10:00') + 250);
+    await Promise.all([p1, p2]);
+    expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
+    expect(vmix.chamadas).toEqual([
+      '10:00:00 carregar A:item C:/videos/A.mp4',
+      '10:00:00 noAr carregado:A:item corte pos:0',
+    ]);
+
+    // Terminado o tick lento, o seguinte roda normalmente.
+    vmix.atraso(0);
+    await tick(h('10:30'));
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr carregado:A:item corte pos:0',
+      '10:30:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(motor.fatos()).toEqual([]);
+  });
+
+  it('falha do executor vira fato e o aviso já descreve a linha recalculada', async () => {
+    const { vmix, avisos, motor, tick } = montar(
+      grade([gravado('A', 30, '10:00'), gravado('B', 20, '10:40'), gravado('C', 20, '11:30')]),
+    );
+    vmix.falharCarregar('C:/videos/B.mp4');
+    await tick(h('10:38'));
+    expect(motor.fatos()).toEqual([{ tipo: 'arquivoFalhou', itemId: 'B', alvo: 'item', em: h('10:38') }]);
+    // Com a linha anterior à falha, a contingência iria só até 10h40 (B).
+    expect(avisos.avisos.map((a) => a.texto)).toEqual([
+      '10h38 — arquivo de B falhou → contingência no ar até 11h30 (C)',
+    ]);
+  });
+
+  it('ocorrências do executor viram aviso', async () => {
+    const { vmix, avisos, tick } = montar(grade([gravado('A', 30, '10:00', { gravar: true })]));
+    vmix.falharGravacao();
+    await tick(h('10:00'));
+    expect(avisos.avisos).toEqual([
+      { chave: `gravacao:${h('10:00')}`, texto: '10h00 — gravação não respondeu', em: h('10:00') },
+    ]);
+  });
+
+  it('aviso que falha ao enviar não derruba o tick', async () => {
+    const { vmix, avisos, motor, tick } = montar(grade([gravado('A', 30, '10:00')]));
+    vmix.falharCarregar('C:/videos/A.mp4');
+    avisos.falharEnvio();
+    await expect(tick(h('09:58'))).resolves.toBeUndefined();
+    await expect(tick(h('10:00'))).resolves.toBeUndefined();
+    // O segundo tick também avaliou e enviou (o resumo sai quando a grade, só com A que falhou, termina às 10:00).
+    expect(avisos.avisos.map((a) => a.chave)).toEqual(['falhou:A:item', 'resumo:2026-11-29']);
+    expect(motor.fatos()).toHaveLength(1);
+  });
+
+  it('assumir manual para de agir; retomar volta pelo relógio', async () => {
+    const { vmix, motor, tick } = montar(grade([gravado('A', 30, '10:00')]));
+    motor.assumirManual();
+    await tick(h('10:00'));
+    expect(vmix.chamadas).toEqual([]);
+
+    motor.retomar();
+    await tick(h('10:05'));
+    expect(vmix.chamadas).toEqual([
+      '10:05:00 carregar A:item C:/videos/A.mp4',
+      '10:05:00 noAr carregado:A:item corte pos:300000',
+    ]);
+  });
+
+  it('registro: real da linha, previsto do plano nominal, só janelas já terminadas', async () => {
+    const { vmix, motor, tick } = montar(
+      grade([
+        gravado('A', 30, '10:00', { nome: 'Abertura' }),
+        live('L', 'SRT-1', undefined, '11:00', { nome: 'Missa' }),
+      ]),
+    );
+    vmix.falharCarregar('C:/videos/A.mp4');
+    await tick(h('09:58'));
+
+    const a = {
+      itemId: 'A',
+      nome: 'Abertura',
+      previstoInicio: h('10:00'),
+      previstoFim: h('10:30'),
+      realInicio: h('10:00'),
+      realFim: h('10:00'),
+      desfecho: 'falhou',
+    };
+    const l = {
+      itemId: 'L',
+      nome: 'Missa',
+      previstoInicio: h('10:30'),
+      previstoFim: h('11:00'),
+      realInicio: h('10:00'),
+      realFim: h('11:00'),
+      desfecho: 'semSinal',
+    };
+    expect(motor.registro(h('09:59'))).toEqual([]);
+    expect(motor.registro(h('10:59'))).toEqual([a]);
+    expect(motor.registro(h('11:00'))).toEqual([a, l]);
+  });
+});

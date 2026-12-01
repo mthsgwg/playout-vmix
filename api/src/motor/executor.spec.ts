@@ -2,19 +2,13 @@ import { estadoDesejado } from './estado-desejado';
 import { Executor, Ocorrencia } from './executor';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
-import { gravado, grade, live, reserva, sinal } from './testes/fabricas';
+import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
 import { GcFalso, VmixFalso } from './testes/portas-falsas';
 import { h } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
 
-// O "G da Tarefa 5" (estado-desejado.spec.ts).
-const G = gravado('G', 45, '12:00', {
-  gcs: [
-    { gcPadraoId: 'gc1', referencia: 'inicio', deslocamentoMs: 5_000, duracaoMs: 8_000 },
-    { gcPadraoId: 'gc2', referencia: 'fim', deslocamentoMs: 120_000, duracaoMs: 10_000 },
-  ],
-});
+const G = programaG();
 
 /**
  * Executor novo com portas falsas. `aplicar(hora)` faz o que o Motor faz a cada tick: acerta o relógio das

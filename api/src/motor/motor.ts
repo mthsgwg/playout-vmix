@@ -1,0 +1,113 @@
+import { Avisador, Aviso } from './avisador';
+import { planoNominal } from './conflitos';
+import { estadoDesejado } from './estado-desejado';
+import { Executor } from './executor';
+import { linhaDoTempo } from './linha-do-tempo';
+import { Portas } from './portas';
+import { LinhaRegistro, registro as montarRegistro } from './registro';
+import { Fato, GradeDoDia, Instante, Linha, TEMPOS_PADRAO, Tempos } from './tipos';
+import { validarGrade } from './validar-grade';
+
+export interface PortaAvisos {
+  enviar(aviso: Aviso): Promise<void>;
+}
+
+export interface PortasMotor extends Portas {
+  avisos: PortaAvisos;
+}
+
+/**
+ * Orquestra um dia de grade: guarda os fatos observados, projeta a linha do tempo e, a cada tick, aplica nas
+ * portas o que deve estar no ar e envia os avisos da situação. Uma instância por grade do dia.
+ */
+export class Motor {
+  private readonly _fatos: Fato[] = [];
+  /** Último sinal registrado de cada input SRT (para não registrar repetição). */
+  private readonly ultimoSinal = new Map<string, boolean>();
+  /** Linha do tempo com os fatos atuais; `null` depois que um fato novo a invalidou. */
+  private linhaEmCache: Linha | null = null;
+  private readonly nominal: Linha;
+  private readonly executor: Executor;
+  private readonly avisador: Avisador;
+  private tickEmAndamento = false;
+
+  constructor(
+    private readonly grade: GradeDoDia,
+    private readonly portas: PortasMotor,
+    private readonly tempos: Tempos = TEMPOS_PADRAO,
+  ) {
+    const problemas = validarGrade(grade);
+    if (problemas.length > 0) {
+      throw new Error(`grade inválida: ${[...new Set(problemas.map((p) => p.tipo))].join(', ')}`);
+    }
+    this.nominal = planoNominal(grade, tempos);
+    this.executor = new Executor(portas, tempos);
+    this.avisador = new Avisador(grade, tempos);
+  }
+
+  /** Registra o sinal do input como fato, só se mudou em relação ao último registrado desse input. */
+  observarSinal(input: string, presente: boolean, em: Instante): void {
+    if (this.ultimoSinal.get(input) === presente) return;
+    this.ultimoSinal.set(input, presente);
+    this.acrescentar([{ tipo: 'sinal', input, presente, em }]);
+  }
+
+  /**
+   * Um passo do relógio. Se o tick anterior ainda está rodando (vMix lento), retorna sem fazer nada. Os avisos
+   * são avaliados com a linha já recalculada pelos fatos deste tick, para o texto de uma falha descrever o que
+   * entrou no lugar.
+   */
+  async tick(agora: Instante): Promise<void> {
+    if (this.tickEmAndamento) return;
+    this.tickEmAndamento = true;
+    try {
+      const desejado = estadoDesejado(this.grade, this.linha(), agora, this.tempos);
+      const { fatos, ocorrencias } = await this.executor.aplicar(desejado, agora);
+      this.acrescentar(fatos);
+      for (const aviso of this.avisador.avaliar(this.linha(), this._fatos, agora, ocorrencias)) this.enviar(aviso);
+    } finally {
+      this.tickEmAndamento = false;
+    }
+  }
+
+  assumirManual(): void {
+    this.executor.assumirManual();
+  }
+
+  retomar(): void {
+    this.executor.retomar();
+  }
+
+  /** Linha do tempo com os fatos até aqui; recalculada só quando há fato novo. */
+  linha(): Linha {
+    this.linhaEmCache ??= linhaDoTempo(this.grade, this._fatos, this.tempos);
+    return this.linhaEmCache;
+  }
+
+  /** Fatos registrados até aqui (sinais que mudaram e falhas de arquivo), na ordem em que chegaram. */
+  fatos(): readonly Fato[] {
+    return this._fatos;
+  }
+
+  registro(agora: Instante): LinhaRegistro[] {
+    return montarRegistro(this.grade, this.linha(), this.nominal, agora);
+  }
+
+  private acrescentar(fatos: readonly Fato[]): void {
+    if (fatos.length === 0) return;
+    this._fatos.push(...fatos);
+    this.linhaEmCache = null;
+  }
+
+  /**
+   * Entrega o aviso sem esperar: a porta de avisos nunca segura o tick, que comanda o ar. Erro ignorado (rejeição
+   * ou lançado na hora); a fila e as novas tentativas ficam no adaptador (Plano 2).
+   */
+  private enviar(aviso: Aviso): void {
+    try {
+      this.portas.avisos.enviar(aviso).catch(() => undefined);
+    } catch {
+      // Ignorado, como a rejeição.
+    }
+  }
+}
