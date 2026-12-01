@@ -1,0 +1,95 @@
+import { FonteVmix, PortaGc, PortaVmix, rotuloVmix } from '../portas';
+import { Instante, Transicao } from '../tipos';
+import { hms } from './tempo';
+
+function descreverTransicao(transicao: Transicao): string {
+  switch (transicao.tipo) {
+    case 'corte':
+      return 'corte';
+    case 'fade':
+      return `fade:${transicao.duracaoMs}`;
+    case 'stinger':
+      return `stinger:${transicao.numero}`;
+  }
+}
+
+/** Base das portas falsas: relógio controlado pelo teste, registro das chamadas e atraso opcional. */
+abstract class PortaFalsa {
+  agora: Instante = 0;
+  readonly chamadas: string[] = [];
+  private atrasoMs = 0;
+
+  /** Cada chamada passa a demorar `ms` (tempo real) antes de terminar. */
+  atraso(ms: number): void {
+    this.atrasoMs = ms;
+  }
+
+  /** Registra `'HH:MM:SS <chamada>'`, espera o atraso e só então lança, se `falhar`. */
+  protected async registrar(chamada: string, falhar: boolean): Promise<void> {
+    this.chamadas.push(`${hms(this.agora)} ${chamada}`);
+    if (this.atrasoMs > 0) await new Promise((resolve) => setTimeout(resolve, this.atrasoMs));
+    if (falhar) throw new Error(`falha simulada: ${chamada}`);
+  }
+}
+
+export class VmixFalso extends PortaFalsa implements PortaVmix {
+  private readonly caminhosQueFalham = new Set<string>();
+  private readonly rotulosQueFalham = new Set<string>();
+  private gravacaoFalha = false;
+
+  /** `carregar` de `caminho` passa a lançar. */
+  falharCarregar(caminho: string): void {
+    this.caminhosQueFalham.add(caminho);
+  }
+
+  /** `colocarNoAr` da fonte com este rótulo (`carregado:<chave>`, `srt:<input>`, `fixo:<papel>`) passa a lançar. */
+  falharNoAr(rotulo: string): void {
+    this.rotulosQueFalham.add(rotulo);
+  }
+
+  /** `iniciarGravacao` e `pararGravacao` passam a lançar. */
+  falharGravacao(): void {
+    this.gravacaoFalha = true;
+  }
+
+  carregar(chave: string, caminho: string): Promise<void> {
+    return this.registrar(`carregar ${chave} ${caminho}`, this.caminhosQueFalham.has(caminho));
+  }
+
+  descarregar(chave: string): Promise<void> {
+    return this.registrar(`descarregar ${chave}`, false);
+  }
+
+  colocarNoAr(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void> {
+    const rotulo = rotuloVmix(fonte);
+    return this.registrar(
+      `noAr ${rotulo} ${descreverTransicao(transicao)} pos:${posicaoMs}`,
+      this.rotulosQueFalham.has(rotulo),
+    );
+  }
+
+  iniciarGravacao(): Promise<void> {
+    return this.registrar('gravacao iniciar', this.gravacaoFalha);
+  }
+
+  pararGravacao(): Promise<void> {
+    return this.registrar('gravacao parar', this.gravacaoFalha);
+  }
+}
+
+export class GcFalso extends PortaFalsa implements PortaGc {
+  private readonly idsQueFalham = new Set<string>();
+
+  /** `entrar` deste GC padrão passa a lançar. */
+  falharGc(gcPadraoId: string): void {
+    this.idsQueFalham.add(gcPadraoId);
+  }
+
+  entrar(gcPadraoId: string): Promise<void> {
+    return this.registrar(`gc entrar ${gcPadraoId}`, this.idsQueFalham.has(gcPadraoId));
+  }
+
+  sair(gcPadraoId: string): Promise<void> {
+    return this.registrar(`gc sair ${gcPadraoId}`, false);
+  }
+}

@@ -1,0 +1,246 @@
+import { Carga, EstadoDesejado, chaveCarga } from './estado-desejado';
+import { FonteVmix, Portas, rotuloVmix } from './portas';
+import { Fato, Fonte, Instante, Segmento, Tempos, Transicao } from './tipos';
+
+export type Ocorrencia =
+  | { tipo: 'gcFalhou'; gcPadraoId: string; itemId: string | null; em: Instante }
+  | { tipo: 'fonteFixaFalhou'; papel: 'redeMinas' | 'contingencia'; em: Instante }
+  | { tipo: 'liveFalhou'; input: string; em: Instante }
+  | { tipo: 'gravacaoFalhou'; em: Instante };
+
+export interface ResultadoAplicacao {
+  fatos: Fato[];
+  ocorrencias: Ocorrencia[];
+}
+
+/** Até quanto depois do início do segmento a entrada ainda é "natural" (transição do segmento, posição 0). */
+const TOLERANCIA_NATURAL_MS = 2_000;
+const CORTE: Transicao = { tipo: 'corte' };
+
+type FonteArquivo = Extract<Fonte, { tipo: 'gravado' | 'reserva' }>;
+type PapelFixo = 'redeMinas' | 'contingencia';
+
+function ehArquivo(fonte: Fonte): fonte is FonteArquivo {
+  return fonte.tipo === 'gravado' || fonte.tipo === 'reserva';
+}
+
+function chaveDoArquivo(fonte: FonteArquivo): string {
+  return chaveCarga(fonte.itemId, fonte.tipo === 'gravado' ? 'item' : 'reserva');
+}
+
+/** Fato de falha a partir da chave `<itemId>:<alvo>` (inverso de `chaveCarga`). */
+function falhaDaChave(chave: string, em: Instante): Fato {
+  const separador = chave.lastIndexOf(':');
+  const alvo = chave.slice(separador + 1) === 'reserva' ? 'reserva' : 'item';
+  return { tipo: 'arquivoFalhou', itemId: chave.slice(0, separador), alvo, em };
+}
+
+function fonteVmix(fonte: Fonte): FonteVmix {
+  switch (fonte.tipo) {
+    case 'gravado':
+    case 'reserva':
+      return { tipo: 'carregado', chave: chaveDoArquivo(fonte) };
+    case 'live':
+      return { tipo: 'srt', input: fonte.input };
+    case 'redeMinas':
+    case 'contingencia':
+      return { tipo: 'fixo', papel: fonte.tipo };
+  }
+}
+
+/** `carregado:<itemId>:item`, `carregado:<itemId>:reserva`, `srt:<input>` ou `fixo:<papel>`. */
+export function rotulo(fonte: Fonte): string {
+  return rotuloVmix(fonteVmix(fonte));
+}
+
+/**
+ * Aplica nas portas a diferença entre o estado desejado e o que já aplicou. Nunca deixa escapar erro de porta:
+ * cada falha vira um fato (arquivo) ou uma ocorrência (o resto), devolvidos em `aplicar`.
+ */
+export class Executor {
+  private _manual = false;
+  /** Rótulo da fonte da grade dada como aplicada (não é tentada de novo enquanto for a desejada). */
+  private aplicada: string | null = null;
+  /** O que o executor colocou no ar por último com sucesso (inclui contingência e tela de segurança). */
+  private noAr: FonteVmix | null = null;
+  private readonly carregadas = new Set<string>();
+  private readonly cargasFalhas = new Set<string>();
+  private readonly gcsNoAr = new Set<string>();
+  private readonly gcsFalhos = new Set<string>();
+  private gravando = false;
+
+  constructor(
+    private readonly portas: Portas,
+    private readonly tempos: Tempos,
+  ) {}
+
+  get manual(): boolean {
+    return this._manual;
+  }
+
+  /** Para de agir na hora; o vMix fica como está. */
+  assumirManual(): void {
+    this._manual = true;
+  }
+
+  /** Volta a seguir o relógio: esquece a fonte aplicada para que o próximo `aplicar` a recoloque. */
+  retomar(): void {
+    this._manual = false;
+    this.aplicada = null;
+  }
+
+  async aplicar(desejado: EstadoDesejado, agora: Instante): Promise<ResultadoAplicacao> {
+    const resultado: ResultadoAplicacao = { fatos: [], ocorrencias: [] };
+    if (this._manual) return resultado;
+
+    await this.preCarregar(desejado.preCarregar, agora, resultado);
+    await this.aplicarFonte(desejado.segmento, agora, resultado);
+    await this.descarregarSobras(desejado.preCarregar);
+    await this.aplicarGcs(desejado, agora, resultado);
+    await this.aplicarGravacao(desejado.gravando, agora, resultado);
+    return resultado;
+  }
+
+  /** Carrega o que falta; uma chave que falhou vira um fato uma vez e nunca é tentada de novo. */
+  private async preCarregar(cargas: readonly Carga[], agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
+    for (const { chave, caminho } of cargas) {
+      if (this.carregadas.has(chave) || this.cargasFalhas.has(chave)) continue;
+      try {
+        await this.portas.vmix.carregar(chave, caminho);
+        this.carregadas.add(chave);
+      } catch {
+        this.cargasFalhas.add(chave);
+        resultado.fatos.push(falhaDaChave(chave, agora));
+      }
+    }
+  }
+
+  private async aplicarFonte(segmento: Segmento, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
+    const fonte = segmento.fonte;
+    const pedido = rotulo(fonte);
+    if (pedido === this.aplicada) return;
+    // R6: fora da grade, sem nada aplicado ainda, a Rede Minas já está no ar e o playout não mexe.
+    if (fonte.tipo === 'redeMinas' && this.aplicada === null) return;
+    if (ehArquivo(fonte) && this.cargasFalhas.has(chaveDoArquivo(fonte))) return;
+
+    const natural = agora - segmento.inicio < TOLERANCIA_NATURAL_MS;
+    const transicao = natural ? segmento.entrada : CORTE;
+
+    if (fonte.tipo === 'redeMinas' || fonte.tipo === 'contingencia') {
+      await this.colocarFixo(fonte.tipo, transicao, agora, resultado);
+      this.aplicada = pedido;
+      return;
+    }
+
+    if (fonte.tipo === 'live') {
+      try {
+        await this.colocar({ tipo: 'srt', input: fonte.input }, transicao, 0);
+        this.aplicada = pedido;
+      } catch {
+        resultado.ocorrencias.push({ tipo: 'liveFalhou', input: fonte.input, em: agora });
+      }
+      return;
+    }
+
+    // Retomada (não natural) de um arquivo quase no fim: contingência no lugar até o próximo segmento.
+    if (!natural && segmento.fim - agora < this.tempos.retomarMinimoRestanteMs) {
+      await this.colocarFixo('contingencia', CORTE, agora, resultado);
+      this.aplicada = pedido;
+      return;
+    }
+
+    const chave = chaveDoArquivo(fonte);
+    try {
+      await this.colocar({ tipo: 'carregado', chave }, transicao, natural ? 0 : agora - segmento.inicio);
+      this.aplicada = pedido;
+    } catch {
+      this.cargasFalhas.add(chave);
+      resultado.fatos.push(falhaDaChave(chave, agora));
+    }
+  }
+
+  /** Input fixo; se falhar, tela de segurança (erro dela ignorado) e ocorrência. Nunca lança. */
+  private async colocarFixo(
+    papel: PapelFixo,
+    transicao: Transicao,
+    agora: Instante,
+    resultado: ResultadoAplicacao,
+  ): Promise<void> {
+    try {
+      await this.colocar({ tipo: 'fixo', papel }, transicao, 0);
+    } catch {
+      resultado.ocorrencias.push({ tipo: 'fonteFixaFalhou', papel, em: agora });
+      try {
+        await this.colocar({ tipo: 'fixo', papel: 'telaSeguranca' }, CORTE, 0);
+      } catch {
+        // Sem a última camada não há mais o que fazer; a ocorrência já foi registrada.
+      }
+    }
+  }
+
+  private async colocar(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void> {
+    await this.portas.vmix.colocarNoAr(fonte, transicao, posicaoMs);
+    this.noAr = fonte;
+  }
+
+  /** Descarrega o que não precisa mais estar carregado e não está no ar (erro ignorado). */
+  private async descarregarSobras(cargas: readonly Carga[]): Promise<void> {
+    const necessarias = new Set(cargas.map((c) => c.chave));
+    const chaveNoAr = this.noAr?.tipo === 'carregado' ? this.noAr.chave : null;
+    for (const chave of [...this.carregadas]) {
+      if (necessarias.has(chave) || chave === chaveNoAr) continue;
+      this.carregadas.delete(chave);
+      try {
+        await this.portas.vmix.descarregar(chave);
+      } catch {
+        // Ignorado: no pior caso o arquivo fica carregado no vMix.
+      }
+    }
+  }
+
+  /**
+   * GCs pela diferença. Só entram com a fonte própria do item de fato no ar (não sobre a contingência posta
+   * no lugar de um arquivo quase no fim, nem com a troca de fonte falhando). Um GC que falhou ao entrar só é
+   * tentado de novo depois de sair de `desejado.gcs`.
+   */
+  private async aplicarGcs(desejado: EstadoDesejado, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
+    const desejados = new Set(desejado.gcs);
+    const fontePropriaNoAr = this.noAr !== null && rotuloVmix(this.noAr) === rotulo(desejado.segmento.fonte);
+    const queridos = fontePropriaNoAr ? desejados : new Set<string>();
+
+    for (const id of [...this.gcsFalhos]) if (!desejados.has(id)) this.gcsFalhos.delete(id);
+
+    for (const id of [...this.gcsNoAr]) {
+      if (queridos.has(id)) continue;
+      this.gcsNoAr.delete(id);
+      try {
+        await this.portas.gc.sair(id);
+      } catch {
+        // Ignorado: o GC deixa de ser acompanhado; não há outra camada para tirá-lo.
+      }
+    }
+
+    for (const id of queridos) {
+      if (this.gcsNoAr.has(id) || this.gcsFalhos.has(id)) continue;
+      try {
+        await this.portas.gc.entrar(id);
+        this.gcsNoAr.add(id);
+      } catch {
+        this.gcsFalhos.add(id);
+        resultado.ocorrencias.push({ tipo: 'gcFalhou', gcPadraoId: id, itemId: desejado.segmento.itemId, em: agora });
+      }
+    }
+  }
+
+  /** Inicia/para a gravação pela diferença; em erro o estado aplicado não muda (tenta no próximo tick). */
+  private async aplicarGravacao(gravando: boolean, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
+    if (gravando === this.gravando) return;
+    try {
+      if (gravando) await this.portas.vmix.iniciarGravacao();
+      else await this.portas.vmix.pararGravacao();
+      this.gravando = gravando;
+    } catch {
+      resultado.ocorrencias.push({ tipo: 'gravacaoFalhou', em: agora });
+    }
+  }
+}
