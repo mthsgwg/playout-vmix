@@ -322,13 +322,50 @@ describe('Executor', () => {
     expect(sem.ocorrencias).toEqual([{ tipo: 'fonteFixaFalhou', papel: 'redeMinas', telaNoAr: false, em: h('10:30') }]);
   });
 
-  it('arquivo que falha ao entrar no ar vira um fato só', async () => {
+  it('arquivo que falha ao entrar no ar vira um fato só, depois de 10 s de tentativas (I5)', async () => {
     const { vmix, fatos, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
     vmix.falharNoAr('carregado:A:item');
+    for (const hora of ['10:00', '10:00:01', '10:00:09', '10:00:10', '10:00:11']) await aplicar(hora);
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr carregado:A:item corte pos:0',
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+      '10:00:01 noAr carregado:A:item corte pos:1000',
+      '10:00:09 noAr carregado:A:item corte pos:9000',
+      '10:00:10 noAr carregado:A:item corte pos:10000',
+    ]);
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:00:10') }]);
+  });
+
+  it('corte para arquivo carregado que falha uma vez: contingência por baixo e nova tentativa em corte (I5)', async () => {
+    const fade = { tipo: 'fade' as const, duracaoMs: 1000 };
+    const { vmix, fatos, aplicar } = montar(grade([gravado('A', 45, '10:00', { transicao: fade }), gravado('B', 30, '11:00')]));
+    await aplicar('09:58');
+    vmix.falharNoAr('carregado:A:item');
     await aplicar('10:00');
-    await aplicar('10:00:01');
-    expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
-    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:00') }]);
+    vmix.normalizarNoAr('carregado:A:item');
+    await aplicar('10:00:01'); // ainda "natural" (< 2 s), mas a nova tentativa é corte na posição do relógio
+    await aplicar('10:10');
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr carregado:A:item fade:1000 pos:0',
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+      '10:00:01 noAr carregado:A:item corte pos:1000',
+    ]);
+    expect(fatos).toEqual([]);
+  });
+
+  it('arquivo que falha com a contingência já no ar não corta para ela de novo (I5)', async () => {
+    const { vmix, aplicar } = montar(grade([gravado('A', 30, '10:00'), gravado('B', 30, '11:00')]));
+    for (const hora of ['10:00', '10:30', '10:58']) await aplicar(hora);
+    vmix.falharNoAr('carregado:B:item');
+    await aplicar('11:00');
+    vmix.normalizarNoAr('carregado:B:item');
+    await aplicar('11:00:01');
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr carregado:A:item corte pos:0',
+      '10:30:00 noAr fixo:contingencia corte pos:0',
+      '11:00:00 noAr carregado:B:item corte pos:0',
+      '11:00:01 noAr carregado:B:item corte pos:1000',
+    ]);
   });
 
   it('live que falha: contingência por baixo uma vez, live tentada a cada tick, ocorrência uma por sequência', async () => {

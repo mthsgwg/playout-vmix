@@ -76,6 +76,8 @@ export class Executor {
   private readonly fixasEmFalha = new Set<PapelFixo>();
   /** Última tentativa da fonte fixa pedida pela grade (base do intervalo de nova tentativa com a tela no ar). */
   private fixaTentadaEm = -Infinity;
+  /** Arquivo carregado cujo corte vem falhando, desde a primeira falha da sequência (I5). */
+  private arquivoEmFalha: { chave: string; desde: Instante } | null = null;
   /** O que o executor colocou no ar por último com sucesso (inclui contingência e tela de segurança). */
   private noAr: FonteVmix | null = null;
   private readonly carregadas = new Set<string>();
@@ -143,8 +145,7 @@ export class Executor {
         await this.portas.vmix.carregar(chave, caminho);
         this.carregadas.add(chave);
       } catch {
-        this.cargasFalhas.add(chave);
-        resultado.fatos.push(falhaDaChave(chave, agora));
+        this.darComoFalho(chave, agora, resultado);
       }
     }
   }
@@ -194,13 +195,40 @@ export class Executor {
     }
 
     const chave = chaveDoArquivo(fonte);
+    // Nova tentativa depois de um corte que falhou: sempre corte, na posição do relógio.
+    const retentando = this.arquivoEmFalha?.chave === chave;
     try {
-      await this.colocar({ tipo: 'carregado', chave }, transicao, natural ? 0 : agora - segmento.inicio);
+      if (retentando) await this.colocar({ tipo: 'carregado', chave }, CORTE, agora - segmento.inicio);
+      else await this.colocar({ tipo: 'carregado', chave }, transicao, natural ? 0 : agora - segmento.inicio);
       this.marcarAplicada(pedido);
     } catch {
-      this.cargasFalhas.add(chave);
-      resultado.fatos.push(falhaDaChave(chave, agora));
+      await this.arquivoNaoEntrou(chave, agora, resultado);
     }
+  }
+
+  /**
+   * Corte para arquivo que falhou. Carregado: camada de segurança por baixo (se nenhuma está no ar), o arquivo
+   * segue não aplicado e é tentado de novo a cada tick; só depois de `retentarArquivoMs` de falhas seguidas
+   * vira o fato `arquivoFalhou` (uma vez). Não carregado: vira o fato na hora.
+   */
+  private async arquivoNaoEntrou(chave: string, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
+    if (!this.carregadas.has(chave)) {
+      this.darComoFalho(chave, agora, resultado);
+      return;
+    }
+    const falha = this.arquivoEmFalha?.chave === chave ? this.arquivoEmFalha : { chave, desde: agora };
+    this.arquivoEmFalha = falha;
+    if (!this.camadaDeSegurancaNoAr()) await this.colocarFixo('contingencia', CORTE, agora, resultado);
+    if (agora - falha.desde >= this.tempos.retentarArquivoMs) {
+      this.arquivoEmFalha = null;
+      this.darComoFalho(chave, agora, resultado);
+    }
+  }
+
+  /** A chave não é mais tentada (nem carga nem corte) e vira o fato `arquivoFalhou`. */
+  private darComoFalho(chave: string, agora: Instante, resultado: ResultadoAplicacao): void {
+    this.cargasFalhas.add(chave);
+    resultado.fatos.push(falhaDaChave(chave, agora));
   }
 
   /** Contingência ou tela de segurança já no ar (posta pelo executor). */
@@ -220,6 +248,7 @@ export class Executor {
   private marcarAplicada(pedido: string): void {
     this.aplicada = pedido;
     this.forcarReentrada = false;
+    this.arquivoEmFalha = null;
   }
 
   /**
