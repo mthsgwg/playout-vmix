@@ -147,6 +147,22 @@ describe('Executor', () => {
     expect(vmix.chamadas.slice(antes)).toEqual(['10:06:00 noAr carregado:A:item corte pos:360000']);
   });
 
+  it('retomar depois do fim da grade corta para a Rede Minas', async () => {
+    const { vmix, executor, aplicar } = montar(grade([gravado('A', 30, '10:00')]));
+    await aplicar('10:00');
+    executor.assumirManual();
+    executor.retomar();
+    await aplicar('10:40');
+    expect(vmix.chamadas).toContain('10:40:00 noAr fixo:redeMinas corte pos:0');
+
+    // Também antes do primeiro item, mesmo sem nada aplicado antes.
+    const antes = montar(grade([gravado('A', 30, '10:00')]));
+    antes.executor.assumirManual();
+    antes.executor.retomar();
+    await antes.aplicar('09:00');
+    expect(noAr(antes.vmix.chamadas)).toEqual(['09:00:00 noAr fixo:redeMinas corte pos:0']);
+  });
+
   it('descarrega o que não é mais necessário', async () => {
     const { vmix, aplicar } = montar(grade([gravado('A', 30, '10:00'), gravado('B', 30)]));
     await aplicar('10:00');

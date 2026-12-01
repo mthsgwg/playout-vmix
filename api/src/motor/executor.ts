@@ -61,6 +61,8 @@ export class Executor {
   private _manual = false;
   /** Rótulo da fonte da grade dada como aplicada (não é tentada de novo enquanto for a desejada). */
   private aplicada: string | null = null;
+  /** Pedido por `retomar()`: a próxima fonte vai ao ar mesmo que seja a Rede Minas; vale até uma ser aplicada. */
+  private forcarReentrada = false;
   /** O que o executor colocou no ar por último com sucesso (inclui contingência e tela de segurança). */
   private noAr: FonteVmix | null = null;
   private readonly carregadas = new Set<string>();
@@ -83,10 +85,14 @@ export class Executor {
     this._manual = true;
   }
 
-  /** Volta a seguir o relógio: esquece a fonte aplicada para que o próximo `aplicar` a recoloque. */
+  /**
+   * Volta a seguir o relógio: esquece a fonte aplicada e força a reentrada, de modo que o próximo `aplicar`
+   * coloque no ar o que o plano pede agora, inclusive a Rede Minas fora da grade.
+   */
   retomar(): void {
     this._manual = false;
     this.aplicada = null;
+    this.forcarReentrada = true;
   }
 
   async aplicar(desejado: EstadoDesejado, agora: Instante): Promise<ResultadoAplicacao> {
@@ -119,8 +125,9 @@ export class Executor {
     const fonte = segmento.fonte;
     const pedido = rotulo(fonte);
     if (pedido === this.aplicada) return;
-    // R6: fora da grade, sem nada aplicado ainda, a Rede Minas já está no ar e o playout não mexe.
-    if (fonte.tipo === 'redeMinas' && this.aplicada === null) return;
+    // R6: fora da grade, sem nada aplicado ainda (serviço recém-iniciado), a Rede Minas já está no ar e o
+    // playout não mexe. Depois de `retomar()` o estado do vMix é desconhecido, então a Rede Minas vai ao ar.
+    if (fonte.tipo === 'redeMinas' && this.aplicada === null && !this.forcarReentrada) return;
     if (ehArquivo(fonte) && this.cargasFalhas.has(chaveDoArquivo(fonte))) return;
 
     const natural = agora - segmento.inicio < TOLERANCIA_NATURAL_MS;
@@ -128,14 +135,14 @@ export class Executor {
 
     if (fonte.tipo === 'redeMinas' || fonte.tipo === 'contingencia') {
       await this.colocarFixo(fonte.tipo, transicao, agora, resultado);
-      this.aplicada = pedido;
+      this.marcarAplicada(pedido);
       return;
     }
 
     if (fonte.tipo === 'live') {
       try {
         await this.colocar({ tipo: 'srt', input: fonte.input }, transicao, 0);
-        this.aplicada = pedido;
+        this.marcarAplicada(pedido);
       } catch {
         resultado.ocorrencias.push({ tipo: 'liveFalhou', input: fonte.input, em: agora });
       }
@@ -145,18 +152,23 @@ export class Executor {
     // Retomada (não natural) de um arquivo quase no fim: contingência no lugar até o próximo segmento.
     if (!natural && segmento.fim - agora < this.tempos.retomarMinimoRestanteMs) {
       await this.colocarFixo('contingencia', CORTE, agora, resultado);
-      this.aplicada = pedido;
+      this.marcarAplicada(pedido);
       return;
     }
 
     const chave = chaveDoArquivo(fonte);
     try {
       await this.colocar({ tipo: 'carregado', chave }, transicao, natural ? 0 : agora - segmento.inicio);
-      this.aplicada = pedido;
+      this.marcarAplicada(pedido);
     } catch {
       this.cargasFalhas.add(chave);
       resultado.fatos.push(falhaDaChave(chave, agora));
     }
+  }
+
+  private marcarAplicada(pedido: string): void {
+    this.aplicada = pedido;
+    this.forcarReentrada = false;
   }
 
   /** Input fixo; se falhar, tela de segurança (erro dela ignorado) e ocorrência. Nunca lança. */
