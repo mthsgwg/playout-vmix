@@ -97,6 +97,7 @@ export class Avisador {
     const candidatos: Candidato[] = [
       ...this.semSinal(ctx),
       ...this.reserva(ctx, segmento),
+      ...this.chegou(ctx, segmento),
       ...this.caiu(ctx, segmento),
       ...this.voltou(ctx, segmento),
       ...this.encerradas(ctx),
@@ -132,6 +133,16 @@ export class Avisador {
     if (segmento.fonte.tipo !== 'reserva') return [];
     const id = segmento.fonte.itemId;
     return [{ chave: `reserva:${id}`, texto: `${hh} — live ${nomeDe(this.grade, id)} não chegou → ${noAr}` }];
+  }
+
+  /** Live que chegou depois de completar o tempo do aviso de sem sinal (esse aviso já era devido). */
+  private chegou({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+    if (segmento.fonte.tipo !== 'live') return [];
+    const id = segmento.fonte.itemId;
+    const janela = linha.janelas.find((j) => j.itemId === id);
+    if (!janela || janela.inicioNoAr === null) return [];
+    if (janela.inicioNoAr - janela.inicio < this.tempos.avisoSemSinalMs) return [];
+    return [{ chave: `chegou:${id}`, texto: `${hh} — live ${nomeDe(this.grade, id)} chegou → ${noAr}` }];
   }
 
   private caiu({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
@@ -223,7 +234,7 @@ export class Avisador {
         case 'gcFalhou':
           return {
             chave: `gc:${o.gcPadraoId}:${o.itemId ?? ''}`,
-            texto: `${hh} — GC ${o.gcPadraoId} não entrou (NTV-GC sem resposta)`,
+            texto: `${hh} — GC ${o.gcPadraoId} não entrou (NTV-GC sem resposta) → ${noAr}`,
           };
         case 'gcPreso':
           return {
@@ -240,9 +251,12 @@ export class Avisador {
           };
         }
         case 'liveFalhou':
-          return { chave: `liveFalhou:${o.input}:${trecho}`, texto: `${hh} — vMix não colocou ${o.input} no ar` };
+          return {
+            chave: `liveFalhou:${o.input}:${trecho}`,
+            texto: `${hh} — vMix não colocou ${o.input} no ar → contingência no ar, tentando de novo`,
+          };
         case 'gravacaoFalhou':
-          return { chave: `gravacao:${trecho}`, texto: `${hh} — gravação não respondeu` };
+          return { chave: `gravacao:${trecho}`, texto: `${hh} — gravação não respondeu → ${noAr}` };
       }
     });
   }

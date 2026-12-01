@@ -70,6 +70,11 @@ export class Motor {
     }
   }
 
+  /** Se a automação está parada por "assumir manual" (até `retomar`). */
+  get manual(): boolean {
+    return this.executor.manual;
+  }
+
   assumirManual(): void {
     this.executor.assumirManual();
   }

@@ -121,6 +121,7 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
       'encerrada:L1',
       'semSinal:L2',
       'reserva:L2',
+      'chegou:L2',
       'semSinal:I',
       'resumo:2026-11-29',
     ]);

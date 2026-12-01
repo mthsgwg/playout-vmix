@@ -88,6 +88,41 @@ describe('Avisador', () => {
     expect(a.avaliar(l, [], h('13:36'), [])).toEqual([]);
   });
 
+  it('live que chega depois do aviso de sem sinal avisa que chegou, uma vez (M4)', () => {
+    const g = grade([live('I', 'SRT-1', '13:30', '14:30', { nome: 'Jogo' })]);
+    const fatos = [sinal('SRT-1', true, '13:40'), sinal('SRT-1', false, '13:50'), sinal('SRT-1', true, '13:50:30')];
+    const l = linhaDoTempo(g, fatos, T);
+    const a = new Avisador(g, T);
+    expect(a.avaliar(l, fatos, h('13:32'), []).map((x) => x.chave)).toEqual(['semSinal:I']);
+    expect(a.avaliar(l, fatos, h('13:39:59'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('13:40'), [])).toEqual([
+      { chave: 'chegou:I', em: h('13:40'), texto: '13h40 — live Jogo chegou → Jogo no ar' },
+    ]);
+    expect(a.avaliar(l, fatos, h('13:41'), [])).toEqual([]);
+    // Volta depois de uma queda é "voltou", não "chegou" de novo.
+    expect(a.avaliar(l, fatos, h('13:50:03'), []).map((x) => x.chave)).toEqual([`caiu:I:${h('13:50:03')}`]);
+    expect(a.avaliar(l, fatos, h('13:50:30'), []).map((x) => x.chave)).toEqual([`voltou:I:${h('13:50:30')}`]);
+  });
+
+  it('live que chega antes de completar o tempo do aviso de sem sinal não avisa que chegou (M4)', () => {
+    const g = grade([live('I', 'SRT-1', '13:30', '14:30')]);
+    const fatos = [sinal('SRT-1', true, '13:31:59')];
+    const l = linhaDoTempo(g, fatos, T);
+    const a = new Avisador(g, T);
+    for (const hora of ['13:31:59', '13:32', '14:00']) expect(a.avaliar(l, fatos, h(hora), [])).toEqual([]);
+  });
+
+  it('live que chega durante a reserva avisa que chegou (M4)', () => {
+    const g = grade([live('L2', 'SRT-2', '11:00', '12:00', { reserva: reserva('RB', 40) })]);
+    const fatos = [sinal('SRT-2', true, '11:20')];
+    const l = linhaDoTempo(g, fatos, T);
+    const a = new Avisador(g, T);
+    expect(a.avaliar(l, fatos, h('11:05'), []).map((x) => x.chave)).toEqual(['semSinal:L2', 'reserva:L2']);
+    expect(a.avaliar(l, fatos, h('11:20'), [])).toEqual([
+      { chave: 'chegou:L2', em: h('11:20'), texto: '11h20 — live L2 chegou → L2 no ar' },
+    ]);
+  });
+
   it('queda, volta e encerramento', () => {
     const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
     const fatos: Fato[] = [
@@ -140,8 +175,8 @@ describe('Avisador', () => {
     const a = new Avisador(g, T);
     // 10:02 contingência de espera (antes de inicioNoAr): só o aviso de sem sinal, nada de queda
     expect(a.avaliar(l, fatos, h('10:02'), []).map((x) => x.chave)).toEqual(['semSinal:L']);
-    // 10:05 a live chega: não é "voltou" (a contingência foi antes de inicioNoAr)
-    expect(a.avaliar(l, fatos, h('10:05'), [])).toEqual([]);
+    // 10:05 a live chega 5 min atrasada: avisa que chegou, mas não é "voltou" (a contingência foi antes de inicioNoAr)
+    expect(a.avaliar(l, fatos, h('10:05'), []).map((x) => x.chave)).toEqual(['chegou:L']);
     // 10:20 live no ar com uma contingência no futuro da linha: nada
     expect(a.avaliar(l, fatos, h('10:20'), [])).toEqual([]);
   });
@@ -230,15 +265,19 @@ describe('Avisador', () => {
     ];
     const seg = h('10:00'); // início do segmento (gravado A) em que as ocorrências aconteceram
     expect(a.avaliar(l, [], em, ocorrencias)).toEqual([
-      { chave: 'gc:G1:A', em, texto: '10h10 — GC G1 não entrou (NTV-GC sem resposta)' },
+      { chave: 'gc:G1:A', em, texto: '10h10 — GC G1 não entrou (NTV-GC sem resposta) → A no ar' },
       {
         chave: `fonteFixa:contingencia:${seg}`,
         em,
         texto: '10h10 — contingência falhou → tela de segurança no ar',
       },
       { chave: `fonteFixa:redeMinas:${seg}`, em, texto: '10h10 — Rede Minas falhou → tela de segurança no ar' },
-      { chave: `liveFalhou:SRT-1:${seg}`, em, texto: '10h10 — vMix não colocou SRT-1 no ar' },
-      { chave: `gravacao:${seg}`, em, texto: '10h10 — gravação não respondeu' },
+      {
+        chave: `liveFalhou:SRT-1:${seg}`,
+        em,
+        texto: '10h10 — vMix não colocou SRT-1 no ar → contingência no ar, tentando de novo',
+      },
+      { chave: `gravacao:${seg}`, em, texto: '10h10 — gravação não respondeu → A no ar' },
     ]);
   });
 
@@ -284,14 +323,26 @@ describe('Avisador', () => {
     const oc = (hora: string): Ocorrencia[] => [{ tipo: 'liveFalhou', input: 'SRT-1', em: h(hora) }];
 
     expect(a.avaliar(l, [], h('10:05'), oc('10:05'))).toEqual([
-      { chave: `liveFalhou:SRT-1:${h('10:00')}`, em: h('10:05'), texto: '10h05 — vMix não colocou SRT-1 no ar' },
+      {
+        chave: `liveFalhou:SRT-1:${h('10:00')}`,
+        em: h('10:05'),
+        texto: '10h05 — vMix não colocou SRT-1 no ar → contingência no ar, tentando de novo',
+      },
     ]);
     expect(a.avaliar(l, [], h('10:06'), oc('10:06'))).toEqual([]); // mesmo trecho: deduplica
     expect(a.avaliar(l, [], h('10:40'), oc('10:40'))).toEqual([
-      { chave: `liveFalhou:SRT-1:${h('10:30')}`, em: h('10:40'), texto: '10h40 — vMix não colocou SRT-1 no ar' },
+      {
+        chave: `liveFalhou:SRT-1:${h('10:30')}`,
+        em: h('10:40'),
+        texto: '10h40 — vMix não colocou SRT-1 no ar → contingência no ar, tentando de novo',
+      },
     ]);
     expect(a.avaliar(l, [], h('11:10'), oc('11:10'))).toEqual([
-      { chave: `liveFalhou:SRT-1:${h('11:00')}`, em: h('11:10'), texto: '11h10 — vMix não colocou SRT-1 no ar' },
+      {
+        chave: `liveFalhou:SRT-1:${h('11:00')}`,
+        em: h('11:10'),
+        texto: '11h10 — vMix não colocou SRT-1 no ar → contingência no ar, tentando de novo',
+      },
     ]);
     expect(a.avaliar(l, [], h('11:11'), oc('11:11'))).toEqual([]);
   });

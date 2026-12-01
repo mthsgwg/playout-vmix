@@ -94,7 +94,7 @@ describe('Motor', () => {
     vmix.falharGravacao();
     await tick(h('10:00'));
     expect(avisos.avisos).toEqual([
-      { chave: `gravacao:${h('10:00')}`, texto: '10h00 — gravação não respondeu', em: h('10:00') },
+      { chave: `gravacao:${h('10:00')}`, texto: '10h00 — gravação não respondeu → A no ar', em: h('10:00') },
     ]);
   });
 
@@ -121,6 +121,15 @@ describe('Motor', () => {
       '10:05:00 carregar A:item C:/videos/A.mp4',
       '10:05:00 noAr carregado:A:item corte pos:300000',
     ]);
+  });
+
+  it('manual: reflete o executor', () => {
+    const { motor } = montar(grade([gravado('A', 30, '10:00')]));
+    expect(motor.manual).toBe(false);
+    motor.assumirManual();
+    expect(motor.manual).toBe(true);
+    motor.retomar();
+    expect(motor.manual).toBe(false);
   });
 
   it('registro: real da linha, previsto do plano nominal, só janelas já terminadas', async () => {
