@@ -228,12 +228,53 @@ describe('Avisador', () => {
       { tipo: 'liveFalhou', input: 'SRT-1', em },
       { tipo: 'gravacaoFalhou', em },
     ];
+    const seg = h('10:00'); // início do segmento (gravado A) em que as ocorrências aconteceram
     expect(a.avaliar(l, [], em, ocorrencias)).toEqual([
       { chave: 'gc:G1:A', em, texto: '10h10 — GC G1 não entrou (NTV-GC sem resposta)' },
-      { chave: 'fonteFixa:contingencia', em, texto: '10h10 — contingência falhou → tela de segurança no ar' },
-      { chave: 'fonteFixa:redeMinas', em, texto: '10h10 — Rede Minas falhou → tela de segurança no ar' },
-      { chave: 'liveFalhou:SRT-1', em, texto: '10h10 — vMix não colocou SRT-1 no ar' },
-      { chave: 'gravacao', em, texto: '10h10 — gravação não respondeu' },
+      {
+        chave: `fonteFixa:contingencia:${seg}`,
+        em,
+        texto: '10h10 — contingência falhou → tela de segurança no ar',
+      },
+      { chave: `fonteFixa:redeMinas:${seg}`, em, texto: '10h10 — Rede Minas falhou → tela de segurança no ar' },
+      { chave: `liveFalhou:SRT-1:${seg}`, em, texto: '10h10 — vMix não colocou SRT-1 no ar' },
+      { chave: `gravacao:${seg}`, em, texto: '10h10 — gravação não respondeu' },
+    ]);
+  });
+
+  it('falha recorrente avisa de novo em outro trecho, mas uma vez só dentro do mesmo', () => {
+    // A 10:00–10:30, contingência 10:30–11:00, B 11:00–11:30
+    const g = grade([gravado('A', 30, '10:00'), gravado('B', 30, '11:00')]);
+    const l = linhaDoTempo(g, [], T);
+    const a = new Avisador(g, T);
+    const oc = (hora: string): Ocorrencia[] => [{ tipo: 'liveFalhou', input: 'SRT-1', em: h(hora) }];
+
+    expect(a.avaliar(l, [], h('10:05'), oc('10:05'))).toEqual([
+      { chave: `liveFalhou:SRT-1:${h('10:00')}`, em: h('10:05'), texto: '10h05 — vMix não colocou SRT-1 no ar' },
+    ]);
+    expect(a.avaliar(l, [], h('10:06'), oc('10:06'))).toEqual([]); // mesmo trecho: deduplica
+    expect(a.avaliar(l, [], h('10:40'), oc('10:40'))).toEqual([
+      { chave: `liveFalhou:SRT-1:${h('10:30')}`, em: h('10:40'), texto: '10h40 — vMix não colocou SRT-1 no ar' },
+    ]);
+    expect(a.avaliar(l, [], h('11:10'), oc('11:10'))).toEqual([
+      { chave: `liveFalhou:SRT-1:${h('11:00')}`, em: h('11:10'), texto: '11h10 — vMix não colocou SRT-1 no ar' },
+    ]);
+    expect(a.avaliar(l, [], h('11:11'), oc('11:11'))).toEqual([]);
+  });
+
+  it('textos usam o nome do item, não o id', () => {
+    const g = grade([
+      live('I', 'SRT-1', '09:30', '09:50', { nome: 'Jogo ao vivo' }),
+      gravado('E', 60, '10:00', { nome: 'Esporte' }),
+      gravado('C', 30, '10:30', { nome: 'Cinema' }),
+    ]);
+    const l = linhaDoTempo(g, [], T);
+    const a = new Avisador(g, T);
+    expect(a.avaliar(l, [], h('09:32'), []).map((x) => x.texto)).toEqual([
+      '09h32 — live Jogo ao vivo sem sinal há 2 min → contingência no ar até 10h00 (Esporte)',
+    ]);
+    expect(a.avaliar(l, [], h('10:30'), []).map((x) => x.texto)).toEqual([
+      '10h30 — Esporte foi cortado pelo horário fixo → Cinema no ar',
     ]);
   });
 
@@ -277,6 +318,21 @@ describe('Avisador', () => {
     expect(l.janelas.map((j) => j.desfecho)).toEqual(['limite', 'encerrada']);
     const resumo = new Avisador(g, T).avaliar(l, fatos, h('11:00'), []).find((x) => x.chave.startsWith('resumo:'));
     expect(resumo?.texto).toBe('11h00 — fim da grade de 29/11: 2 itens, 2 ok, 0 com ocorrência');
+  });
+
+  it('resumo: live cortada pelo fixo é ok; gravado cortado pelo fixo é ocorrência', () => {
+    const gLive = grade([live('L', 'SRT-1', '10:00', '12:00'), gravado('C', 30, '11:00')]);
+    const fatos = [sinal('SRT-1', true, '09:59')];
+    const lLive = linhaDoTempo(gLive, fatos, T);
+    expect(lLive.janelas.map((j) => j.desfecho)).toEqual(['cortadoPorFixo', 'ok']);
+    const resumoLive = new Avisador(gLive, T).avaliar(lLive, fatos, h('11:30'), []);
+    expect(resumoLive.map((x) => x.chave)).toEqual(['resumo:2026-11-29']); // live cortada: sem aviso próprio
+    expect(resumoLive[0].texto).toBe('11h30 — fim da grade de 29/11: 2 itens, 2 ok, 0 com ocorrência');
+
+    const gGrav = grade([gravado('A', 30, '10:00'), gravado('B', 45), gravado('C', 30, '11:00')]);
+    const lGrav = linhaDoTempo(gGrav, [], T);
+    const resumoGrav = new Avisador(gGrav, T).avaliar(lGrav, [], h('11:30'), []).find((x) => x.chave.startsWith('resumo:'));
+    expect(resumoGrav?.texto).toBe('11h30 — fim da grade de 29/11: 3 itens, 2 ok, 1 com ocorrência');
   });
 
   it('o resumo não sai antes do fim da última janela', () => {

@@ -13,7 +13,7 @@ interface Candidato {
   texto: string;
 }
 
-/** Resultado ('ok' do resumo): ok, limite e encerrada contam como sem ocorrência. */
+/** Desfechos que o resumo conta como sem ocorrência (live 'cortadoPorFixo' também, ver `resumo`). */
 const DESFECHOS_OK: ReadonlySet<JanelaItem['desfecho']> = new Set(['ok', 'limite', 'encerrada']);
 
 function item(grade: GradeDoDia, itemId: string): Item | undefined {
@@ -103,7 +103,7 @@ export class Avisador {
       ...this.arquivosQueFalharam(ctx, fatos),
       ...this.cortados(ctx),
       ...this.pulados(ctx),
-      ...this.dasOcorrencias(ctx, ocorrencias),
+      ...this.dasOcorrencias(ctx, segmento, ocorrencias),
       ...this.resumo(ctx),
     ];
 
@@ -208,7 +208,12 @@ export class Avisador {
       }));
   }
 
-  private dasOcorrencias({ hora: hh }: Contexto, ocorrencias: readonly Ocorrencia[]): Candidato[] {
+  /**
+   * Falhas que podem se repetir ao longo do dia levam o início do segmento atual na chave: dentro do mesmo
+   * segmento (ex.: queda total do vMix, uma ocorrência por tick) avisa uma vez; num segmento novo, avisa de novo.
+   */
+  private dasOcorrencias({ hora: hh }: Contexto, segmento: Segmento, ocorrencias: readonly Ocorrencia[]): Candidato[] {
+    const trecho = segmento.inicio;
     return ocorrencias.map((o): Candidato => {
       switch (o.tipo) {
         case 'gcFalhou':
@@ -218,13 +223,13 @@ export class Avisador {
           };
         case 'fonteFixaFalhou':
           return {
-            chave: `fonteFixa:${o.papel}`,
+            chave: `fonteFixa:${o.papel}:${trecho}`,
             texto: `${hh} — ${o.papel === 'redeMinas' ? 'Rede Minas' : 'contingência'} falhou → tela de segurança no ar`,
           };
         case 'liveFalhou':
-          return { chave: `liveFalhou:${o.input}`, texto: `${hh} — vMix não colocou ${o.input} no ar` };
+          return { chave: `liveFalhou:${o.input}:${trecho}`, texto: `${hh} — vMix não colocou ${o.input} no ar` };
         case 'gravacaoFalhou':
-          return { chave: 'gravacao', texto: `${hh} — gravação não respondeu` };
+          return { chave: `gravacao:${trecho}`, texto: `${hh} — gravação não respondeu` };
       }
     });
   }
@@ -234,7 +239,12 @@ export class Avisador {
     if (janelas.length === 0) return [];
     const fimDaGrade = Math.max(...janelas.map((j) => j.fim));
     if (agora < fimDaGrade) return [];
-    const ok = janelas.filter((j) => DESFECHOS_OK.has(j.desfecho)).length;
+    // Live cortada pelo fixo é fim normal (não gera aviso), então conta como ok; gravado cortado, não.
+    const ok = janelas.filter(
+      (j) =>
+        DESFECHOS_OK.has(j.desfecho) ||
+        (j.desfecho === 'cortadoPorFixo' && item(this.grade, j.itemId)?.tipo === 'live'),
+    ).length;
     return [
       {
         chave: `resumo:${this.grade.data}`,
