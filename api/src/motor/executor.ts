@@ -179,7 +179,8 @@ export class Executor {
         this.livesEmFalha.delete(fonte.input);
       } catch {
         // A live não conta como aplicada (tenta de novo a cada tick); enquanto isso, nada de quadro congelado:
-        // contingência por baixo, uma vez (se ela falhar, a tela de segurança).
+        // contingência por baixo, uma vez (se ela falhar, a tela de segurança; se nem a tela entrar, as duas são
+        // tentadas de novo no próximo tick).
         if (!this.livesEmFalha.has(fonte.input)) {
           this.livesEmFalha.add(fonte.input);
           resultado.ocorrencias.push({ tipo: 'liveFalhou', input: fonte.input, em: agora });
