@@ -1,0 +1,245 @@
+import { Ocorrencia } from './executor';
+import { diaMes, hora } from './hora';
+import { Fato, Fonte, GradeDoDia, Instante, Item, JanelaItem, Linha, Segmento, Tempos } from './tipos';
+
+export interface Aviso {
+  chave: string;
+  texto: string;
+  em: Instante;
+}
+
+interface Candidato {
+  chave: string;
+  texto: string;
+}
+
+/** Resultado ('ok' do resumo): ok, limite e encerrada contam como sem ocorrência. */
+const DESFECHOS_OK: ReadonlySet<JanelaItem['desfecho']> = new Set(['ok', 'limite', 'encerrada']);
+
+function item(grade: GradeDoDia, itemId: string): Item | undefined {
+  return grade.itens.find((i) => i.id === itemId);
+}
+
+function nomeDe(grade: GradeDoDia, itemId: string): string {
+  return item(grade, itemId)?.nome ?? itemId;
+}
+
+function segmentoEm(linha: Linha, agora: Instante): number {
+  const i = linha.segmentos.findIndex((s) => s.inicio <= agora && agora < s.fim);
+  if (i < 0) throw new Error(`linha do tempo sem segmento em ${agora}`);
+  return i;
+}
+
+/** Como o segmento que vem depois de uma contingência aparece no texto: item, 'reserva de <item>' ou Rede Minas. */
+function descreverProximo(grade: GradeDoDia, proximo: Segmento | undefined): string {
+  const fonte: Fonte = proximo?.fonte ?? { tipo: 'redeMinas' };
+  switch (fonte.tipo) {
+    case 'gravado':
+    case 'live':
+      return nomeDe(grade, fonte.itemId);
+    case 'reserva':
+      return `reserva de ${nomeDe(grade, fonte.itemId)}`;
+    case 'redeMinas':
+      return 'Rede Minas';
+    case 'contingencia':
+      return 'contingência'; // inalcançável: a sequência de contingências já foi consumida
+  }
+}
+
+/** O que está no ar em `agora` (segmento da linha), em português, para fechar o texto dos avisos. */
+export function descreverNoAr(grade: GradeDoDia, linha: Linha, agora: Instante): string {
+  const i = segmentoEm(linha, agora);
+  const { segmentos } = linha;
+  const { fonte } = segmentos[i];
+  switch (fonte.tipo) {
+    case 'gravado':
+    case 'live':
+      return `${nomeDe(grade, fonte.itemId)} no ar`;
+    case 'reserva':
+      return `reserva de ${nomeDe(grade, fonte.itemId)} no ar`;
+    case 'redeMinas':
+      return 'Rede Minas no ar';
+    case 'contingencia': {
+      // Contingências seguidas (queda da live + sobra antes do fixo) contam como uma só.
+      let ultimo = i;
+      while (segmentos[ultimo + 1]?.fonte.tipo === 'contingencia') ultimo++;
+      const ate = hora(segmentos[ultimo].fim);
+      return `contingência no ar até ${ate} (${descreverProximo(grade, segmentos[ultimo + 1])})`;
+    }
+  }
+}
+
+/** Contexto de uma avaliação: instante, hora do texto e o que está no ar. */
+interface Contexto {
+  linha: Linha;
+  agora: Instante;
+  hora: string;
+  noAr: string;
+}
+
+/**
+ * Transforma a situação em `agora` em avisos informativos. Cada chave é emitida no máximo uma vez
+ * por instância; chamar de novo com a mesma situação (ticks seguintes) devolve [].
+ */
+export class Avisador {
+  private readonly emitidas = new Set<string>();
+
+  constructor(
+    private readonly grade: GradeDoDia,
+    private readonly tempos: Tempos,
+  ) {}
+
+  avaliar(linha: Linha, fatos: readonly Fato[], agora: Instante, ocorrencias: readonly Ocorrencia[]): Aviso[] {
+    const ctx: Contexto = { linha, agora, hora: hora(agora), noAr: descreverNoAr(this.grade, linha, agora) };
+    const segmento = linha.segmentos[segmentoEm(linha, agora)];
+
+    // Ordem da tabela de situações; a deduplicação por chave vale também dentro da mesma chamada.
+    const candidatos: Candidato[] = [
+      ...this.semSinal(ctx),
+      ...this.reserva(ctx, segmento),
+      ...this.caiu(ctx, segmento),
+      ...this.voltou(ctx, segmento),
+      ...this.encerradas(ctx),
+      ...this.arquivosQueFalharam(ctx, fatos),
+      ...this.cortados(ctx),
+      ...this.pulados(ctx),
+      ...this.dasOcorrencias(ctx, ocorrencias),
+      ...this.resumo(ctx),
+    ];
+
+    const avisos: Aviso[] = [];
+    for (const { chave, texto } of candidatos) {
+      if (this.emitidas.has(chave)) continue;
+      this.emitidas.add(chave);
+      avisos.push({ chave, texto, em: agora });
+    }
+    return avisos;
+  }
+
+  private semSinal({ linha, agora, hora: hh, noAr }: Contexto): Candidato[] {
+    const minutos = this.tempos.avisoSemSinalMs / 60_000;
+    return linha.janelas
+      .filter((j) => item(this.grade, j.itemId)?.tipo === 'live')
+      .filter((j) => j.inicioNoAr === null || j.inicioNoAr > agora)
+      .filter((j) => agora >= j.inicio && agora < j.fim && agora - j.inicio >= this.tempos.avisoSemSinalMs)
+      .map((j) => ({
+        chave: `semSinal:${j.itemId}`,
+        texto: `${hh} — live ${nomeDe(this.grade, j.itemId)} sem sinal há ${minutos} min → ${noAr}`,
+      }));
+  }
+
+  private reserva({ hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+    if (segmento.fonte.tipo !== 'reserva') return [];
+    const id = segmento.fonte.itemId;
+    return [{ chave: `reserva:${id}`, texto: `${hh} — live ${nomeDe(this.grade, id)} não chegou → ${noAr}` }];
+  }
+
+  private caiu({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+    if (segmento.fonte.tipo !== 'contingencia' || segmento.itemId === null) return [];
+    const id = segmento.itemId;
+    const noArDesde = linha.janelas.find((j) => j.itemId === id)?.inicioNoAr ?? null;
+    // Contingência de espera (antes de ir ao ar) não é queda.
+    if (noArDesde === null || segmento.inicio < noArDesde) return [];
+    return [
+      {
+        chave: `caiu:${id}:${segmento.inicio}`,
+        texto: `${hh} — live ${nomeDe(this.grade, id)} caiu → ${noAr}`,
+      },
+    ];
+  }
+
+  private voltou({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+    if (segmento.fonte.tipo !== 'live') return [];
+    const id = segmento.fonte.itemId;
+    const noArDesde = linha.janelas.find((j) => j.itemId === id)?.inicioNoAr ?? null;
+    if (noArDesde === null) return [];
+    // Só conta a contingência que já aconteceu (a linha também projeta o futuro) e depois de ir ao ar.
+    const houveQueda = linha.segmentos.some(
+      (s) => s.fonte.tipo === 'contingencia' && s.itemId === id && s.inicio >= noArDesde && s.fim <= segmento.inicio,
+    );
+    if (!houveQueda) return [];
+    return [
+      {
+        chave: `voltou:${id}:${segmento.inicio}`,
+        texto: `${hh} — live ${nomeDe(this.grade, id)} voltou → ${noAr}`,
+      },
+    ];
+  }
+
+  private encerradas({ linha, agora, hora: hh, noAr }: Contexto): Candidato[] {
+    return linha.janelas
+      .filter((j) => j.desfecho === 'encerrada' && agora >= j.fim)
+      .map((j) => ({
+        chave: `encerrada:${j.itemId}`,
+        texto: `${hh} — live ${nomeDe(this.grade, j.itemId)} encerrou antes do limite → ${noAr}`,
+      }));
+  }
+
+  private arquivosQueFalharam({ agora, hora: hh, noAr }: Contexto, fatos: readonly Fato[]): Candidato[] {
+    const candidatos: Candidato[] = [];
+    for (const fato of fatos) {
+      if (fato.tipo !== 'arquivoFalhou' || fato.em > agora) continue;
+      const nome = nomeDe(this.grade, fato.itemId);
+      const quem = fato.alvo === 'reserva' ? `${nome} (reserva)` : nome;
+      candidatos.push({
+        chave: `falhou:${fato.itemId}:${fato.alvo}`,
+        texto: `${hh} — arquivo de ${quem} falhou → ${noAr}`,
+      });
+    }
+    return candidatos;
+  }
+
+  private cortados({ linha, agora, hora: hh, noAr }: Contexto): Candidato[] {
+    return linha.janelas
+      .filter((j) => j.desfecho === 'cortadoPorFixo' && agora >= j.fim)
+      .filter((j) => item(this.grade, j.itemId)?.tipo === 'gravado') // live cortada por fixo é fim normal
+      .map((j) => ({
+        chave: `cortado:${j.itemId}`,
+        texto: `${hh} — ${nomeDe(this.grade, j.itemId)} foi cortado pelo horário fixo → ${noAr}`,
+      }));
+  }
+
+  private pulados({ linha, agora, hora: hh, noAr }: Contexto): Candidato[] {
+    return linha.janelas
+      .filter((j) => j.desfecho === 'pulado' && agora >= j.fim)
+      .map((j) => ({
+        chave: `pulado:${j.itemId}`,
+        texto: `${hh} — ${nomeDe(this.grade, j.itemId)} foi pulado (sem espaço antes do horário fixo) → ${noAr}`,
+      }));
+  }
+
+  private dasOcorrencias({ hora: hh }: Contexto, ocorrencias: readonly Ocorrencia[]): Candidato[] {
+    return ocorrencias.map((o): Candidato => {
+      switch (o.tipo) {
+        case 'gcFalhou':
+          return {
+            chave: `gc:${o.gcPadraoId}:${o.itemId ?? ''}`,
+            texto: `${hh} — GC ${o.gcPadraoId} não entrou (NTV-GC sem resposta)`,
+          };
+        case 'fonteFixaFalhou':
+          return {
+            chave: `fonteFixa:${o.papel}`,
+            texto: `${hh} — ${o.papel === 'redeMinas' ? 'Rede Minas' : 'contingência'} falhou → tela de segurança no ar`,
+          };
+        case 'liveFalhou':
+          return { chave: `liveFalhou:${o.input}`, texto: `${hh} — vMix não colocou ${o.input} no ar` };
+        case 'gravacaoFalhou':
+          return { chave: 'gravacao', texto: `${hh} — gravação não respondeu` };
+      }
+    });
+  }
+
+  private resumo({ linha, agora, hora: hh }: Contexto): Candidato[] {
+    const { janelas } = linha;
+    if (janelas.length === 0) return [];
+    const fimDaGrade = Math.max(...janelas.map((j) => j.fim));
+    if (agora < fimDaGrade) return [];
+    const ok = janelas.filter((j) => DESFECHOS_OK.has(j.desfecho)).length;
+    return [
+      {
+        chave: `resumo:${this.grade.data}`,
+        texto: `${hh} — fim da grade de ${diaMes(this.grade.data)}: ${janelas.length} itens, ${ok} ok, ${janelas.length - ok} com ocorrência`,
+      },
+    ];
+  }
+}
