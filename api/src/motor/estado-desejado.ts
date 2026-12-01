@@ -8,6 +8,12 @@ export interface Carga {
 export interface EstadoDesejado {
   segmento: Segmento;
   gcs: string[];
+  /**
+   * Gravação pedida: o id do item com `gravar` cuja janela contém `agora`; senão `'solta'` quando as ações
+   * soltas mandam gravar; senão `null`. Id diferente = outra gravação (cada item grava a sua).
+   */
+  gravacaoId: string | null;
+  /** `gravacaoId !== null`. */
   gravando: boolean;
   preCarregar: Carga[];
 }
@@ -76,21 +82,24 @@ function ultimaAcao(acoes: readonly AcaoGravacao[], agora: Instante): AcaoGravac
   return ultima;
 }
 
-function gravandoEm(grade: GradeDoDia, linha: Linha, agora: Instante): boolean {
-  const itemGravando = grade.itens.some((item, indice) => {
+function gravacaoEm(grade: GradeDoDia, linha: Linha, agora: Instante): string | null {
+  const itemGravando = grade.itens.find((item, indice) => {
     const janela = linha.janelas[indice];
     return item.gravar && janela.inicio <= agora && agora < janela.fim;
   });
-  return itemGravando || ultimaAcao(grade.acoesGravacao, agora)?.comando === 'iniciar';
+  if (itemGravando) return itemGravando.id;
+  return ultimaAcao(grade.acoesGravacao, agora)?.comando === 'iniciar' ? 'solta' : null;
 }
 
 /** O que deve estar no ar, gravando e carregado em `agora`, dada a linha do tempo já projetada. */
 export function estadoDesejado(grade: GradeDoDia, linha: Linha, agora: Instante, tempos: Tempos): EstadoDesejado {
   const segmento = segmentoEm(linha, agora);
+  const gravacaoId = gravacaoEm(grade, linha, agora);
   return {
     segmento,
     gcs: gcsEm(grade, linha, segmento, agora),
-    gravando: gravandoEm(grade, linha, agora),
+    gravacaoId,
+    gravando: gravacaoId !== null,
     preCarregar: cargasEm(linha, agora, tempos),
   };
 }

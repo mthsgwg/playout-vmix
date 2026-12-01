@@ -266,6 +266,19 @@ describe('Executor', () => {
     ]);
   });
 
+  it('gravação por item: dois itens seguidos com gravar param e iniciam na troca (I9)', async () => {
+    const { vmix, aplicar } = montar(
+      grade([gravado('D', 40, '09:30', { gravar: true }), gravado('E', 30, undefined, { gravar: true })]),
+    );
+    for (const hora of ['09:30', '09:31', '10:10', '10:11', '10:40']) await aplicar(hora);
+    expect(vmix.chamadas.filter((c) => c.includes('gravacao'))).toEqual([
+      '09:30:00 gravacao iniciar',
+      '10:10:00 gravacao parar',
+      '10:10:00 gravacao iniciar',
+      '10:40:00 gravacao parar',
+    ]);
+  });
+
   it('manual não envia nada; retomar força a fonte com corte', async () => {
     // O GC de 10:05 entraria se não fosse o manual.
     const gcs = [{ gcPadraoId: 'gcA', referencia: 'inicio' as const, deslocamentoMs: 5 * 60_000, duracaoMs: 30_000 }];

@@ -75,4 +75,17 @@ describe('estadoDesejado', () => {
       false,
     ]);
   });
+
+  it('gravacaoId: item com gravar cuja janela contém agora, senão "solta" pela ação solta, senão null (I9)', () => {
+    const g = grade(
+      [gravado('D', 40, '09:30', { gravar: true }), gravado('E', 30, undefined, { gravar: true }), gravado('F', 20)],
+      [
+        { horario: h('09:00'), comando: 'iniciar' },
+        { horario: h('11:30'), comando: 'parar' },
+      ],
+    );
+    const horas = ['08:59', '09:00', '09:30', '10:09:59', '10:10', '10:40', '11:00', '11:30'];
+    expect(horas.map((x) => em(g, x).gravacaoId)).toEqual([null, 'solta', 'D', 'D', 'E', 'solta', 'solta', null]);
+    expect(horas.map((x) => em(g, x).gravando)).toEqual([false, true, true, true, true, true, true, false]);
+  });
 });

@@ -86,7 +86,8 @@ export class Executor {
   private readonly gcsFalhos = new Set<string>();
   /** GCs cuja saída falhou → instante da última tentativa (`gcPreso` sai uma vez por sequência de falhas). */
   private readonly gcsPresos = new Map<string, Instante>();
-  private gravando = false;
+  /** Gravação dada como em curso (`gravacaoId` do estado desejado aplicado); `null` = parada. */
+  private gravacao: string | null = null;
 
   constructor(
     private readonly portas: Portas,
@@ -122,7 +123,7 @@ export class Executor {
     await this.preCarregar(desejado.preCarregar, agora, resultado);
     await this.descarregarSobras(desejado.preCarregar);
     await this.aplicarGcs(desejado, agora, resultado);
-    await this.aplicarGravacao(desejado.gravando, agora, resultado);
+    await this.aplicarGravacao(desejado.gravacaoId, agora, resultado);
     return resultado;
   }
 
@@ -347,13 +348,26 @@ export class Executor {
     }
   }
 
-  /** Inicia/para a gravação pela diferença; em erro o estado aplicado não muda (tenta no próximo tick). */
-  private async aplicarGravacao(gravando: boolean, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
-    if (gravando === this.gravando) return;
+  /**
+   * Gravação pela diferença de id: para a atual (se houver) e inicia a pedida (se houver), então dois itens
+   * seguidos com `gravar` dão duas gravações. Cada passo só muda o estado aplicado se der certo; o que faltar
+   * é tentado no próximo tick.
+   */
+  private async aplicarGravacao(
+    desejada: string | null,
+    agora: Instante,
+    resultado: ResultadoAplicacao,
+  ): Promise<void> {
+    if (desejada === this.gravacao) return;
     try {
-      if (gravando) await this.portas.vmix.iniciarGravacao();
-      else await this.portas.vmix.pararGravacao();
-      this.gravando = gravando;
+      if (this.gravacao !== null) {
+        await this.portas.vmix.pararGravacao();
+        this.gravacao = null;
+      }
+      if (desejada !== null) {
+        await this.portas.vmix.iniciarGravacao();
+        this.gravacao = desejada;
+      }
     } catch {
       resultado.ocorrencias.push({ tipo: 'gravacaoFalhou', em: agora });
     }
