@@ -1,0 +1,96 @@
+import { AcaoGravacao, GradeDoDia, Instante, Item, JanelaItem, Linha, Segmento, Tempos } from './tipos';
+
+export interface Carga {
+  chave: string;
+  caminho: string;
+}
+
+export interface EstadoDesejado {
+  segmento: Segmento;
+  gcs: string[];
+  gravando: boolean;
+  preCarregar: Carga[];
+}
+
+export function chaveCarga(itemId: string, alvo: 'item' | 'reserva'): string {
+  return `${itemId}:${alvo}`;
+}
+
+/** O segmento que contém `agora` (`inicio <= agora < fim`); a linha cobre todo instante finito. */
+function segmentoEm(linha: Linha, agora: Instante): Segmento {
+  const segmento = linha.segmentos.find((s) => s.inicio <= agora && agora < s.fim);
+  if (!segmento) throw new Error(`nenhum segmento cobre o instante ${agora}`);
+  return segmento;
+}
+
+/** Arquivos que devem estar carregados: gravado/reserva de `inicio − preCarregarMs` até o fim do segmento. */
+function cargasEm(linha: Linha, agora: Instante, tempos: Tempos): Carga[] {
+  const cargas = new Map<string, Carga>();
+  for (const { inicio, fim, fonte } of linha.segmentos) {
+    if (fonte.tipo !== 'gravado' && fonte.tipo !== 'reserva') continue;
+    if (!(inicio - tempos.preCarregarMs <= agora && agora < fim)) continue;
+    const chave = chaveCarga(fonte.itemId, fonte.tipo === 'gravado' ? 'item' : 'reserva');
+    if (!cargas.has(chave)) cargas.set(chave, { chave, caminho: fonte.caminho });
+  }
+  return [...cargas.values()];
+}
+
+/** Fim do conteúdo próprio do item: fim do arquivo (gravado, contado da entrada real) ou horário limite (live). */
+function fimReferencia(item: Item, inicioNoAr: Instante): Instante {
+  return item.tipo === 'gravado' ? inicioNoAr + item.arquivo.duracaoMs : item.limite;
+}
+
+/**
+ * GCs no ar em `agora`: cada ação vale em `[base, base + duracaoMs)` recortado pela janela do item, e só
+ * enquanto a fonte própria do item (gravado ou live, não reserva nem contingência) está no ar.
+ */
+function gcsEm(grade: GradeDoDia, linha: Linha, segmento: Segmento, agora: Instante): string[] {
+  const fonte = segmento.fonte;
+  if (fonte.tipo !== 'gravado' && fonte.tipo !== 'live') return [];
+
+  const noAr = new Set<string>();
+  // `linhaDoTempo` devolve uma janela por item, na ordem da grade (ids não são necessariamente únicos).
+  grade.itens.forEach((item, indice) => {
+    const janela: JanelaItem = linha.janelas[indice];
+    if (item.id !== fonte.itemId || janela.inicioNoAr === null) return;
+
+    for (const gc of item.gcs) {
+      const base =
+        gc.referencia === 'inicio'
+          ? janela.inicioNoAr + gc.deslocamentoMs
+          : fimReferencia(item, janela.inicioNoAr) - gc.deslocamentoMs;
+      const de = Math.max(base, janela.inicio);
+      const ate = Math.min(base + gc.duracaoMs, janela.fim);
+      if (de <= agora && agora < ate) noAr.add(gc.gcPadraoId);
+    }
+  });
+  return [...noAr].sort();
+}
+
+/** A última ação de gravação com `horario <= agora` (em empate de horário, a posterior na lista). */
+function ultimaAcao(acoes: readonly AcaoGravacao[], agora: Instante): AcaoGravacao | null {
+  let ultima: AcaoGravacao | null = null;
+  for (const acao of acoes) {
+    if (acao.horario <= agora && (ultima === null || acao.horario >= ultima.horario)) ultima = acao;
+  }
+  return ultima;
+}
+
+function gravandoEm(grade: GradeDoDia, linha: Linha, agora: Instante): boolean {
+  const itemGravando = grade.itens.some((item, indice) => {
+    const janela = linha.janelas[indice];
+    return item.gravar && janela.inicio <= agora && agora < janela.fim;
+  });
+  return itemGravando || ultimaAcao(grade.acoesGravacao, agora)?.comando === 'iniciar';
+}
+
+/** O que deve estar no ar, gravando e carregado em `agora`, dada a linha do tempo já projetada. */
+export function estadoDesejado(grade: GradeDoDia, linha: Linha, agora: Instante, tempos: Tempos): EstadoDesejado {
+  const segmento = segmentoEm(linha, agora);
+  return {
+    segmento,
+    gcs: gcsEm(grade, linha, segmento, agora),
+    gravando: gravandoEm(grade, linha, agora),
+    preCarregar: cargasEm(linha, agora, tempos),
+  };
+}
