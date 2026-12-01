@@ -61,8 +61,11 @@ export class Executor {
   private _manual = false;
   /** Rótulo da fonte da grade dada como aplicada (não é tentada de novo enquanto for a desejada). */
   private aplicada: string | null = null;
-  /** Pedido por `retomar()`: a próxima fonte vai ao ar mesmo que seja a Rede Minas; vale até uma ser aplicada. */
+  /** Pedido por `retomar()`: a próxima fonte vai ao ar mesmo que seja a Rede Minas antes da grade; dura até uma
+   * fonte ser aplicada. */
   private forcarReentrada = false;
+  /** Inputs SRT numa sequência de falhas de `colocarNoAr` (a ocorrência sai uma vez por sequência). */
+  private readonly livesEmFalha = new Set<string>();
   /** O que o executor colocou no ar por último com sucesso (inclui contingência e tela de segurança). */
   private noAr: FonteVmix | null = null;
   private readonly carregadas = new Set<string>();
@@ -125,9 +128,11 @@ export class Executor {
     const fonte = segmento.fonte;
     const pedido = rotulo(fonte);
     if (pedido === this.aplicada) return;
-    // R6: fora da grade, sem nada aplicado ainda (serviço recém-iniciado), a Rede Minas já está no ar e o
-    // playout não mexe. Depois de `retomar()` o estado do vMix é desconhecido, então a Rede Minas vai ao ar.
-    if (fonte.tipo === 'redeMinas' && this.aplicada === null && !this.forcarReentrada) return;
+    // R6: antes da grade, sem nada aplicado ainda (serviço recém-iniciado), a Rede Minas já está no ar e o
+    // playout não mexe. Depois da grade ela sempre vai (o serviço pode ter reiniciado no meio do último item),
+    // e depois de `retomar()` também (o estado do vMix é desconhecido).
+    const antesDaGrade = segmento.inicio === -Infinity;
+    if (fonte.tipo === 'redeMinas' && antesDaGrade && this.aplicada === null && !this.forcarReentrada) return;
     if (ehArquivo(fonte) && this.cargasFalhas.has(chaveDoArquivo(fonte))) return;
 
     const natural = agora - segmento.inicio < TOLERANCIA_NATURAL_MS;
@@ -143,8 +148,15 @@ export class Executor {
       try {
         await this.colocar({ tipo: 'srt', input: fonte.input }, transicao, 0);
         this.marcarAplicada(pedido);
+        this.livesEmFalha.delete(fonte.input);
       } catch {
-        resultado.ocorrencias.push({ tipo: 'liveFalhou', input: fonte.input, em: agora });
+        // A live não conta como aplicada (tenta de novo a cada tick); enquanto isso, nada de quadro congelado:
+        // contingência por baixo, uma vez (se ela falhar, a tela de segurança).
+        if (!this.livesEmFalha.has(fonte.input)) {
+          this.livesEmFalha.add(fonte.input);
+          resultado.ocorrencias.push({ tipo: 'liveFalhou', input: fonte.input, em: agora });
+        }
+        if (!this.camadaDeSegurancaNoAr()) await this.colocarFixo('contingencia', CORTE, agora, resultado);
       }
       return;
     }
@@ -164,6 +176,11 @@ export class Executor {
       this.cargasFalhas.add(chave);
       resultado.fatos.push(falhaDaChave(chave, agora));
     }
+  }
+
+  /** Contingência ou tela de segurança já no ar (posta pelo executor). */
+  private camadaDeSegurancaNoAr(): boolean {
+    return this.noAr?.tipo === 'fixo' && this.noAr.papel !== 'redeMinas';
   }
 
   private marcarAplicada(pedido: string): void {
@@ -213,7 +230,7 @@ export class Executor {
   /**
    * GCs pela diferença. Só entram com a fonte própria do item de fato no ar (não sobre a contingência posta
    * no lugar de um arquivo quase no fim, nem com a troca de fonte falhando). Um GC que falhou ao entrar só é
-   * tentado de novo depois de sair de `desejado.gcs`.
+   * tentado de novo depois de sair de `desejado.gcs`; um que falhou ao sair é tentado de novo a cada tick.
    */
   private async aplicarGcs(desejado: EstadoDesejado, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
     const desejados = new Set(desejado.gcs);
@@ -224,11 +241,11 @@ export class Executor {
 
     for (const id of [...this.gcsNoAr]) {
       if (queridos.has(id)) continue;
-      this.gcsNoAr.delete(id);
       try {
         await this.portas.gc.sair(id);
+        this.gcsNoAr.delete(id);
       } catch {
-        // Ignorado: o GC deixa de ser acompanhado; não há outra camada para tirá-lo.
+        // Sem ocorrência; o GC continua contado como no ar e a saída é tentada de novo no próximo tick.
       }
     }
 

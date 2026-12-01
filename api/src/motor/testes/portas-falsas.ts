@@ -47,6 +47,11 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
     this.rotulosQueFalham.add(rotulo);
   }
 
+  /** Desfaz `falharNoAr(rotulo)`. */
+  normalizarNoAr(rotulo: string): void {
+    this.rotulosQueFalham.delete(rotulo);
+  }
+
   /** `iniciarGravacao` e `pararGravacao` passam a lançar. */
   falharGravacao(): void {
     this.gravacaoFalha = true;
@@ -80,9 +85,14 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
 export class GcFalso extends PortaFalsa implements PortaGc {
   private readonly idsQueFalham = new Set<string>();
 
-  /** `entrar` deste GC padrão passa a lançar. */
+  /** `entrar` e `sair` deste GC padrão passam a lançar. */
   falharGc(gcPadraoId: string): void {
     this.idsQueFalham.add(gcPadraoId);
+  }
+
+  /** Desfaz `falharGc(gcPadraoId)`. */
+  normalizarGc(gcPadraoId: string): void {
+    this.idsQueFalham.delete(gcPadraoId);
   }
 
   entrar(gcPadraoId: string): Promise<void> {
@@ -90,6 +100,6 @@ export class GcFalso extends PortaFalsa implements PortaGc {
   }
 
   sair(gcPadraoId: string): Promise<void> {
-    return this.registrar(`gc sair ${gcPadraoId}`, false);
+    return this.registrar(`gc sair ${gcPadraoId}`, this.idsQueFalham.has(gcPadraoId));
   }
 }

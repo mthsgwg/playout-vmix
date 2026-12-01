@@ -2,7 +2,7 @@ import { estadoDesejado } from './estado-desejado';
 import { Executor, Ocorrencia } from './executor';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
-import { gravado, grade, live, sinal } from './testes/fabricas';
+import { gravado, grade, live, reserva, sinal } from './testes/fabricas';
 import { GcFalso, VmixFalso } from './testes/portas-falsas';
 import { h } from './testes/tempo';
 
@@ -60,15 +60,18 @@ describe('Executor', () => {
   it('retomada com menos de 30 s restantes vai para a contingência', async () => {
     const { vmix, aplicar } = montar(grade([gravado('G', 45, '12:00')]));
     await aplicar('12:44:40');
+    await aplicar('12:44:41');
     expect(noAr(vmix.chamadas)).toEqual(['12:44:40 noAr fixo:contingencia corte pos:0']);
   });
 
-  it('fora da grade sem nada aplicado não envia fonte', async () => {
-    for (const hora of ['09:00', '10:40']) {
-      const { vmix, aplicar } = montar(grade([gravado('A', 30, '10:00')]));
-      await aplicar(hora);
-      expect(noAr(vmix.chamadas)).toEqual([]);
-    }
+  it('executor novo: antes da grade não envia fonte; depois da grade corta para a Rede Minas', async () => {
+    const antes = montar(grade([gravado('A', 30, '10:00')]));
+    await antes.aplicar('09:00');
+    expect(noAr(antes.vmix.chamadas)).toEqual([]);
+
+    const depois = montar(grade([gravado('A', 30, '10:00')]));
+    await depois.aplicar('10:40');
+    expect(noAr(depois.vmix.chamadas)).toEqual(['10:40:00 noAr fixo:redeMinas corte pos:0']);
   });
 
   it('ao sair do último item corta para a Rede Minas', async () => {
@@ -76,6 +79,15 @@ describe('Executor', () => {
     await aplicar('10:00');
     await aplicar('10:30');
     expect(vmix.chamadas).toContain('10:30:00 noAr fixo:redeMinas corte pos:0');
+  });
+
+  it('reinício no último item com a carga falhando corta para a Rede Minas', async () => {
+    const { vmix, fatos, aplicar } = montar(grade([gravado('A', 30, '10:00')]));
+    vmix.falharCarregar('C:/videos/A.mp4');
+    await aplicar('10:20');
+    await aplicar('10:20:01');
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:20') }]);
+    expect(noAr(vmix.chamadas)).toEqual(['10:20:01 noAr fixo:redeMinas corte pos:0']);
   });
 
   it('falha ao carregar vira um fato só (foco de revisão 4)', async () => {
@@ -86,6 +98,13 @@ describe('Executor', () => {
     await aplicar('09:58:01');
     expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('09:58') }]);
     expect(vmix.chamadas.filter((c) => c.includes(' carregar '))).toEqual(['09:58:00 carregar A:item C:/videos/A.mp4']);
+  });
+
+  it('reserva que falha ao carregar vira fato com alvo reserva', async () => {
+    const { vmix, fatos, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('RB', 40) })]));
+    vmix.falharCarregar('C:/videos/RB.mp4');
+    await aplicar('10:03');
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'L', alvo: 'reserva', em: h('10:03') }]);
   });
 
   it('contingência que falha vai para a tela de segurança', async () => {
@@ -117,6 +136,24 @@ describe('Executor', () => {
     for (const hora of ['10:00', '10:00:05', '10:00:10', '10:30']) await outro.aplicar(hora);
     expect(outro.gc.chamadas).toEqual(['10:00:00 gc entrar gcX', '10:30:00 gc entrar gcX']);
     expect(outro.ocorrencias.map((o) => o.tipo === 'gcFalhou' && o.itemId)).toEqual(['A', 'B']);
+  });
+
+  it('GC que não sai é tentado de novo a cada tick até sair', async () => {
+    const { gc, ocorrencias, aplicar } = montar(grade([G]));
+    await aplicar('12:00:05');
+    gc.falharGc('gc1');
+    await aplicar('12:00:13');
+    await aplicar('12:00:14');
+    gc.normalizarGc('gc1');
+    await aplicar('12:00:15');
+    await aplicar('12:00:16');
+    expect(gc.chamadas).toEqual([
+      '12:00:05 gc entrar gc1',
+      '12:00:13 gc sair gc1',
+      '12:00:14 gc sair gc1',
+      '12:00:15 gc sair gc1',
+    ]);
+    expect(ocorrencias).toEqual([]);
   });
 
   it('gravação pela diferença', async () => {
@@ -193,25 +230,70 @@ describe('Executor', () => {
     expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:00') }]);
   });
 
-  it('live e gravação que falham viram ocorrência e são tentadas de novo', async () => {
-    const { vmix, ocorrencias, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00', { gravar: true })]), {
+  it('live que falha: contingência por baixo uma vez, live tentada a cada tick, ocorrência uma por sequência', async () => {
+    const { vmix, fatos, ocorrencias, aplicar } = montar(
+      grade([gravado('A', 30, '10:00'), live('L', 'SRT-1', undefined, '11:00')]),
+      { iniciais: [sinal('SRT-1', true, '09:00')] },
+    );
+    await aplicar('10:00');
+    vmix.falharNoAr('srt:SRT-1');
+    await aplicar('10:30');
+    await aplicar('10:30:01');
+    vmix.normalizarNoAr('srt:SRT-1');
+    await aplicar('10:30:02');
+    await aplicar('10:30:03');
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr carregado:A:item corte pos:0',
+      '10:30:00 noAr srt:SRT-1 corte pos:0',
+      '10:30:00 noAr fixo:contingencia corte pos:0',
+      '10:30:01 noAr srt:SRT-1 corte pos:0',
+      '10:30:02 noAr srt:SRT-1 corte pos:0',
+    ]);
+    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', em: h('10:30') }]);
+
+    // Depois de a live ter entrado, uma nova sequência de falhas volta a gerar a ocorrência.
+    fatos.push(sinal('SRT-1', false, '10:40'), sinal('SRT-1', true, '10:40:10'));
+    vmix.falharNoAr('srt:SRT-1');
+    await aplicar('10:40:03');
+    await aplicar('10:40:10');
+    expect(ocorrencias).toEqual([
+      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:30') },
+      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:40:10') },
+    ]);
+  });
+
+  it('live e contingência que falham: tela de segurança uma vez, só a live é tentada de novo', async () => {
+    const { vmix, ocorrencias, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
       iniciais: [sinal('SRT-1', true, '09:59')],
     });
     vmix.falharNoAr('srt:SRT-1');
-    vmix.falharGravacao();
+    vmix.falharNoAr('fixo:contingencia');
     await aplicar('10:00');
     await aplicar('10:00:01');
-    expect(vmix.chamadas).toEqual([
+    expect(noAr(vmix.chamadas)).toEqual([
       '10:00:00 noAr srt:SRT-1 corte pos:0',
-      '10:00:00 gravacao iniciar',
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+      '10:00:00 noAr fixo:telaSeguranca corte pos:0',
       '10:00:01 noAr srt:SRT-1 corte pos:0',
-      '10:00:01 gravacao iniciar',
     ]);
     expect(ocorrencias).toEqual([
       { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:00') },
-      { tipo: 'gravacaoFalhou', em: h('10:00') },
-      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:00:01') },
-      { tipo: 'gravacaoFalhou', em: h('10:00:01') },
+      { tipo: 'fonteFixaFalhou', papel: 'contingencia', em: h('10:00') },
+    ]);
+  });
+
+  it('gravação que falha vira ocorrência e é tentada de novo', async () => {
+    const { vmix, ocorrencias, aplicar } = montar(grade([gravado('D', 40, '09:30', { gravar: true })]));
+    vmix.falharGravacao();
+    await aplicar('09:30');
+    await aplicar('09:30:01');
+    expect(vmix.chamadas.filter((c) => c.includes('gravacao'))).toEqual([
+      '09:30:00 gravacao iniciar',
+      '09:30:01 gravacao iniciar',
+    ]);
+    expect(ocorrencias).toEqual([
+      { tipo: 'gravacaoFalhou', em: h('09:30') },
+      { tipo: 'gravacaoFalhou', em: h('09:30:01') },
     ]);
   });
 
