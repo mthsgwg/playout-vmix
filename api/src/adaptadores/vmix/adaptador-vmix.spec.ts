@@ -857,6 +857,46 @@ describe('AdaptadorVmix', () => {
       ).rejects.toThrow(/Cut/);
     });
 
+    // Revisão final, M2: o atraso do corte se lê pelo log (hora com milissegundos).
+    describe('log de cada comando de fonte', () => {
+      it('comando aceito: uma linha info com o input, a transição e (arquivo) a posição', async () => {
+        await adaptador.carregar('G:item', '/media/a.mp4');
+        const po = porTitulo(tituloCarga('G:item', '/media/a.mp4'));
+        infos.length = 0;
+
+        await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 754_321);
+        await adaptador.colocarNoAr({ tipo: 'srt', input: 'k-srt' }, { tipo: 'fade', duracaoMs: 500 }, 0);
+        await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'telaSeguranca' }, { tipo: 'stinger', numero: 2 }, 0);
+        falso.ativo = 1;
+        await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'fade', duracaoMs: 3000 }, 0);
+
+        expect(infos).toEqual([
+          `vMix: no ar ${po?.number} "${po?.title}" (corte, posição 0:12:34.321)`,
+          'vMix: no ar 19 "SRT  5000" (fade de 500 ms)',
+          'vMix: no ar 3 "Tela de Segurança" (stinger 2)',
+          `vMix: no ar ${po?.number} "${po?.title}" (fade de 3000 ms, posição 0:00:00.000)`,
+        ]);
+      });
+
+      it('input que já estava no programa: a linha diz que não houve nova transição', async () => {
+        falso.ativo = 2;
+
+        await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'contingencia' }, { tipo: 'corte' }, 0);
+
+        expect(infos).toEqual(['vMix: 2 "Contingência" já estava no programa (sem nova transição)']);
+      });
+
+      it('comando que falha não vai para o log como aceito', async () => {
+        falso.falhar('Cut');
+
+        await expect(
+          adaptador.colocarNoAr({ tipo: 'fixo', papel: 'telaSeguranca' }, { tipo: 'corte' }, 0),
+        ).rejects.toThrow();
+
+        expect(infos).toEqual([]);
+      });
+    });
+
     describe('VmixSemResposta (I1)', () => {
       it('leitura do estado sem resposta: VmixSemResposta, sem nenhuma função', async () => {
         const curto = new ClienteComGancho({ url, timeoutMs: 80 });

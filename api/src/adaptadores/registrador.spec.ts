@@ -10,12 +10,23 @@ describe('registrador', () => {
     jest.restoreAllMocks();
   });
 
-  it('console: [AAAA-MM-DD HH:MM:SS] msg na hora de America/Sao_Paulo', () => {
+  it('console: [AAAA-MM-DD HH:MM:SS.mmm] msg na hora de America/Sao_Paulo', () => {
     const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
 
     registradorConsole.info('vMix voltou');
 
-    expect(log).toHaveBeenCalledWith('[2026-12-07 12:04:05] vMix voltou');
+    expect(log).toHaveBeenCalledWith('[2026-12-07 12:04:05.000] vMix voltou');
+  });
+
+  it('console: os milissegundos aparecem com três dígitos (para medir o atraso de um corte pelo log)', () => {
+    jest.setSystemTime(new Date('2026-12-07T15:04:05.007Z'));
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    registradorConsole.info('corte');
+    jest.setSystemTime(new Date('2026-12-07T15:04:05.123Z'));
+    registradorConsole.info('corte');
+
+    expect(log.mock.calls).toEqual([['[2026-12-07 12:04:05.007] corte'], ['[2026-12-07 12:04:05.123] corte']]);
   });
 
   it('console: erro vai para console.error com o mesmo formato', () => {
@@ -23,7 +34,7 @@ describe('registrador', () => {
 
     registradorConsole.erro('vMix não respondeu');
 
-    expect(erro).toHaveBeenCalledWith('[2026-12-07 12:04:05] vMix não respondeu');
+    expect(erro).toHaveBeenCalledWith('[2026-12-07 12:04:05.000] vMix não respondeu');
   });
 
   it('console: meia-noite local sai como 00:MM:SS (não 24)', () => {
@@ -32,7 +43,7 @@ describe('registrador', () => {
 
     registradorConsole.info('virou o dia');
 
-    expect(log).toHaveBeenCalledWith('[2026-12-08 00:00:09] virou o dia');
+    expect(log).toHaveBeenCalledWith('[2026-12-08 00:00:09.000] virou o dia');
   });
 
   it('mudo: não escreve nada', () => {

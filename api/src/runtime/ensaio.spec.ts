@@ -264,6 +264,21 @@ describe('prepararEnsaio', () => {
     expect(registro.linhas.join('\n')).toMatch(/já terminou/);
   });
 
+  // Revisão final, M6: até 30 min depois do fim o ensaio ainda fecha a grade (Rede Minas, gravação, GCs).
+  it('grade que terminou há menos de 30 min: o log diz que o ensaio só fecha a grade, não que não fará nada', async () => {
+    const { data, hora } = brasilia(Date.now() - 10 * 60_000);
+    const grade = {
+      data,
+      itens: [{ id: 'a', nome: 'Programa A', inicio: hora, tipo: 'gravado', arquivo: CAMINHO, duracao: '00:05:00' }],
+    };
+    ensaio = await prepararEnsaio(configJson(vmixUrl, gcUrl), grade, { log: registro.log });
+
+    const texto = registro.linhas.join('\n');
+    expect(texto).not.toMatch(/não vai fazer nada/);
+    expect(texto).toMatch(/só fecha a grade/);
+    expect(texto).toMatch(/Rede Minas/);
+  });
+
   describe('Telegram', () => {
     let telegram: ServidorHttpFalso;
     let urlTelegram: string;

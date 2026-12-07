@@ -8,7 +8,18 @@ import { ClienteVmix } from '../adaptadores/vmix/cliente-vmix';
 import { DetectorDeSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { acharInput, EstadoVmix } from '../adaptadores/vmix/estado-vmix';
 import { SnapshotsVmix } from '../adaptadores/vmix/snapshots-vmix';
-import { diaMes, GradeDoDia, hora, Instante, planoNominal, PortaAvisos, Problema, Tempos, validarGrade } from '../motor';
+import {
+  diaMes,
+  GradeDoDia,
+  hora,
+  Instante,
+  planoNominal,
+  PortaAvisos,
+  PRAZO_PARA_FECHAR_A_GRADE_MS,
+  Problema,
+  Tempos,
+  validarGrade,
+} from '../motor';
 import { ConfigPlayout, InputsFixosConfig, lerConfig } from './config';
 import { lerGradeJson } from './grade-json';
 import { Runtime } from './runtime';
@@ -291,11 +302,20 @@ function resumirPartida(
 
   const primeiro = grade.itens[0].inicio;
   const dia = diaMes(grade.data);
-  if (Date.now() >= fimDaGrade) {
+  const prazo = fimDaGrade + PRAZO_PARA_FECHAR_A_GRADE_MS;
+  if (Date.now() >= prazo) {
     escreverNoLog(
       log,
       'erro',
       `A grade de ${dia} já terminou (fim previsto às ${hora(fimDaGrade)}): o ensaio não vai fazer nada. Confira a data da grade.`,
+    );
+  } else if (Date.now() >= fimDaGrade) {
+    // Até 30 min depois do fim o motor ainda fecha a grade (o serviço pode ter caído no fim): o vMix é tocado.
+    escreverNoLog(
+      log,
+      'erro',
+      `A grade de ${dia} já terminou (fim previsto às ${hora(fimDaGrade)}): o ensaio só fecha a grade (Rede Minas no ar, ` +
+        `gravação parada, GCs fora do ar), tentando até as ${hora(prazo)}, e depois fica quieto. Confira a data da grade.`,
     );
   } else if (primeiro.tipo === 'fixo') {
     info(

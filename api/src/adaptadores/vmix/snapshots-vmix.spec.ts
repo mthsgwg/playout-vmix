@@ -265,6 +265,54 @@ describe('SnapshotsVmix', () => {
     expect(await readdir(pasta)).toEqual([]);
   });
 
+  // Revisão final, M3: mensagem com o caminho (que leva o contador) derrotava a deduplicação.
+  describe('falhas repetidas com o caminho do arquivo (que muda a cada snapshot)', () => {
+    it('o vMix que não grava o snapshot: uma linha só no log, sem o caminho do arquivo', async () => {
+      const snapshots = new SnapshotsVmix(cliente, pasta, { esperaMs: 60, log });
+
+      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt')).toBeNull();
+
+      expect(log.erro).toHaveBeenCalledTimes(1);
+      expect(log.erro.mock.calls[0][0]).not.toMatch(/k-srt-\d+\.jpg/);
+    });
+
+    it('apagar que falha com o erro do Node (que traz o caminho): uma linha só no log', async () => {
+      falso.imagemDe('k-srt', 'x');
+      jest.spyOn(fsp, 'unlink').mockImplementation(async (caminho) => {
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${String(caminho)}'`), {
+          code: 'EBUSY',
+          syscall: 'unlink',
+          path: String(caminho),
+        });
+      });
+      const snapshots = new SnapshotsVmix(cliente, pasta, { log });
+
+      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt')).toBe(sha1('x'));
+
+      expect(log.erro).toHaveBeenCalledTimes(1);
+      expect(log.erro.mock.calls[0][0]).toContain('EBUSY');
+      expect(log.erro.mock.calls[0][0]).not.toMatch(/k-srt-\d+\.jpg/);
+    });
+
+    it('ler o arquivo que falha com o erro do Node (que traz o caminho): uma linha só no log', async () => {
+      falso.imagemDe('k-srt', 'x');
+      jest.spyOn(fsp, 'readFile').mockImplementation(async (caminho) => {
+        throw Object.assign(new Error(`EACCES: permission denied, open '${String(caminho)}'`), {
+          code: 'EACCES',
+          syscall: 'open',
+          path: String(caminho),
+        });
+      });
+      const snapshots = new SnapshotsVmix(cliente, pasta, { log });
+
+      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt')).toBeNull();
+
+      expect(log.erro).toHaveBeenCalledTimes(1);
+      expect(log.erro.mock.calls[0][0]).toContain('EACCES');
+      expect(log.erro.mock.calls[0][0]).not.toMatch(/k-srt-\d+\.jpg/);
+    });
+  });
+
   it('a mesma falha repetida entra uma vez só no log, e uma falha nova entra de novo', async () => {
     const snapshots = new SnapshotsVmix(cliente, pasta, { log });
     falso.falhar('SnapshotInput');

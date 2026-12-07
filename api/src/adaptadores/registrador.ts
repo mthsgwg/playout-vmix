@@ -15,11 +15,16 @@ const FORMATO = new Intl.DateTimeFormat('pt-BR', {
   hourCycle: 'h23',
 });
 
-/** '[AAAA-MM-DD HH:MM:SS] msg', com a hora de America/Sao_Paulo. */
+/**
+ * '[AAAA-MM-DD HH:MM:SS.mmm] msg', com a hora de America/Sao_Paulo. Os milissegundos servem para medir, pelo log, o
+ * atraso de um corte em relação ao horário da grade.
+ */
 function linha(msg: string): string {
-  const partes = FORMATO.formatToParts(new Date());
+  const agora = new Date();
+  const partes = FORMATO.formatToParts(agora);
   const p = (tipo: Intl.DateTimeFormatPartTypes): string => partes.find((x) => x.type === tipo)?.value ?? '00';
-  return `[${p('year')}-${p('month')}-${p('day')} ${p('hour')}:${p('minute')}:${p('second')}] ${msg}`;
+  const ms = String(agora.getMilliseconds()).padStart(3, '0');
+  return `[${p('year')}-${p('month')}-${p('day')} ${p('hour')}:${p('minute')}:${p('second')}.${ms}] ${msg}`;
 }
 
 export const registradorConsole: Registrador = {

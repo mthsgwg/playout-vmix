@@ -81,7 +81,8 @@ describe('AvisosTelegram', () => {
       ]);
       expect(String(falso.requisicoes[0].cabecalhos['content-type'])).toContain('application/json');
       expect(avisos.pendentes).toBe(0);
-      expect(log.linhas).toEqual([]);
+      // M5: cada aviso também fica no log (info); o envio que deu certo não escreve mais nada.
+      expect(log.linhas).toEqual(['Aviso: 10h00 — um', 'Aviso: 10h05 — dois']);
     });
 
     it('enviar só enfileira: resolve na hora, sem tocar a rede', async () => {
@@ -234,7 +235,8 @@ describe('AvisosTelegram', () => {
       await avisos.esvaziar(0);
       await avisos.esvaziar(5000);
       expect(log.erros).toHaveLength(1);
-      expect(log.infos).toHaveLength(1);
+      // M5: a linha do próprio aviso vem antes; a da volta do servidor é uma só.
+      expect(log.infos).toEqual(['Aviso: a', 'Telegram: voltou a responder; 0 aviso(s) na fila']);
 
       await avisos.enviar(aviso('b'));
       await avisos.esvaziar(5001);
@@ -386,6 +388,8 @@ describe('AvisosTelegram', () => {
       const avisos = criar();
       await avisos.enviar(aviso('a'));
       await avisos.enviar(aviso('b'));
+      // M5: as linhas dos próprios avisos (uma por `enviar`) não contam; o que se mede são as falhas de envio.
+      log.linhas.length = 0;
 
       for (const agora of [0, 1000, 5000, 15_000, 35_000, 95_000, 155_000]) await avisos.esvaziar(agora);
 
@@ -443,6 +447,28 @@ describe('AvisosTelegram', () => {
 
       expect(log.erros).toHaveLength(1);
       expect(log.erros[0]).not.toContain(TOKEN);
+    });
+
+    // Revisão final, M3: a descrição é cortada em 200 caracteres; cortar antes de mascarar deixava um pedaço do token.
+    it('descrição longa que o corte de 200 caracteres pegaria no meio do token: mascarada antes do corte', async () => {
+      falso.proximas({ status: 400, corpo: { ok: false, description: `${'x'.repeat(190)}${TOKEN}` } });
+      const avisos = criar();
+      await avisos.enviar(aviso('a'));
+
+      await avisos.esvaziar(0);
+
+      expect(log.erros).toHaveLength(1);
+      expect(log.erros[0]).not.toContain(TOKEN.slice(0, 10));
+    });
+
+    // Revisão final, M5: com Telegram, o aviso também fica no log da janela.
+    it('enviar escreve o texto do aviso no log (info), com o token mascarado', async () => {
+      const avisos = criar();
+
+      await avisos.enviar(aviso('10h00 — um'));
+      await avisos.enviar(aviso(`10h01 — texto com ${TOKEN} dentro`));
+
+      expect(log.infos).toEqual(['Aviso: 10h00 — um', 'Aviso: 10h01 — texto com *** dentro']);
     });
 
     it('token vazio não estraga o texto do log (a máscara só vale com token)', async () => {

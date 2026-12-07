@@ -16,7 +16,8 @@ const dormir = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, m
  *
  * O playout roda na máquina do vMix, então a pasta é local e o vMix grava nela. `tirar` nunca lança: qualquer
  * falha (vMix que não responde, pasta sem permissão, arquivo que não vem) devolve `null` e vai para o log, uma
- * vez por falha diferente de cada input, para um vMix fora do ar não encher o log a cada segundo.
+ * vez por falha diferente de cada input, para um vMix fora do ar não encher o log a cada segundo. Por isso as
+ * mensagens não levam o nome do arquivo (que muda a cada snapshot, pelo contador), nem o que o Node põe nele.
  *
  * Toda chamada também varre os `<key>-<n>.jpg` que sobraram (vMix que gravou depois de desistirmos, apagar que
  * falha), para a pasta não crescer sem limite numa máquina sem operador. A varredura só loga se falhar.
@@ -49,7 +50,7 @@ export class SnapshotsVmix implements FonteSnapshots {
       // Um arquivo velho com este nome (sobra de outra execução) seria lido como o snapshot novo.
       await rm(arquivo, { force: true });
     } catch (erro) {
-      return this.falhou(inputKey, `pasta de snapshots ${this.pasta} inacessível: ${motivoDe(erro)}`);
+      return this.falhou(inputKey, `pasta de snapshots ${this.pasta} inacessível: ${motivoSemCaminho(erro)}`);
     }
     await this.varrerSobras(inputKey, nome, arquivo);
 
@@ -62,7 +63,7 @@ export class SnapshotsVmix implements FonteSnapshots {
 
     if (!(await this.esperar(arquivo))) {
       await this.limpar(arquivo);
-      return this.falhou(inputKey, `o vMix não gravou ${arquivo} em ${this.esperaMs} ms`);
+      return this.falhou(inputKey, `o vMix não gravou o snapshot em ${this.esperaMs} ms`);
     }
 
     let conteudo: Buffer;
@@ -70,14 +71,14 @@ export class SnapshotsVmix implements FonteSnapshots {
       conteudo = await readFile(arquivo);
     } catch (erro) {
       await this.limpar(arquivo);
-      return this.falhou(inputKey, `não consegui ler ${arquivo}: ${motivoDe(erro)}`);
+      return this.falhou(inputKey, `não consegui ler o snapshot: ${motivoSemCaminho(erro)}`);
     }
     try {
       await unlink(arquivo);
       this.ultimaMensagem.delete(chave(inputKey, 'apagar'));
     } catch (erro) {
       // O hash já está calculável: arquivo que sobrou só enche a pasta.
-      this.registrar(inputKey, 'apagar', `não consegui apagar o snapshot do input ${inputKey} em ${this.pasta}: ${motivoDe(erro)}`);
+      this.registrar(inputKey, 'apagar', `não consegui apagar o snapshot do input ${inputKey} em ${this.pasta}: ${motivoSemCaminho(erro)}`);
     }
     this.ultimaMensagem.delete(chave(inputKey, 'falha'));
     return createHash('sha1').update(conteudo).digest('hex');
@@ -122,7 +123,11 @@ export class SnapshotsVmix implements FonteSnapshots {
       this.ultimaMensagem.delete(chave(inputKey, 'varrer'));
       return;
     }
-    this.registrar(inputKey, 'varrer', `não consegui limpar snapshots velhos do input ${inputKey} em ${this.pasta}: ${motivoDe(primeiroErro)}`);
+    this.registrar(
+      inputKey,
+      'varrer',
+      `não consegui limpar snapshots velhos do input ${inputKey} em ${this.pasta}: ${motivoSemCaminho(primeiroErro)}`,
+    );
   }
 
   /** Tira do caminho um arquivo que não vamos usar (chegou pela metade, ou depois de a chamada falhar). */
@@ -147,3 +152,18 @@ type Categoria = 'falha' | 'apagar' | 'varrer';
 const chave = (inputKey: string, categoria: Categoria): string => `${categoria}:${inputKey}`;
 
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
+
+/**
+ * A mensagem do erro sem os caminhos que o Node põe nela (`EBUSY: ..., unlink 'C:\...\k-12.jpg'`): o nome do
+ * arquivo muda a cada snapshot e faria a mesma falha parecer nova a cada segundo.
+ */
+function motivoSemCaminho(erro: unknown): string {
+  let texto = motivoDe(erro);
+  if (typeof erro === 'object' && erro !== null) {
+    for (const campo of ['path', 'dest'] as const) {
+      const caminho = (erro as Partial<Record<typeof campo, unknown>>)[campo];
+      if (typeof caminho === 'string' && caminho !== '') texto = texto.split(`'${caminho}'`).join('').split(caminho).join('');
+    }
+  }
+  return texto.replace(/\s+/g, ' ').replace(/,\s*$/, '').trim();
+}

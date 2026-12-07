@@ -59,8 +59,12 @@ export class AvisosTelegram implements PortaAvisos {
     return this.fila.length;
   }
 
-  /** Só enfileira: resolve na hora e nunca rejeita. Fila cheia descarta o mais antigo e registra o texto no log. */
+  /**
+   * Escreve o texto no log (info, como o `AvisosNoLog`: o operador acompanha os avisos na janela também) e enfileira:
+   * resolve na hora e nunca rejeita. Fila cheia descarta o mais antigo e registra o texto no log.
+   */
   async enviar(aviso: Aviso): Promise<void> {
+    this.registrar('info', `Aviso: ${aviso.texto}`);
     this.fila.push({ aviso });
     while (this.fila.length > this.limiteFila) {
       const descartado = this.fila.shift();
@@ -180,7 +184,8 @@ export class AvisosTelegram implements PortaAvisos {
     if (typeof corpo !== 'object' || corpo === null) return undefined;
     const descricao = (corpo as { description?: unknown }).description;
     if (typeof descricao !== 'string' || descricao.trim() === '') return undefined;
-    return descricao.replace(/\s+/g, ' ').trim().slice(0, DESCRICAO_MAXIMA);
+    // Mascara antes de cortar: o corte no meio do token deixaria um pedaço dele que a máscara não reconhece.
+    return this.ocultarToken(descricao.replace(/\s+/g, ' ').trim()).slice(0, DESCRICAO_MAXIMA);
   }
 
   private detalhe(status: number, descricao: string | undefined): string {

@@ -42,6 +42,28 @@ function nomesDoArquivo(caminho: string): string[] {
 
 const mensagem = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
 
+/** `corte`, `fade de 1000 ms`, `stinger 2`. */
+function descreverTransicao(transicao: Transicao): string {
+  switch (transicao.tipo) {
+    case 'corte':
+      return 'corte';
+    case 'fade':
+      return `fade de ${transicao.duracaoMs} ms`;
+    case 'stinger':
+      return `stinger ${transicao.numero}`;
+  }
+}
+
+/** Posição no vídeo como `H:MM:SS.mmm` (o que um contador na imagem mostraria). */
+function descreverPosicao(ms: number): string {
+  const total = Math.max(0, Math.round(ms));
+  const dois = (n: number): string => String(n).padStart(2, '0');
+  const horas = Math.floor(total / 3_600_000);
+  const minutos = Math.floor(total / 60_000) % 60;
+  const segundos = Math.floor(total / 1000) % 60;
+  return `${horas}:${dois(minutos)}:${dois(segundos)}.${String(total % 1000).padStart(3, '0')}`;
+}
+
 /** O que se sabe do vMix na última leitura que deu certo: o input pedido (se ainda existe) e o input do programa. */
 interface Leitura {
   input: InputVmix | undefined;
@@ -118,7 +140,15 @@ export class AdaptadorVmix implements PortaVmix {
     if (carregado || (fonte.tipo === 'fixo' && fonte.papel === 'contingencia')) {
       await this.cliente.funcao('Play', { Input: input.key });
     }
-    if (!jaNoAr) await this.transicionar(input.key, transicao);
+    const descricao = `${input.number} "${input.title}"`;
+    if (jaNoAr) {
+      this.log.info(`vMix: ${descricao} já estava no programa (sem nova transição)`);
+      return;
+    }
+    await this.transicionar(input.key, transicao);
+    // Logo depois de o vMix aceitar a transição: a hora desta linha, menos a da grade, é o atraso do corte.
+    const posicao = carregado ? `, posição ${descreverPosicao(posicaoMs)}` : '';
+    this.log.info(`vMix: no ar ${descricao} (${descreverTransicao(transicao)}${posicao})`);
   }
 
   async iniciarGravacao(): Promise<void> {
