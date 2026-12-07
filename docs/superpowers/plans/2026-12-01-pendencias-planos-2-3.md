@@ -39,9 +39,16 @@ resultado dos spikes. Cada um precisa virar **critério de aceite** no plano ind
    chamadas de GC e gravação não podem segurar o corte (raia própria ou timeout ≤ 1 s); o sinal de
    vida externo deve refletir **ticks concluídos**, não só o processo vivo; o runtime captura
    rejeições do `tick`.
-5. **Sinal SRT.** Confirmação/debounce de presença (um "pisco" de 1 s antes da live real hoje conta
-   como "a live começou" e a live real é ignorada), conforme o que o spike S1 mostrar. Entregar os
-   sinais em ordem; não dar ticks antes da primeira leitura de sinais após um reinício.
+5. **Sinal SRT** (spike S1 feito; regra decidida em 2026-12-07, spec §6.5). Adaptador de sinal:
+   sem sinal = medidores do input em zero exato **e** dois snapshots seguidos iguais (snapshots só
+   enquanto o áudio estiver zerado, ~1 s de intervalo, input pela key). Mudanças no motor:
+   - `quedaParaContingenciaMs` passa de 3000 para **15000**;
+   - **paciência do início** (5 min, mesmo tempo da reserva): dentro dela, uma queda volta a
+     "esperando" (contingência no ar), sem `caiu`, sem `encerrada`; isso resolve o "pisco" de
+     1 s antes da live real, que hoje conta como "a live começou" e faz a live real ser ignorada;
+   - no fim da paciência, live fora do ar com reserva → reserva entra (mesmo que tenha piscado).
+   Entregar os sinais em ordem; não dar ticks antes da primeira leitura de sinais após um
+   reinício.
 6. **Contrato de `colocarNoAr`.** Rejeitar só quando o input não pode tocar; distinguir falha
    transitória. O motor já tolera falha transitória de gravado/reserva por 10 s.
 7. **Itens menores do executor:** manter a reserva no ar se o corte para a live que chegou falhar;
