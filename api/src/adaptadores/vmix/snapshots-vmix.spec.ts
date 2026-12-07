@@ -39,7 +39,8 @@ class ClienteQueGravaDepois extends ClienteVmix {
   override async funcao(nome: string, params: Record<string, string | number> = {}): Promise<void> {
     await super.funcao(nome, params);
     if (nome !== 'SnapshotInput') return;
-    for (const { aposMs, conteudo } of this.gravacao) {
+    // Só o primeiro SnapshotInput grava com atraso; os seguintes usam o `imagemDe` do vMix falso.
+    for (const { aposMs, conteudo } of this.gravacao.splice(0)) {
       this.gravacoes.push(
         new Promise<void>((resolve) => setTimeout(resolve, aposMs)).then(() =>
           writeFile(String(params.Value), conteudo).catch(() => undefined),
@@ -149,13 +150,59 @@ describe('SnapshotsVmix', () => {
     expect(await readdir(pasta)).toEqual([]);
   });
 
-  it('arquivo que só aparece depois de esperaMs: null', async () => {
+  it('arquivo que só aparece depois de esperaMs: null, e o próximo tirar varre a sobra', async () => {
     const lento = new ClienteQueGravaDepois(url, [{ aposMs: 600, conteudo: 'tarde-demais' }]);
+    const snapshots = new SnapshotsVmix(lento, pasta, { esperaMs: 150, log });
 
-    const hash = await new SnapshotsVmix(lento, pasta, { esperaMs: 150, log }).tirar('k-srt');
+    const hash = await snapshots.tirar('k-srt');
     await Promise.all(lento.gravacoes);
 
     expect(hash).toBeNull();
+    expect(await readdir(pasta)).toEqual(['k-srt-1.jpg']); // o vMix gravou depois de desistirmos
+
+    falso.imagemDe('k-srt', 'x');
+    expect(await snapshots.tirar('k-srt')).toBe(sha1('x'));
+
+    expect(await readdir(pasta)).toEqual([]);
+  });
+
+  describe('varredura de sobras', () => {
+    it('todo tirar apaga os <key>-<n>.jpg velhos do mesmo input e não toca em mais nada', async () => {
+      falso.imagemDe('k-srt', 'x');
+      await fsp.mkdir(pasta, { recursive: true });
+      const sobras = ['k-srt-7.jpg', 'k-srt-99.jpg'];
+      const intocados = ['k-outro-3.jpg', 'k-srt-extra-2.jpg', 'k-srt-1.png', 'k-srt-.jpg', 'leia-me.txt'];
+      for (const nome of [...sobras, ...intocados]) await writeFile(join(pasta, nome), 'conteúdo');
+
+      expect(await new SnapshotsVmix(cliente, pasta, { log }).tirar('k-srt')).toBe(sha1('x'));
+
+      expect((await readdir(pasta)).sort()).toEqual([...intocados].sort());
+      expect(log.erro).not.toHaveBeenCalled();
+    });
+
+    it('com o apagar sempre falhando, a pasta não cresce: fica só o último arquivo, e o log entra uma vez', async () => {
+      falso.imagemDe('k-srt', 'x');
+      jest.spyOn(fsp, 'unlink').mockRejectedValue(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }));
+      const snapshots = new SnapshotsVmix(cliente, pasta, { log });
+
+      for (let i = 0; i < 4; i += 1) expect(await snapshots.tirar('k-srt')).toBe(sha1('x'));
+
+      expect(await readdir(pasta)).toEqual(['k-srt-4.jpg']);
+      expect(log.erro).toHaveBeenCalledTimes(1);
+    });
+
+    it('não conseguir varrer só vai para o log, e uma vez só', async () => {
+      falso.imagemDe('k-srt', 'x');
+      const snapshots = new SnapshotsVmix(cliente, pasta, { log });
+      jest.spyOn(fsp, 'readdir').mockRejectedValue(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+
+      const primeiro = await snapshots.tirar('k-srt');
+      const segundo = await snapshots.tirar('k-srt');
+
+      expect([primeiro, segundo]).toEqual([sha1('x'), sha1('x')]);
+      expect(log.erro).toHaveBeenCalledTimes(1);
+      expect(log.erro.mock.calls[0][0]).toContain('EACCES');
+    });
   });
 
   it('arquivo ainda vazio (o vMix está gravando) não é lido como snapshot', async () => {

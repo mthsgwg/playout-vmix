@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rm, stat, unlink } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Registrador, registradorMudo } from '../registrador';
 import { ClienteVmix } from './cliente-vmix';
@@ -7,6 +7,7 @@ import { FonteSnapshots } from './detector-de-sinal';
 
 const INTERVALO_DE_LEITURA_MS = 25;
 
+const escaparParaRegex = (texto: string): string => texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const dormir = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -16,13 +17,17 @@ const dormir = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, m
  * O playout roda na máquina do vMix, então a pasta é local e o vMix grava nela. `tirar` nunca lança: qualquer
  * falha (vMix que não responde, pasta sem permissão, arquivo que não vem) devolve `null` e vai para o log, uma
  * vez por falha diferente de cada input, para um vMix fora do ar não encher o log a cada segundo.
+ *
+ * Toda chamada também varre os `<key>-<n>.jpg` que sobraram (vMix que gravou depois de desistirmos, apagar que
+ * falha), para a pasta não crescer sem limite numa máquina sem operador. A varredura só loga se falhar.
  */
 export class SnapshotsVmix implements FonteSnapshots {
   private readonly pasta: string;
   private readonly esperaMs: number;
   private readonly log: Registrador;
   private contador = 0;
-  private readonly ultimaFalha = new Map<string, string>();
+  /** Última mensagem registrada por input e categoria, para não repetir a mesma linha a cada segundo. */
+  private readonly ultimaMensagem = new Map<string, string>();
 
   constructor(
     private readonly cliente: ClienteVmix,
@@ -37,7 +42,8 @@ export class SnapshotsVmix implements FonteSnapshots {
 
   async tirar(inputKey: string): Promise<string | null> {
     this.contador += 1;
-    const arquivo = join(this.pasta, `${inputKey.replace(/[^A-Za-z0-9._-]/g, '_')}-${this.contador}.jpg`);
+    const nome = inputKey.replace(/[^A-Za-z0-9._-]/g, '_');
+    const arquivo = join(this.pasta, `${nome}-${this.contador}.jpg`);
     try {
       await mkdir(this.pasta, { recursive: true });
       // Um arquivo velho com este nome (sobra de outra execução) seria lido como o snapshot novo.
@@ -45,6 +51,7 @@ export class SnapshotsVmix implements FonteSnapshots {
     } catch (erro) {
       return this.falhou(inputKey, `pasta de snapshots ${this.pasta} inacessível: ${motivoDe(erro)}`);
     }
+    await this.varrerSobras(inputKey, nome, arquivo);
 
     try {
       await this.cliente.funcao('SnapshotInput', { Input: inputKey, Value: arquivo });
@@ -67,11 +74,12 @@ export class SnapshotsVmix implements FonteSnapshots {
     }
     try {
       await unlink(arquivo);
+      this.ultimaMensagem.delete(chave(inputKey, 'apagar'));
     } catch (erro) {
       // O hash já está calculável: arquivo que sobrou só enche a pasta.
-      this.registrar(inputKey, `não consegui apagar o snapshot do input ${inputKey} em ${this.pasta}: ${motivoDe(erro)}`);
+      this.registrar(inputKey, 'apagar', `não consegui apagar o snapshot do input ${inputKey} em ${this.pasta}: ${motivoDe(erro)}`);
     }
-    this.ultimaFalha.delete(inputKey);
+    this.ultimaMensagem.delete(chave(inputKey, 'falha'));
     return createHash('sha1').update(conteudo).digest('hex');
   }
 
@@ -95,21 +103,47 @@ export class SnapshotsVmix implements FonteSnapshots {
     }
   }
 
+  /** Apaga os `<nome>-<n>.jpg` do input que não são o de agora. Melhor esforço: o que falhar só vai para o log. */
+  private async varrerSobras(inputKey: string, nome: string, atual: string): Promise<void> {
+    const padrao = new RegExp(`^${escaparParaRegex(nome)}-\\d+\\.jpg$`);
+    let primeiroErro: unknown;
+    try {
+      for (const arquivo of await readdir(this.pasta)) {
+        const caminho = join(this.pasta, arquivo);
+        if (caminho === atual || !padrao.test(arquivo)) continue;
+        await rm(caminho, { force: true }).catch((erro: unknown) => {
+          primeiroErro ??= erro;
+        });
+      }
+    } catch (erro) {
+      primeiroErro ??= erro;
+    }
+    if (primeiroErro === undefined) {
+      this.ultimaMensagem.delete(chave(inputKey, 'varrer'));
+      return;
+    }
+    this.registrar(inputKey, 'varrer', `não consegui limpar snapshots velhos do input ${inputKey} em ${this.pasta}: ${motivoDe(primeiroErro)}`);
+  }
+
   /** Tira do caminho um arquivo que não vamos usar (chegou pela metade, ou depois de a chamada falhar). */
   private async limpar(arquivo: string): Promise<void> {
     await rm(arquivo, { force: true }).catch(() => undefined);
   }
 
   private falhou(inputKey: string, mensagem: string): null {
-    this.registrar(inputKey, `Snapshot do input ${inputKey} falhou: ${mensagem}`);
+    this.registrar(inputKey, 'falha', `Snapshot do input ${inputKey} falhou: ${mensagem}`);
     return null;
   }
 
-  private registrar(inputKey: string, mensagem: string): void {
-    if (this.ultimaFalha.get(inputKey) === mensagem) return;
-    this.ultimaFalha.set(inputKey, mensagem);
+  private registrar(inputKey: string, categoria: Categoria, mensagem: string): void {
+    const c = chave(inputKey, categoria);
+    if (this.ultimaMensagem.get(c) === mensagem) return;
+    this.ultimaMensagem.set(c, mensagem);
     this.log.erro(mensagem);
   }
 }
+
+type Categoria = 'falha' | 'apagar' | 'varrer';
+const chave = (inputKey: string, categoria: Categoria): string => `${categoria}:${inputKey}`;
 
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));

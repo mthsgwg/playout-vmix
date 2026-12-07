@@ -421,6 +421,209 @@ describe('DetectorDeSinal', () => {
     });
   });
 
+  describe('aoMudar que lança', () => {
+    const recusa = (): never => {
+      throw new Error('motor indisponível');
+    };
+
+    it('ausente que o aoMudar recusou é entregue de novo na leitura seguinte, com o mesmo em', async () => {
+      fonte.roteirizar(SRT, 'imagem-A', 'imagem-A', 'imagem-A');
+      aoMudar.mockImplementationOnce(recusa);
+      const detector = novo();
+
+      await detector.observar(ZERADO(), seg(0));
+      await expect(detector.observar(ZERADO(), seg(1))).resolves.toBeUndefined();
+
+      // Não foi entregue: o detector não pode achar que o motor já sabe.
+      expect(detector.pronto).toBe(false);
+      expect(log.erro).toHaveBeenCalledTimes(1);
+      expect(log.erro.mock.calls[0][0]).toContain('motor indisponível');
+      expect(log.erro.mock.calls[0][0]).toContain(SRT);
+
+      await detector.observar(ZERADO(), seg(2));
+
+      expect(aoMudar.mock.calls).toEqual([
+        [SRT, false, seg(0)],
+        [SRT, false, seg(0)],
+      ]);
+      expect(detector.pronto).toBe(true);
+    });
+
+    it('presente que o aoMudar recusou é entregue na leitura seguinte', async () => {
+      aoMudar.mockImplementationOnce(recusa);
+      const detector = novo();
+
+      await expect(detector.observar(COM_AUDIO(), seg(0))).resolves.toBeUndefined();
+      expect(detector.pronto).toBe(false);
+      await detector.observar(COM_AUDIO(), seg(0.25));
+
+      expect(aoMudar.mock.calls).toEqual([
+        [SRT, true, seg(0)],
+        [SRT, true, seg(0.25)],
+      ]);
+      expect(detector.pronto).toBe(true);
+    });
+
+    it('o em do evento seguinte não é anterior ao último entregue, mesmo depois de uma recusa', async () => {
+      aoMudar.mockImplementationOnce(() => undefined).mockImplementationOnce(recusa);
+      const detector = novo();
+
+      await detector.observar(COM_AUDIO(), seg(10)); // entregue
+      await detector.observar(estado(), seg(9)); // ausente recusado, relógio recuou
+      await detector.observar(estado(), seg(11));
+
+      expect(aoMudar.mock.calls.map((c) => c[2])).toEqual([seg(10), seg(10), seg(11)]);
+    });
+
+    it('aoMudar que lança sempre: um log só e a entrega acontece assim que voltar a funcionar', async () => {
+      aoMudar.mockImplementation(recusa);
+      const detector = novo();
+
+      for (let t = 0; t < 1; t += 0.25) await detector.observar(COM_AUDIO(), seg(t));
+      expect(aoMudar).toHaveBeenCalledTimes(4);
+      expect(log.erro).toHaveBeenCalledTimes(1);
+
+      aoMudar.mockImplementation(() => undefined);
+      await detector.observar(COM_AUDIO(), seg(1));
+      await detector.observar(COM_AUDIO(), seg(1.25));
+
+      expect(aoMudar).toHaveBeenCalledTimes(5); // entregou e parou
+      expect(detector.pronto).toBe(true);
+    });
+
+    it('com o aoMudar de um input lançando, observar espera o snapshot do outro e não rejeita', async () => {
+      const eventos: string[] = [];
+      const lenta: FonteSnapshots = {
+        tirar: async (key) => {
+          eventos.push(`início ${key}`);
+          await new Promise((r) => setTimeout(r, 40));
+          eventos.push(`fim ${key}`);
+          return 'imagem-igual';
+        },
+      };
+      aoMudar.mockImplementation(recusa);
+      // SRT é o primeiro: o snapshot dele já está no ar quando o aoMudar do segundo input lança.
+      const detector = new DetectorDeSinal([SRT, OUTRO], lenta, aoMudar, { log });
+      const leitura = (): EstadoVmix => estado(input(SRT, 0, 0), input(OUTRO, 0.1, 0.1));
+
+      await expect(detector.observar(leitura(), seg(0))).resolves.toBeUndefined();
+      await expect(detector.observar(leitura(), seg(1))).resolves.toBeUndefined();
+
+      // Cada observar só terminou depois do fim do snapshot em andamento.
+      expect(eventos).toEqual([`início ${SRT}`, `fim ${SRT}`, `início ${SRT}`, `fim ${SRT}`]);
+      // A decisão do SRT (duas imagens iguais), tomada dentro do snapshot, também chegou ao aoMudar.
+      expect(aoMudar).toHaveBeenCalledWith(SRT, false, seg(0));
+      expect(aoMudar).toHaveBeenCalledWith(OUTRO, true, seg(1));
+    });
+  });
+
+  describe('imagem que nunca vem com o áudio zerado', () => {
+    const nulos = (n: number): Array<string | null> => Array.from({ length: n }, () => null);
+    const avisosSemImagem = (): number => log.erro.mock.calls.filter((c) => /sem imagem para confirmar/i.test(c[0])).length;
+
+    it('depois de 10 s zerado sem nenhum snapshot utilizável: ausente desde o início do zero', async () => {
+      fonte.roteirizar(SRT, ...nulos(20));
+      const detector = novo();
+
+      for (let t = 0; t < 10; t += 0.25) await detector.observar(ZERADO(), seg(t));
+      expect(aoMudar).not.toHaveBeenCalled(); // 10:00:09,75
+      expect(detector.pronto).toBe(false);
+
+      await detector.observar(ZERADO(), seg(10));
+
+      expect(aoMudar.mock.calls).toEqual([[SRT, false, seg(0)]]);
+      expect(detector.pronto).toBe(true);
+      expect(avisosSemImagem()).toBe(1);
+      expect(log.erro.mock.calls.find((c) => /sem imagem para confirmar/i.test(c[0]))?.[0]).toContain(SRT);
+
+      for (let t = 10.25; t <= 12; t += 0.25) await detector.observar(ZERADO(), seg(t));
+      expect(aoMudar).toHaveBeenCalledTimes(1);
+      expect(avisosSemImagem()).toBe(1); // uma vez por sequência
+    });
+
+    it('input que estava presente: o em do ausente é o início do zero e não volta antes do presente', async () => {
+      fonte.roteirizar(SRT, ...nulos(20));
+      const detector = novo();
+
+      await detector.observar(COM_AUDIO(), seg(0));
+      for (let t = 1; t <= 11; t += 0.25) await detector.observar(ZERADO(), seg(t));
+
+      expect(aoMudar.mock.calls).toEqual([
+        [SRT, true, seg(0)],
+        [SRT, false, seg(1)],
+      ]);
+    });
+
+    it('com um snapshot utilizável no meio (às :05) vale a regra normal, sem ausente por falta de imagem', async () => {
+      // :00 a :04 não vêm; :05 e adiante vêm e a imagem anda.
+      fonte.roteirizar(SRT, ...nulos(5), 'quadro-1', 'quadro-2', 'quadro-3', 'quadro-4', 'quadro-5', 'quadro-6', 'quadro-7');
+      const detector = novo();
+
+      for (let t = 0; t <= 12; t += 0.25) await detector.observar(ZERADO(), seg(t));
+
+      expect(aoMudar.mock.calls).toEqual([[SRT, true, seg(6)]]); // quadro-2 difere do quadro-1
+      expect(avisosSemImagem()).toBe(0);
+    });
+
+    it('com um snapshot utilizável às :05 e a imagem parada, a regra normal decide ausente desde o início do zero', async () => {
+      fonte.roteirizar(SRT, ...nulos(5), 'quadro-A', 'quadro-A');
+      const detector = novo();
+
+      for (let t = 0; t <= 6; t += 0.25) await detector.observar(ZERADO(), seg(t));
+
+      expect(aoMudar.mock.calls).toEqual([[SRT, false, seg(0)]]);
+      expect(avisosSemImagem()).toBe(0);
+    });
+
+    it('o áudio volta antes dos 10 s: nada acontece', async () => {
+      fonte.roteirizar(SRT, ...nulos(20));
+      const detector = novo();
+
+      await detector.observar(COM_AUDIO(), seg(0));
+      for (let t = 1; t < 10.75; t += 0.25) await detector.observar(ZERADO(), seg(t)); // 9,5 s de zero
+      await detector.observar(COM_AUDIO(), seg(10.75));
+      for (let t = 11; t < 20; t += 0.25) await detector.observar(COM_AUDIO(), seg(t));
+
+      expect(aoMudar.mock.calls).toEqual([[SRT, true, seg(0)]]);
+      expect(avisosSemImagem()).toBe(0);
+    });
+
+    it('um zero novo depois do áudio voltar conta os 10 s de novo', async () => {
+      fonte.roteirizar(SRT, ...nulos(30));
+      const detector = novo();
+
+      for (let t = 0; t < 8; t += 0.25) await detector.observar(ZERADO(), seg(t)); // 8 s zerado
+      await detector.observar(COM_AUDIO(), seg(8)); // presente em :08
+      for (let t = 8.25; t < 17.75; t += 0.25) await detector.observar(ZERADO(), seg(t)); // 9,5 s zerado
+
+      expect(aoMudar.mock.calls).toEqual([[SRT, true, seg(8)]]);
+    });
+
+    it('depois do ausente por falta de imagem, a imagem que volta a mexer é presente pela regra normal', async () => {
+      fonte.roteirizar(SRT, ...nulos(12), 'quadro-1', 'quadro-2');
+      const detector = novo();
+
+      for (let t = 0; t <= 13; t += 0.25) await detector.observar(ZERADO(), seg(t));
+
+      expect(aoMudar.mock.calls).toEqual([
+        [SRT, false, seg(0)],
+        [SRT, true, seg(13)],
+      ]);
+    });
+
+    it('o prazo é configurável (semImagemAusenteAposMs)', async () => {
+      fonte.roteirizar(SRT, ...nulos(10));
+      const detector = new DetectorDeSinal([SRT], fonte, aoMudar, { semImagemAusenteAposMs: 2000, log });
+
+      await detector.observar(ZERADO(), seg(0));
+      await detector.observar(ZERADO(), seg(1.75));
+      expect(aoMudar).not.toHaveBeenCalled();
+      await detector.observar(ZERADO(), seg(2));
+
+      expect(aoMudar.mock.calls).toEqual([[SRT, false, seg(0)]]);
+    });
+  });
+
   describe('log', () => {
     it('"snapshot não apareceu" sai uma vez por sequência de zero, não a cada tentativa', async () => {
       fonte.roteirizar(SRT, null, null, null, null);
