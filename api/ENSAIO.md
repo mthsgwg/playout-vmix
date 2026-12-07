@@ -230,9 +230,15 @@ ainda estavam na fila do Telegram, sem ter sido enviados, **se perdem**.
 
 ### Parar e rodar de novo no meio da grade
 
-É um teste que **você deve fazer** (item 3 abaixo). Ao rodar de novo no meio de um programa, o ensaio refaz o ar
-pelo relógio: corta para o que deveria estar no ar **agora**, na posição certa do arquivo, e aproveita o input `PO·`
-que já existe, sem criar outro. No log aparece "serviço iniciado no meio da grade" e "adotei o input".
+Ao rodar o ensaio no meio de um programa, ele refaz o ar pelo relógio. O que acontece depende do que já está no vMix:
+
+- **O arquivo do programa (`PO·...`) já está no ar** (você apertou Ctrl+C e rodou de novo, sem mexer em nada): o ensaio
+  aproveita o input que já existe, sem criar outro, **não corta de novo e não muda o ponto do vídeo**; só manda `Play`
+  de novo, para o vídeo não ficar parado. No log aparecem "serviço iniciado no meio da grade" e "adotei o input". É o
+  teste do **item 4** abaixo.
+- **O arquivo existe no vMix mas não está no ar**, ou **ainda não foi carregado**: o ensaio carrega o que faltar,
+  **põe o arquivo no ponto que o relógio manda** (`SetPosition`), dá `Play` e corta para ele. É o teste do **item 3**
+  abaixo, que tem duas formas.
 
 ## O que observar
 
@@ -278,12 +284,35 @@ interessa. Mande as anotações junto com o texto do log.
 2. **O corte cai no horário, com atraso de até cerca de 1 s.** Use arquivos com um contador de tempo na imagem, ou
    deixe um relógio ao lado do vMix. Anote, para cada corte, o horário da grade e o horário em que a imagem do
    programa mudou. Anote o **atraso** que viu.
-3. **Reiniciar no meio do programa continua no ponto certo.** Com o programa A no ar (por exemplo às 14:04, quatro
-   minutos depois do início), aperte Ctrl+C e rode de novo. O vídeo deve seguir do ponto do relógio (cerca de 4 min
-   de programa), **sem voltar ao começo e sem tela preta**. Anote em que ponto ele voltou e se ficou um **segundo
-   input `PO·` repetido** na lista do vMix.
-4. **Reenviar o `Play` não pausa o vídeo.** No mesmo teste do item 3, o ensaio dá `Play` num arquivo que já está
-   tocando. Anote se o vídeo **travou, pausou ou deu um pulo** nesse instante.
+3. **Entrar no meio do programa: o arquivo pula para o ponto do relógio (`SetPosition`).** Este teste precisa que o
+   ensaio mande o vMix **mudar o ponto do vídeo**, e isso só acontece quando o arquivo **não** está no ar na hora da
+   partida. Use um arquivo com contador de tempo na imagem e um programa de pelo menos 10 minutos (nos últimos 30
+   segundos de um programa o ensaio não retoma o arquivo: deixa a contingência até o próximo item). Há duas formas;
+   faça **uma** (as duas, se der tempo):
+   - **Forma A: o arquivo já está no vMix, mas fora do ar.**
+     1. Com o programa A no ar (por exemplo às 14:04, quatro minutos depois do início), aperte **Ctrl+C**.
+     2. No vMix, **corte à mão para a Rede Minas**. Deixe o input `PO·...` do programa A na lista (não apague).
+     3. Ainda no vMix, **volte o arquivo `PO·...` para o começo e deixe-o parado** (botão de reiniciar do input, e
+        pause). Assim o salto fica fácil de ver.
+     4. Rode o ensaio de novo.
+   - **Forma B: o arquivo ainda não foi carregado.**
+     1. Apague do vMix qualquer input `PO·...` que tenha sobrado de testes anteriores.
+     2. Escreva a grade de modo que o programa A tenha começado **cerca de 4 minutos antes** da hora em que você vai
+        rodar (se vai rodar às 14:04, escreva `"inicio": "14:00"`), com `duracao` de pelo menos 10 minutos.
+     3. Rode o ensaio **pela primeira vez** nesse horário.
+
+   **O que você deve ver:** o ensaio carrega o que faltar, o arquivo **pula para mais ou menos o minuto que o relógio
+   manda** (no exemplo, perto de 4 minutos de programa) e então é cortado para o ar e segue tocando dali. **Anote** o
+   ponto em que o vídeo **entrou no ar** (o que o contador da imagem mostrou) e o ponto **esperado** (o horário em que
+   o corte aconteceu menos o horário de início do programa). Uma diferença de poucos segundos é normal (o arquivo
+   leva um tempo para abrir). Anote também se ele **entrou no ar a partir do começo (0:00)**, ou de um ponto
+   claramente errado: nesse caso o vMix não aceitou o `SetPosition`. E anote se ficou um **segundo input `PO·`
+   repetido** na lista.
+4. **Reiniciar com o arquivo no ar: o ensaio aproveita o input e o `Play` não pausa o vídeo.** Com o programa A no ar
+   (por exemplo às 14:04), aperte Ctrl+C e rode de novo, **sem mexer em nada no vMix**. Aqui o ensaio **não** muda o
+   ponto do vídeo nem corta de novo: só aproveita o input `PO·` que já existe (o log diz "adotei o input") e manda
+   `Play` outra vez. O vídeo **deve continuar sem parar**, sem voltar ao começo, sem pulo e sem tela preta. Anote se
+   o vídeo **travou, pausou ou deu um pulo** nesse instante, e se ficou um **segundo input `PO·` repetido** na lista.
 5. **No fade, o arquivo que sai só some depois.** Na passagem do A para o B (fade de 3 s), o arquivo A deve continuar
    visível até o fade acabar. Anote se ele **sumiu antes**, se houve preto, piscada ou pulo.
 6. **Queda do SRT** (use um envio com movimento ou som):
