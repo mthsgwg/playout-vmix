@@ -100,11 +100,24 @@ abstract class PortaFalsa {
   }
 }
 
+export interface OpcoesVmixFalso {
+  /**
+   * Como o adaptador real (`serializar`): `carregar` e `descarregar` numa fila só, um de cada vez, na ordem em que
+   * foram pedidos. Cada um só começa (e só então é registrado e pode ser retido) quando o anterior termina.
+   */
+  filaDeCargas?: boolean;
+}
+
 export class VmixFalso extends PortaFalsa implements PortaVmix {
   private readonly caminhosQueFalham = new Set<string>();
   private readonly rotulosQueFalham = new Set<string>();
   private readonly falhasNoTempo: Array<{ rotulo: string; de: Instante; ate: Instante }> = [];
   private gravacaoFalha = false;
+  private fila: Promise<void> = Promise.resolve();
+
+  constructor(private readonly opcoes: OpcoesVmixFalso = {}) {
+    super();
+  }
 
   /** `carregar` de `caminho` passa a lançar. */
   falharCarregar(caminho: string): void {
@@ -132,11 +145,11 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
   }
 
   carregar(chave: string, caminho: string): Promise<void> {
-    return this.registrar(`carregar ${chave} ${caminho}`, this.caminhosQueFalham.has(caminho));
+    return this.naFila(() => this.registrar(`carregar ${chave} ${caminho}`, this.caminhosQueFalham.has(caminho)));
   }
 
   descarregar(chave: string): Promise<void> {
-    return this.registrar(`descarregar ${chave}`, false);
+    return this.naFila(() => this.registrar(`descarregar ${chave}`, false));
   }
 
   colocarNoAr(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void> {
@@ -154,6 +167,17 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
 
   pararGravacao(): Promise<void> {
     return this.registrar('gravacao parar', this.gravacaoFalha);
+  }
+
+  /** Com `filaDeCargas`, roda `tarefa` depois da anterior da fila (termine ela bem ou mal); sem, na hora. */
+  private naFila(tarefa: () => Promise<void>): Promise<void> {
+    if (!this.opcoes.filaDeCargas) return tarefa();
+    const execucao = this.fila.then(tarefa);
+    this.fila = execucao.then(
+      () => undefined,
+      () => undefined,
+    );
+    return execucao;
   }
 }
 

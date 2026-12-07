@@ -15,10 +15,14 @@ const G = programaG();
  * relógio das portas, projeta a linha com os fatos até aqui, calcula o estado desejado e aplica. `fatos` junta os
  * iniciais e os devolvidos; com `realimentar: false` a linha só vê os iniciais (prova uma garantia do próprio
  * executor, sem a ajuda da linha recalculada). `gcsDaGrade` são os GCs que a grade pode pôr no ar (o `Motor`
- * os tira dos itens): só importa depois de `redefinir`.
+ * os tira dos itens): só importa depois de `redefinir`. `filaDeCargas`: `carregar` e `descarregar` numa fila só,
+ * como no adaptador real.
  */
-function montar(g: GradeDoDia, { iniciais = [] as Fato[], realimentar = true, gcsDaGrade = [] as string[] } = {}) {
-  const vmix = new VmixFalso();
+function montar(
+  g: GradeDoDia,
+  { iniciais = [] as Fato[], realimentar = true, gcsDaGrade = [] as string[], filaDeCargas = false } = {},
+) {
+  const vmix = new VmixFalso({ filaDeCargas });
   const gc = new GcFalso();
   const executor = new Executor({ vmix, gc }, T, gcsDaGrade);
   const fatos: Fato[] = [...iniciais];
@@ -262,17 +266,18 @@ describe('Executor', () => {
   });
 
   it('ordem do tick: arquivo do segmento atual, corte, demais cargas, descarga (I4)', async () => {
-    // A 10:00–10:30, B 10:30–10:32, C 10:32–11:02: às 10:30 a carga de C não atrasa o corte para B.
+    // A 10:00–10:30, B 10:30–10:32, C 10:32–11:02: às 10:30 a carga de C não atrasa o corte para B. A descarga de A
+    // espera um tick sem carga em andamento (no adaptador ela ficaria na fila atrás da carga de C).
     const g = grade([gravado('A', 30, '10:00'), gravado('B', 2), gravado('C', 30)]);
     const { vmix, aplicar } = montar(g);
-    for (const hora of ['09:58', '10:00', '10:28', '10:30']) await aplicar(hora);
+    for (const hora of ['09:58', '10:00', '10:28', '10:30', '10:30:01']) await aplicar(hora);
     expect(vmix.chamadas).toEqual([
       '09:58:00 carregar A:item C:/videos/A.mp4',
       '10:00:00 noAr carregado:A:item corte pos:0',
       '10:28:00 carregar B:item C:/videos/B.mp4',
       '10:30:00 noAr carregado:B:item corte pos:0',
       '10:30:00 carregar C:item C:/videos/C.mp4',
-      '10:30:00 descarregar A:item',
+      '10:30:01 descarregar A:item',
     ]);
 
     // Serviço que (re)começa às 10:30 sem nada carregado: só o arquivo de B vem antes do corte.
@@ -825,6 +830,46 @@ describe('Executor', () => {
       expect(falha.fatos).toHaveLength(1);
       expect(cargasDe(falha.vmix.chamadas, 'B:item')).toEqual(['10:28:00 carregar B:item C:/videos/B.mp4']);
       expect(noAr(falha.vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
+    });
+
+    it('descarga não espera atrás de pré-carga lenta', async () => {
+      // Como no adaptador real, carregar e descarregar dividem uma fila. A 10:00–10:30, vinheta V1 de 15 s, V2 até
+      // 10:32, B às 10:32. A pré-carga de B (desde 10:30) fica pendurada; a descarga de A, que no fim de A sairia
+      // atrás dela na fila, seguraria o tick das 10:30 e, no Motor, o corte para V2 às 10:30:15 seria pulado.
+      const arquivo = (id: string, duracaoMs: number) => ({ arquivo: { caminho: `C:/videos/${id}.mp4`, duracaoMs } });
+      const g = grade([
+        gravado('A', 30, '10:00'),
+        gravado('V1', 0, undefined, arquivo('V1', 15_000)),
+        gravado('V2', 0, undefined, arquivo('V2', 105_000)),
+        gravado('B', 30, '10:32'),
+      ]);
+      const { vmix, aplicar } = montar(g, { filaDeCargas: true });
+      vmix.segurar('carregar B:item');
+      for (const hora of ['09:58', '10:00', '10:28', '10:28:15']) {
+        await aplicar(hora);
+        await esvaziar();
+      }
+      expect(await terminou(aplicar('10:30'))).toBe(true);
+      expect(await terminou(aplicar('10:30:15'))).toBe(true);
+      expect(noAr(vmix.chamadas).slice(-2)).toEqual([
+        '10:30:00 noAr carregado:V1:item corte pos:0',
+        '10:30:15 noAr carregado:V2:item corte pos:0',
+      ]);
+      // Com B em andamento, nada é descarregado (nem A, nem V1, que já saiu do ar).
+      expect(vmix.chamadas.filter((c) => c.includes(' descarregar '))).toEqual([]);
+
+      // B termina: o primeiro tick sem carga em andamento descarrega as sobras, uma vez.
+      vmix.retida('carregar B:item').resolver();
+      await esvaziar();
+      for (const hora of ['10:30:16', '10:30:17']) {
+        await aplicar(hora);
+        await esvaziar();
+      }
+      expect(vmix.chamadas.filter((c) => c.includes(' descarregar '))).toEqual([
+        '10:30:16 descarregar A:item',
+        '10:30:16 descarregar V1:item',
+      ]);
+      expect(cargasDe(vmix.chamadas, 'B:item')).toHaveLength(1);
     });
 
     it('sobras: chave em andamento não é descarregada', async () => {

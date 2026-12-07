@@ -186,8 +186,11 @@ export class Executor {
     // Para entre as fases se `assumirManual()` ou `redefinir()` chegou durante um `await` (o vMix pode demorar).
     const interrompido = () => this._manual || this.epoca !== epoca;
 
-    // O corte vem logo depois do arquivo que ele usa, e nada mais o atrasa: o tick só espera a carga do segmento
-    // atual; as pré-cargas e os GCs vêm depois, e as pré-cargas nem são esperadas.
+    // O corte vem logo depois do arquivo que ele usa, e nenhuma chamada do tick espera atrás de uma pré-carga lenta:
+    // as pré-cargas não são esperadas, e as descargas (que no adaptador dividem a fila com as cargas) só saem sem
+    // carga em andamento. Das cargas, o tick só espera a do segmento atual, de que o corte precisa (ela pode esperar
+    // atrás de uma pré-carga na fila do adaptador; em geral já foi pré-carregada). Os GCs vêm depois do corte e levam
+    // no máximo cerca de dois timeouts do NTV-GC.
     this.drenarFalhas(agora, resultado);
     await this.carregarArquivoDoSegmento(desejado.segmento, agora, resultado);
     if (interrompido()) return resultado;
@@ -450,9 +453,13 @@ export class Executor {
 
   /**
    * Descarrega o que não precisa mais estar carregado e não está no ar (erro ignorado). Só olha `carregadas`, então
-   * nunca uma chave em andamento: se ela terminar e não for mais necessária, um tick seguinte a descarrega.
+   * nunca uma chave em andamento: se ela terminar e não for mais necessária, um tick seguinte a descarrega. Com
+   * qualquer carga em andamento não descarrega nada: no adaptador a descarga entraria na fila atrás dela (até ~32 s
+   * para um arquivo que não abre) e seguraria o tick. As sobras ficam em `carregadas` até um tick sem carga em
+   * andamento.
    */
   private async descarregarSobras(cargas: readonly Carga[]): Promise<void> {
+    if (this.emAndamento.size > 0) return;
     const necessarias = new Set(cargas.map((c) => c.chave));
     const chaveNoAr = this.noAr?.tipo === 'carregado' ? this.noAr.chave : null;
     for (const chave of [...this.carregadas]) {
