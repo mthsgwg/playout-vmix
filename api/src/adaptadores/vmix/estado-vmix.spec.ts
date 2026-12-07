@@ -1,0 +1,144 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { acharInput, EstadoVmix, lerEstadoVmix } from './estado-vmix';
+
+const XML_EXEMPLO = readFileSync(join(__dirname, 'testes', 'estado-exemplo.xml'), 'utf8');
+
+const KEY_SRT = 'd8e9f0a1-3333-4b2c-8d4e-0123456789cc';
+
+function xmlComInputs(inputs: string, resto = ''): string {
+  return `<vmix><version>29.0.0.49</version><edition>4K</edition>${inputs}${resto}</vmix>`;
+}
+
+describe('lerEstadoVmix', () => {
+  it('lê o estado de exemplo do S1: raiz e inputs', () => {
+    const estado = lerEstadoVmix(XML_EXEMPLO);
+
+    expect(estado.versao).toBe('29.0.0.49');
+    expect(estado.edicao).toBe('4K');
+    expect(estado.ativo).toBe(2);
+    expect(estado.externo).toBe(true);
+    expect(estado.gravando).toBe(false);
+    expect(estado.inputs.map((i) => i.number)).toEqual([1, 2, 19]);
+  });
+
+  it('converte o input SRT (título com dois espaços) com os medidores', () => {
+    const srt = lerEstadoVmix(XML_EXEMPLO).inputs.find((i) => i.number === 19);
+
+    expect(srt).toEqual({
+      key: KEY_SRT,
+      number: 19,
+      title: 'SRT  5000',
+      type: 'SRT',
+      state: 'Running',
+      posicaoMs: 0,
+      duracaoMs: 0,
+      meterF1: 0.00094,
+      meterF2: 0.0006,
+    });
+  });
+
+  it('converte posição e duração do vídeo carregado pelo playout', () => {
+    const video = lerEstadoVmix(XML_EXEMPLO).inputs.find((i) => i.type === 'Video');
+
+    expect(video).toMatchObject({
+      title: 'PO·G:item-7·1a2b3c4d',
+      state: 'Running',
+      posicaoMs: 12500,
+      duracaoMs: 1_800_000,
+      meterF1: 0.2511,
+      meterF2: 0.2403,
+    });
+  });
+
+  it('imagem sem medidores: meterF1 e meterF2 ausentes viram 0', () => {
+    const imagem = lerEstadoVmix(XML_EXEMPLO).inputs.find((i) => i.type === 'Image');
+
+    expect(imagem).toMatchObject({ number: 1, state: 'Paused', duracaoMs: 0, meterF1: 0, meterF2: 0 });
+  });
+
+  it('um único input (não vira lista no parser) também funciona', () => {
+    const xml = xmlComInputs(
+      '<inputs><input key="k1" number="3" type="Video" title="a.mp4" state="Paused" position="0" duration="60000">a.mp4</input></inputs>',
+      '<active>3</active><external>False</external><recording>True</recording>',
+    );
+
+    const estado = lerEstadoVmix(xml);
+
+    expect(estado.inputs).toHaveLength(1);
+    expect(estado.inputs[0]).toMatchObject({ key: 'k1', number: 3, title: 'a.mp4', duracaoMs: 60000 });
+    expect(estado.ativo).toBe(3);
+    expect(estado.externo).toBe(false);
+    expect(estado.gravando).toBe(true);
+  });
+
+  it('sem inputs: lista vazia, com <inputs /> ou sem a tag', () => {
+    expect(lerEstadoVmix(xmlComInputs('<inputs />')).inputs).toEqual([]);
+    expect(lerEstadoVmix(xmlComInputs('')).inputs).toEqual([]);
+  });
+
+  it('sem <active>: ativo é null; booleans ausentes são falsos', () => {
+    const estado = lerEstadoVmix(xmlComInputs('<inputs />'));
+
+    expect(estado.ativo).toBeNull();
+    expect(estado.externo).toBe(false);
+    expect(estado.gravando).toBe(false);
+  });
+
+  it('<recording> com atributos (duração da gravação) continua valendo True', () => {
+    const xml = xmlComInputs('<inputs />', '<recording duration="125">True</recording>');
+
+    expect(lerEstadoVmix(xml).gravando).toBe(true);
+  });
+
+  it('decodifica entidades XML do título', () => {
+    const xml = xmlComInputs(
+      '<inputs><input key="k" number="1" type="Video" title="Tom &amp; Jerry &quot;1&quot;.mp4">x</input></inputs>',
+    );
+
+    expect(lerEstadoVmix(xml).inputs[0].title).toBe('Tom & Jerry "1".mp4');
+  });
+
+  it('resposta que não é o estado do vMix: erro, não estado vazio', () => {
+    expect(() => lerEstadoVmix('<html><body>502</body></html>')).toThrow(/vmix/i);
+    expect(() => lerEstadoVmix('')).toThrow(/vmix/i);
+  });
+});
+
+describe('acharInput', () => {
+  const estado: EstadoVmix = lerEstadoVmix(XML_EXEMPLO);
+
+  it("acha o mesmo input por número, key, título exato e título normalizado", () => {
+    const porNumero = acharInput(estado, '19');
+
+    expect(porNumero?.key).toBe(KEY_SRT);
+    expect(acharInput(estado, KEY_SRT)).toBe(porNumero);
+    expect(acharInput(estado, 'SRT  5000')).toBe(porNumero);
+    expect(acharInput(estado, 'srt 5000')).toBe(porNumero);
+    expect(acharInput(estado, '  SRT   5000 ')).toBe(porNumero);
+  });
+
+  it('referência que não existe: undefined', () => {
+    expect(acharInput(estado, 'SRT-1')).toBeUndefined();
+    expect(acharInput(estado, '20')).toBeUndefined();
+    expect(acharInput(estado, '')).toBeUndefined();
+    expect(acharInput(estado, '   ')).toBeUndefined();
+  });
+
+  it('título com ponto do meio (PO·) é achado exato e pela forma normalizada', () => {
+    expect(acharInput(estado, 'PO·G:item-7·1a2b3c4d')?.number).toBe(2);
+    expect(acharInput(estado, 'po·g:item-7·1A2B3C4D')?.number).toBe(2);
+  });
+
+  it('o número vale antes do título quando os dois poderiam casar', () => {
+    const ambiguo: EstadoVmix = {
+      ...estado,
+      inputs: [
+        { ...estado.inputs[0], key: 'ka', number: 1, title: '2' },
+        { ...estado.inputs[0], key: 'kb', number: 2, title: 'outro' },
+      ],
+    };
+
+    expect(acharInput(ambiguo, '2')?.key).toBe('kb');
+  });
+});

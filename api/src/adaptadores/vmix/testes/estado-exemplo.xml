@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<vmix>
+  <version>29.0.0.49</version>
+  <edition>4K</edition>
+  <preset>C:\vMix\playout.vmix</preset>
+  <inputs>
+    <input key="b0c1d2e3-1111-4a5b-8c6d-0123456789aa" number="1" type="Image" title="Tela de Segurança" shortTitle="Tela de Segurança" state="Paused" position="0" duration="0" loop="False" muted="True" volume="100" balance="0" solo="False" audiobusses="M">Tela de Segurança</input>
+    <input key="f4a5b6c7-2222-4d8e-9f0a-0123456789bb" number="2" type="Video" title="PO·G:item-7·1a2b3c4d" shortTitle="PO·G:item-7·1a2b3c4d" state="Running" position="12500" duration="1800000" loop="False" muted="False" volume="100" balance="0" solo="False" audiobusses="M" meterF1="0.2511" meterF2="0.2403">PO·G:item-7·1a2b3c4d</input>
+    <input key="d8e9f0a1-3333-4b2c-8d4e-0123456789cc" number="19" type="SRT" title="SRT  5000" shortTitle="SRT  5000" state="Running" position="0" duration="0" loop="False" muted="True" volume="100" balance="0" solo="False" audiobusses="M" meterF1="0.00094" meterF2="0.0006">SRT  5000</input>
+  </inputs>
+  <overlays>
+    <overlay number="1" />
+    <overlay number="2" />
+  </overlays>
+  <preview>1</preview>
+  <active>2</active>
+  <fadeToBlack>False</fadeToBlack>
+  <transitions>
+    <transition number="1" effect="Fade" duration="500" />
+  </transitions>
+  <external>True</external>
+  <streaming>False</streaming>
+  <playList>False</playList>
+  <multiCorder>False</multiCorder>
+  <fullscreen>False</fullscreen>
+  <recording>False</recording>
+</vmix>
