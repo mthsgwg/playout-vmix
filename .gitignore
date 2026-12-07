@@ -1,3 +1,5 @@
 node_modules/
 dist/
 coverage/
+api/playout.config.json
+api/*.config.local.json

@@ -25,5 +25,8 @@
       "reserva": { "arquivo": "C:\\videos\\r.mp4", "duracao": "00:30:00" }
     }
   ],
-  "gravacoes": [{ "horario": "14:00", "comando": "iniciar" }]
+  "gravacoes": [
+    { "horario": "14:00", "comando": "iniciar" },
+    { "horario": "15:00", "comando": "parar" }
+  ]
 }

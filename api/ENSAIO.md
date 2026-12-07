@@ -16,9 +16,11 @@ grade escrita à mão, e confere se tudo acontece nos horários certos. No fim, 
   segurança e os SRT das lives). Se algum não existir, ele para e lista todos os inputs do vMix.
 - A partir de **10 minutos antes do primeiro item** da grade, ele trabalha: carrega os arquivos, corta nos horários,
   liga os GCs, grava e vigia o sinal das lives. Antes disso ele fica quieto (não chama o vMix nem o NTV-GC).
-- Quando a grade acaba e a Rede Minas está no ar, ele volta a ficar quieto. Você pode deixá-lo ligado ou parar.
-- Os **avisos** (por exemplo "14h20 — live Live sem sinal há 2 min → contingência no ar") vão para o Telegram, se
-  configurado, ou aparecem no log da janela com o começo `Aviso:`.
+- Quando a grade acaba, ele fecha a grade: Rede Minas no ar, GCs fora do ar e gravação parada. Com os três feitos, ele
+  volta a ficar quieto. Se algum não der certo (o NTV-GC não tira o GC, o vMix não para a gravação), ele tenta de novo
+  por até **30 min depois do fim** e só então desiste. Você pode deixá-lo ligado ou parar.
+- Os **avisos** (por exemplo "14h20 — live Live sem sinal há 2 min → contingência no ar") aparecem no log da janela
+  com o começo `Aviso:` e, se o Telegram estiver configurado, vão também para o Telegram.
 
 O ensaio **só mexe em inputs com título `PO·...`**, que ele mesmo cria. Nos seus inputs (Rede Minas, contingência,
 tela de segurança, SRT) ele só dá Play, corte e tira fotos (snapshots). Nunca apaga nem renomeia nada seu.
@@ -43,7 +45,9 @@ Repita o `npm run build` toda vez que receber uma versão nova do código.
    - **Rede Minas**: o input que fica no ar quando não há programa na grade.
    - **Contingência**: um vídeo **em loop** (marque "Loop" no input), para nunca acabar.
    - **Tela de segurança**: uma imagem ou vídeo que entra se a Rede Minas ou a contingência falharem.
-   - **SRT** de cada live que você vai testar (um input SRT por emissor).
+   - **SRT** de cada live que você vai testar (um input SRT por emissor). **Confira o áudio do input SRT:** ele precisa
+     estar **ligado e indo para o master** (no teste S1 ele estava mutado). Com o áudio mutado ou fora do master, a live
+     vai ao ar **sem som**.
 3. **Não dê a nenhum input título começando com `PO·`.** Esse prefixo é só dos inputs que o playout cria e apaga. O
    ensaio recusa partir se um input fixo tiver esse prefixo.
 4. **Pasta dos snapshots.** O detector de sinal tira fotos dos inputs SRT para saber se a imagem está parada. Escolha
@@ -85,7 +89,8 @@ Copie `exemplos/playout.config.json` para uma pasta **fora do repositório** (po
 | `tempos` | Opcional. Troca tempos do motor, em milissegundos. Veja abaixo. |
 
 **Em JSON, a barra invertida do Windows se escreve duas vezes:** `"C:\\videos\\a.mp4"`. Também vale a barra normal:
-`"C:/videos/a.mp4"`. Cada vírgula e aspa importa; se errar, o ensaio diz a linha e a coluna.
+`"C:/videos/a.mp4"`. Cada vírgula e aspa importa; se errar, o ensaio diz onde: a linha e a coluna ou, dependendo da
+versão do Node, a posição no arquivo (o número de caracteres desde o começo).
 
 ### Segredos: token do Telegram e URL do sinal de vida
 
@@ -100,7 +105,9 @@ O arquivo de configuração **de verdade**, com o token do Telegram e o endereç
 ### Sinal de vida (monitor externo)
 
 Com `sinalDeVida` configurado, o ensaio faz um pedido à URL **uma vez por minuto**, enquanto o relógio dele está
-rodando bem. Um monitor externo (do tipo healthchecks) avisa quando os pulsos param.
+rodando bem. Durante a grade, isso quer dizer que o motor está conseguindo trabalhar: se cada passo do relógio só dá
+erro, os pulsos param (o log diz "Sinal de vida suspenso"). Um monitor externo (do tipo healthchecks) avisa quando os
+pulsos param.
 
 - Configure o monitor com **tolerância (grace period) de pelo menos 2 minutos**. Um pulso de 60 s pode ser pulado
   quando um ciclo demora; com tolerância menor o monitor dá alarme falso.
@@ -125,8 +132,9 @@ existe é erro.
 ## 4. Escrever a grade
 
 Copie `exemplos/grade.json` para a mesma pasta e edite. **A `data` precisa ser a de hoje** e os horários são de
-Brasília (`HH:MM` ou `HH:MM:SS`). Uma grade de uma data que já passou não faz nada (o ensaio avisa). Uma grade de
-ensaio que cobre todas as conferências abaixo:
+Brasília (`HH:MM` ou `HH:MM:SS`). Uma grade de uma data que já passou não faz nada (o ensaio avisa). Uma grade que
+terminou há **menos de 30 min** ainda mexe no vMix: o ensaio só fecha a grade (Rede Minas no ar, gravação parada, GCs
+fora do ar). Uma grade de ensaio que cobre todas as conferências abaixo:
 
 ```json
 {
@@ -174,13 +182,13 @@ Os campos:
 | `nome` | item | Como o item aparece nos avisos. Se faltar, usa o `id`. |
 | `inicio` | item | `"14:00"` (horário fixo) ou `"emSeguida"` (logo depois do item anterior). **O primeiro item precisa ter horário fixo.** |
 | `tipo` | item | `"gravado"` (um arquivo) ou `"live"` (um input SRT). |
-| `arquivo`, `duracao` | gravado | O caminho do arquivo **na máquina do vMix** e a duração dele, `HH:MM:SS`. |
+| `arquivo`, `duracao` | gravado | O caminho do arquivo **na máquina do vMix** e a duração dele, `HH:MM:SS`. Use a duração **real** do arquivo: se a `duracao` for maior, o vídeo acaba antes e o **último quadro fica parado e mudo no ar** até o próximo item. |
 | `input`, `limite` | live | O input SRT (número, título ou key) e o horário limite da live. |
 | `reserva` | live | Opcional: `{ "arquivo": "...", "duracao": "HH:MM:SS" }`, o programa que entra se a live não chegar. |
 | `transicao` | item | `"corte"` (padrão), `"fade:1000"` (fade de 1000 ms) ou `"stinger:2"` (stinger de 1 a 4). |
 | `gravar` | item | `true` grava o vMix enquanto o item está no ar. Padrão `false`. |
 | `gcs` | item | Lista de GCs: `gc` (o id do GC padrão no NTV-GC), `de` (`"inicio"` ou `"fim"` do item), `deslocamento` e `duracao` (`HH:MM:SS`). Com `"de": "fim"`, o deslocamento conta **para trás**, a partir do fim. |
-| `gravacoes` | grade | Opcional. Gravação por horário: `[{ "horario": "14:00", "comando": "iniciar" }, { "horario": "14:15", "comando": "parar" }]`. |
+| `gravacoes` | grade | Opcional. Gravação por horário: `[{ "horario": "14:00", "comando": "iniciar" }, { "horario": "14:15", "comando": "parar" }]`. **Todo `iniciar` precisa de um `parar` depois:** sem ele, a gravação segue **até alguém parar à mão** no vMix, mesmo depois do fim da grade (e o ensaio fica ativo por mais 30 min, tentando fechar a grade). |
 
 Limites do formato:
 
@@ -204,23 +212,32 @@ npm run ensaio -- --grade C:\ensaio\grade.json --config C:\ensaio\playout.config
 Começo do log, quando está tudo certo:
 
 ```
-[2026-12-12 13:50:00] vMix em http://127.0.0.1:8088: versão 29.0.0.49, 12 inputs
-[2026-12-12 13:50:00] Inputs fixos: Rede Minas = 2 "Rede Minas"; contingência = 3 "CONTINGENCIA"; tela de segurança = 4 "TELA"
-[2026-12-12 13:50:00] Avisos: só no log (sem Telegram na configuração)
-[2026-12-12 13:50:00] Grade de 12/12: 3 itens, primeiro às 14h00, fim previsto às 14h30
-[2026-12-12 13:50:00] Ensaio rodando. Para parar, aperte Ctrl+C.
+[2026-12-12 13:50:00.112] vMix em http://127.0.0.1:8088: versão 29.0.0.49, 12 inputs
+[2026-12-12 13:50:00.113] Inputs fixos: Rede Minas = 2 "Rede Minas"; contingência = 3 "CONTINGENCIA"; tela de segurança = 4 "TELA"
+[2026-12-12 13:50:00.113] Avisos: só no log (sem Telegram na configuração)
+[2026-12-12 13:50:00.114] Grade de 12/12: 3 itens, primeiro às 14h00, fim previsto às 14h30
+[2026-12-12 13:50:00.120] Ensaio rodando. Para parar, aperte Ctrl+C.
+```
+
+A hora de cada linha tem milissegundos (`13:50:00.112`): é com ela que você mede o atraso de um corte (veja o item 2 de
+[O que conferir e anotar](#o-que-conferir-e-anotar)).
 ```
 
 Confira essas linhas: se o número e o título do input de cada papel estão certos, e se a grade é do dia e do horário
 que você quer. Se aparecer `Erro: ...`, o ensaio **não** começou; veja [Se der erro na partida](#se-der-erro-na-partida).
-Se aparecer `A grade de DD/MM já terminou ... Confira a data da grade`, a `data` do arquivo não é a de hoje: aperte
-Ctrl+C, corrija e rode de novo (do jeito que está, o ensaio não faria nada).
+Se aparecer `A grade de DD/MM já terminou ... Confira a data da grade`, a grade já acabou (ou a `data` do arquivo não
+é a de hoje): aperte Ctrl+C, corrija e rode de novo. Se a mensagem diz que **não vai fazer nada**, o ensaio não mexe
+no vMix. Se diz que **só fecha a grade** (a grade terminou há menos de 30 min), ele põe a Rede Minas no ar, para a
+gravação e tira os GCs, e depois fica quieto.
 
 Dicas:
 
 - Na janela do Windows, se o `·` aparecer torto, rode `chcp 65001` antes. Isso muda só a janela, não o vMix.
 - Para guardar o log, **copie o texto da janela** no fim (ou durante o teste) e cole num arquivo.
 - **Não rode duas cópias** do ensaio contra o mesmo vMix.
+- **Se o vMix for fechado e aberto de novo no meio do ensaio** (travou, você reiniciou a máquina do vMix), aperte
+  **Ctrl+C** no ensaio e rode de novo: ele relê o vMix na partida e refaz o ar pelo relógio. Não deixe o ensaio
+  antigo rodando contra o vMix reaberto.
 
 ### Como parar
 
@@ -250,8 +267,14 @@ Com a grade de exemplo acima, a partir das 13h50:
 - **Gravação.** O vMix começa a gravar às 14:00 (por causa do `gravar` do A) e para quando o A termina.
 - **Inputs `PO·`.** Os arquivos entram no vMix um pouco **antes** da hora (a pré-carga é de 2 min) e saem depois de
   usados.
-- **Queda do SRT.** Com a live no ar, pare o envio: depois de **15 s** a contingência entra. Antes de a live ir ao
-  ar pela primeira vez, sem sinal a contingência espera a **paciência de 5 min** e depois entra a reserva (se houver).
+- **Sinal da live.** A live começa às 14:15 e tem **paciência de 5 min** (até 14:20). Sem sinal, a contingência fica
+  no ar até 14:20 e então entra a reserva (se houver); o sinal chegando, a live entra. Se o envio parar com a live no
+  ar, a imagem fica parada e muda por **15 s** e então a contingência entra. O que vem depois depende de quando o sinal
+  caiu:
+  - **antes das 14:20** (dentro da paciência): a live **volta a esperar**, como se não tivesse começado. O sinal
+    voltando, ela entra de novo; às 14:20, entra a reserva;
+  - **a partir das 14:20**: se o sinal voltar em menos de **60 s** desde a queda, a live volta ao ar (com corte); senão,
+    a live é dada como **encerrada** e entra o que vem depois (aqui, o fim da grade: a Rede Minas).
 
 **Um envio SRT que manda só uma imagem parada e sem som** (barras, uma tela "aguarde") **conta como "sem sinal"**: o
 playout só considera que há sinal quando a imagem se mexe ou há áudio. Para testar a live, use um envio com
@@ -265,7 +288,7 @@ O ensaio escreve `Erro: ...` e termina **sem ter mexido no vMix**.
 | --- | --- |
 | `falta a opção --grade` / `--config` | A linha de comando está incompleta. |
 | `Não consegui ler o arquivo ...` | O caminho do arquivo está errado. |
-| `... não é um JSON válido (linha X, coluna Y)` | Confira vírgulas, aspas e chaves perto desse ponto. No Windows, as barras invertidas se escrevem duas vezes. |
+| `... não é um JSON válido (linha X, coluna Y)` ou `(posição N)` | Confira vírgulas, aspas e chaves perto desse ponto (a posição conta os caracteres desde o começo do arquivo; algumas versões do Node não dizem nem isso). No Windows, as barras invertidas se escrevem duas vezes. |
 | `itens[1].limite: ...` (um caminho no começo) | O campo desse caminho está errado; a mensagem diz o que se espera. |
 | `campo desconhecido` | Um campo foi escrito errado; a mensagem lista os que valem. |
 | `Não consegui ler o estado do vMix em ...` | O vMix não está aberto, a API web está desligada, ou o endereço está errado. |
@@ -278,12 +301,24 @@ O ensaio existe para confirmar o que só um vMix de verdade mostra. Para cada it
 se puder, um print ou uma foto da tela. Se algo não acontecer como descrito, **anote mesmo assim**: é isso que
 interessa. Mande as anotações junto com o texto do log.
 
-1. **O arquivo entra com o nome certo.** Quando o ensaio carrega um arquivo, ele aparece no vMix com o nome do
-   arquivo e logo depois é renomeado para `PO·<nome>·<8 letras e números>` (por exemplo `PO·a:item·5e61969b`).
-   Anote o título exato que aparece na lista de inputs e se o **`·` aparece certo** (e não `Â·`, `?` ou um quadrado).
-2. **O corte cai no horário, com atraso de até cerca de 1 s.** Use arquivos com um contador de tempo na imagem, ou
-   deixe um relógio ao lado do vMix. Anote, para cada corte, o horário da grade e o horário em que a imagem do
-   programa mudou. Anote o **atraso** que viu.
+1. **O arquivo entra com o nome certo.** Quando o ensaio carrega um arquivo, ele aparece no vMix com o título que o
+   próprio vMix dá (em geral o nome do arquivo) e logo depois é renomeado para `PO·<id>:item·<8 letras e números>`,
+   onde `<id>` é o `id` do item na grade (por exemplo `PO·a:item·5e61969b` para o item `a`; a reserva de uma live
+   aparece como `PO·<id>:reserva·...`). Anote:
+   - o **título que o vMix deu antes de renomear** (ele aparece por um instante; se não der para ver, anote isso);
+   - o título exato depois de renomear, e se o **`·` aparece certo** (e não `Â·`, `?` ou um quadrado).
+2. **O corte cai no horário, com atraso de até cerca de 1 s.** Para cada corte o log escreve uma linha logo depois de
+   o vMix aceitar o comando, por exemplo:
+
+   ```
+   [2026-12-12 14:10:00.084] vMix: no ar 7 "PO·b:item·3f0a9c21" (fade de 3000 ms, posição 0:00:00.000)
+   ```
+
+   O **atraso do comando** é a hora dessa linha menos o horário da grade (aqui, 14:10:00.000 → 84 ms). Anote esse
+   atraso para cada corte. Ele mede quando o vMix **aceitou** o corte; a imagem pode mudar um pouco depois. Para ver
+   o atraso **na imagem**, use arquivos com um contador de tempo, ou deixe um relógio ao lado do vMix, e anote também
+   o horário em que a imagem do programa mudou. (Se o input já estava no programa, a linha diz "já estava no programa
+   (sem nova transição)".)
 3. **Entrar no meio do programa: o arquivo pula para o ponto do relógio (`SetPosition`).** Este teste precisa que o
    ensaio mande o vMix **mudar o ponto do vídeo**, e isso só acontece quando o arquivo **não** está no ar na hora da
    partida. Use um arquivo com contador de tempo na imagem e um programa de pelo menos 10 minutos (nos últimos 30
@@ -315,21 +350,34 @@ interessa. Mande as anotações junto com o texto do log.
    o vídeo **travou, pausou ou deu um pulo** nesse instante, e se ficou um **segundo input `PO·` repetido** na lista.
 5. **No fade, o arquivo que sai só some depois.** Na passagem do A para o B (fade de 3 s), o arquivo A deve continuar
    visível até o fade acabar. Anote se ele **sumiu antes**, se houve preto, piscada ou pulo.
-6. **Queda do SRT** (use um envio com movimento ou som):
-   - **Live no ar, o envio para.** Depois de cerca de **15 s** a contingência entra. Anote quanto tempo levou. Nesses
-     15 s a imagem fica parada e sem som no ar (é o combinado). Depois da contingência, a **imagem congelada nunca
-     pode voltar ao ar**: anote se voltou. Se o envio voltar em até 60 s, a live volta ao ar; passado disso, a live é
-     dada como encerrada. Anote o que aconteceu.
-   - **Live que ainda não foi ao ar** (não ligue o envio no horário de início): a contingência fica no ar durante a
-     **paciência de 5 min**. Passada a paciência, entra a reserva. Ligue o envio durante a reserva: deve cortar para a
-     live. Anote os horários de cada passo.
-   - Anote também se chegou o aviso "sem sinal há 2 min" (no log ou no Telegram).
+6. **Queda do SRT** (use um envio com movimento ou som). Na grade de exemplo a live vai das 14:15 às 14:30, com
+   **paciência até 14:20**. Uma queda **dentro da paciência** e uma queda **depois dela** dão resultados diferentes:
+   - **Queda dentro da paciência** (antes das 14:20; por exemplo às 14:16, com a live no ar): depois de cerca de
+     **15 s** a contingência entra e a live **volta a esperar** o sinal, como se não tivesse começado. Ela **não** é
+     dada como encerrada: o sinal voltando, a live entra de novo; senão, às 14:20 entra a reserva.
+   - **Queda depois da paciência** (a partir das 14:20): depois de cerca de **15 s** a contingência entra. Se o envio
+     voltar em menos de **60 s** desde a queda, a live volta ao ar (com corte); senão, a live é dada como
+     **encerrada** e entra o que vem depois dela (no exemplo, o fim da grade: a Rede Minas).
+
+   Para testar tudo numa live só, siga esta ordem e anote o horário de cada passo:
+   1. **Sem sinal no início:** não ligue o envio às 14:15. A contingência fica no ar.
+   2. **Reserva:** às 14:20 (fim da paciência) entra a reserva.
+   3. **Sinal:** ligue o envio durante a reserva. Deve cortar para a live.
+   4. **Queda depois das 14:20:** pare o envio. A imagem fica parada e sem som por cerca de 15 s (é o combinado) e
+      então entra a contingência. Anote quanto tempo levou.
+   5. **Volta ou fim:** ligue o envio de novo **antes de 60 s** desde a queda: a live deve voltar ao ar. Ou deixe
+      desligado: passados os 60 s, a live é dada como "encerrada" e entra a Rede Minas.
+
+   Em todos os casos, depois da contingência a **imagem congelada nunca pode voltar ao ar**: anote se voltou. Anote
+   também se a live foi ao ar **com som** (veja o áudio do input SRT em [Preparar o vMix](#2-preparar-o-vmix)) e se
+   chegou o aviso "sem sinal há 2 min" (no log ou no Telegram).
 7. **Os snapshots.** Enquanto o envio está parado, abra a pasta dos snapshots: devem aparecer arquivos
    `<chave>-<número>.jpg` (cerca de um por segundo) e **ser apagados logo depois**. Anote se apareceram, se foram
    apagados e se a pasta ficou limpa quando o sinal voltou. Se a pasta não receber nenhum arquivo, anote (o log
    também registra isso).
 8. **A gravação** começa e para nos horários da grade. Anote os horários reais de início e de fim e o nome do
-   arquivo gravado.
+   arquivo gravado. (Uma gravação por horário, em `gravacoes`, só para no `parar`; se a grade não tiver o `parar`,
+   pare à mão no vMix.)
 9. **Os GCs** entram e saem. Anote os horários em que o GC apareceu e sumiu e se bateram com a grade. Se um GC não
    entrar, copie a linha do aviso ("GC ... não entrou").
 
