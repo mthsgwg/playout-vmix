@@ -42,24 +42,38 @@ function nomesDoArquivo(caminho: string): string[] {
 
 const mensagem = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
 
+/** O que se sabe do vMix na última leitura que deu certo: o input pedido (se ainda existe) e o input do programa. */
+interface Leitura {
+  input: InputVmix | undefined;
+  ativo: number | null;
+}
+
 export class AdaptadorVmix implements PortaVmix {
   private readonly esperaCargaMs: number;
   private readonly intervaloMs: number;
+  private readonly lembrarAbandonoMs: number;
   private readonly log: Registrador;
   /** Chave do motor -> key do input no vMix, dos inputs carregados ou adotados por esta instância. */
   private readonly guardados = new Map<string, string>();
-  /** Keys dos inputs que esta instância criou com `AddInput` (vale mesmo que o título não tenha virado `PO·`). */
-  private readonly proprios = new Set<string>();
+  /**
+   * Inputs que esta instância criou com `AddInput`: key -> título que o vMix lhe deu na criação. Só enquanto o título
+   * atual continuar sendo esse (rename que falhou) o input ainda é "nosso" sem ter `PO·`; qualquer outro título
+   * sem `PO·` é do operador.
+   */
+  private readonly proprios = new Map<string, string>();
+  /** Cargas que desistiram com o `AddInput` talvez ainda a caminho: o input pode aparecer depois, com o nome do arquivo. */
+  private abandonadas: Array<{ nomes: string[]; em: number }> = [];
   /** Cargas, descargas e limpeza de órfãos em fila: nunca duas ao mesmo tempo. Nunca rejeita. */
   private fila: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly cliente: ClienteVmix,
     private readonly fixos: InputsFixos,
-    opcoes: { esperaCargaMs?: number; intervaloMs?: number; log?: Registrador } = {},
+    opcoes: { esperaCargaMs?: number; intervaloMs?: number; lembrarAbandonoMs?: number; log?: Registrador } = {},
   ) {
     this.esperaCargaMs = opcoes.esperaCargaMs ?? 10_000;
     this.intervaloMs = opcoes.intervaloMs ?? 100;
+    this.lembrarAbandonoMs = opcoes.lembrarAbandonoMs ?? 300_000;
     this.log = opcoes.log ?? registradorMudo;
   }
 
@@ -148,17 +162,38 @@ export class AdaptadorVmix implements PortaVmix {
 
   private async carregarAgora(chave: string, caminho: string): Promise<void> {
     const titulo = tituloCarga(chave, caminho);
-    const antes = await this.cliente.estado();
+    // Uma queda curta do vMix não pode virar falha permanente do arquivo (o motor não tenta de novo): lê até o limite.
+    const inicial = await this.esperarAte(() => this.cliente.estado());
+    const antes = inicial.valor;
+    if (!antes) {
+      throw new Error(`vMix carregar ${chave}: vMix sem resposta em ${this.esperaCargaMs} ms (${mensagem(inicial.erro)})`);
+    }
 
     // Reinício do serviço: o input deste arquivo já está no vMix (talvez no ar). Adota, não cria outro.
     const existentes = antes.inputs.filter((i) => i.title === titulo);
-    const existente = existentes.find((i) => i.number === antes.ativo) ?? existentes[0];
-    if (existente) {
-      this.guardados.set(chave, existente.key);
-      this.log.info(`vMix: adotei o input "${titulo}" que já estava carregado`);
-      return;
-    }
+    if (existentes.length > 0) await this.adotar(chave, titulo, existentes, antes.ativo);
+    else await this.criar(chave, caminho, titulo, antes);
+  }
 
+  /** Adota o input `PO·` que já existe, desde que o arquivo esteja aberto (duração > 0); senão rejeita. */
+  private async adotar(chave: string, titulo: string, existentes: InputVmix[], ativo: number | null): Promise<void> {
+    const escolhido = existentes.find((i) => i.number === ativo) ?? existentes.find((i) => i.duracaoMs > 0) ?? existentes[0];
+    if (escolhido.duracaoMs <= 0) {
+      // O vMix pode ter recarregado o preset com a pasta de rede ainda sem montar: dá tempo de abrir. Se não abrir,
+      // um input morto não pode ir ao ar.
+      const { aberto, leitura } = await this.esperarAbrir(escolhido.key);
+      if (!aberto) {
+        await this.removerSeSeguro(leitura, 'o arquivo não abriu');
+        throw new Error(
+          `vMix carregar ${chave}: o input "${titulo}" já existe, mas o arquivo não abriu (duração 0 em ${this.esperaCargaMs} ms)`,
+        );
+      }
+    }
+    this.guardados.set(chave, escolhido.key);
+    this.log.info(`vMix: adotei o input "${titulo}" que já estava carregado`);
+  }
+
+  private async criar(chave: string, caminho: string, titulo: string, antes: EstadoVmix): Promise<void> {
     const chavesAntes = new Set(antes.inputs.map((i) => i.key));
     let erroDoAdd: unknown;
     try {
@@ -169,37 +204,50 @@ export class AdaptadorVmix implements PortaVmix {
       this.log.erro(`vMix: AddInput de ${caminho} deu erro (${mensagem(e)}); espero o input aparecer`);
     }
 
-    let ambiguo = false;
-    const novo = await this.esperarAte(async () => {
-      const achados = this.novosInputs(await this.cliente.estado(), chavesAntes, caminho);
-      ambiguo = achados === 'ambiguo';
-      return achados === 'ambiguo' ? undefined : achados;
+    const avisados = new Set<string>();
+    const situacao = { ambiguo: false };
+    const aparecido = await this.esperarAte(async () => {
+      const novos = this.novosInputs(await this.cliente.estado(), chavesAntes, caminho);
+      for (const estranho of novos.abandonados) {
+        if (avisados.has(estranho.key)) continue;
+        avisados.add(estranho.key);
+        this.log.erro(
+          `vMix: o input novo "${estranho.title}" parece de uma carga abandonada; não é meu e não mexi nele`,
+        );
+      }
+      situacao.ambiguo = novos.ambiguo;
+      return novos.achado;
     });
+    const novo = aparecido.valor;
     if (!novo) {
+      // O `AddInput` pode ainda estar a caminho: o input que aparecer depois com este nome não é de outra carga.
+      this.abandonar(caminho);
       if (erroDoAdd !== undefined) throw erroDoAdd;
+      if (aparecido.erro !== undefined) {
+        throw new Error(`vMix carregar ${chave}: vMix sem resposta em ${this.esperaCargaMs} ms (${mensagem(aparecido.erro)})`);
+      }
       throw new Error(
-        ambiguo
-          ? `vMix carregar ${chave}: apareceu input novo, mas não dá para ter certeza de que é o de ${caminho}; não mexi em nenhum`
+        situacao.ambiguo
+          ? `vMix carregar ${chave}: o input de ${caminho} pode ser de outra carga (nome repetido ou abandonada); não mexi em nenhum`
           : `vMix carregar ${chave}: o input de ${caminho} não apareceu em ${this.esperaCargaMs} ms`,
       );
     }
 
-    // O arquivo precisa abrir (duração > 0). Se não abrir, o input criado agora (pela diferença de keys, com a fila
-    // garantindo que é o nosso) é removido: input morto no vMix não pode ir ao ar.
-    let visto: InputVmix | undefined = novo;
-    let ativo: EstadoVmix['ativo'] = antes.ativo;
-    const aberto = await this.esperarAte(async () => {
-      const estado = await this.cliente.estado();
-      visto = estado.inputs.find((i) => i.key === novo.key);
-      ativo = estado.ativo;
-      return visto && visto.duracaoMs > 0 ? visto : undefined;
-    });
+    // O arquivo precisa abrir (duração > 0). Se não abrir, o input criado agora (pelo nome do arquivo entre as keys
+    // novas, com a fila garantindo que nenhuma outra carga mexe ao mesmo tempo) é removido, desde que o estado seja
+    // conhecido e atual: input morto no vMix não pode ir ao ar.
+    this.proprios.set(novo.key, novo.title);
+    const { aberto, leitura } = await this.esperarAbrir(novo.key);
     if (!aberto) {
-      if (visto && ativo !== visto.number) await this.removerRecemCriado(visto);
-      throw new Error(`vMix carregar ${chave}: o arquivo não abriu (duração 0 em ${this.esperaCargaMs} ms): ${caminho}`);
+      await this.removerSeSeguro(leitura, 'o arquivo não abriu');
+      this.proprios.delete(novo.key);
+      throw new Error(
+        leitura
+          ? `vMix carregar ${chave}: o arquivo não abriu (duração 0 em ${this.esperaCargaMs} ms): ${caminho}`
+          : `vMix carregar ${chave}: vMix sem resposta enquanto o arquivo abria (${this.esperaCargaMs} ms): ${caminho}`,
+      );
     }
 
-    this.proprios.add(novo.key);
     this.guardados.set(chave, novo.key);
     try {
       await this.cliente.funcao('SetInputName', { Input: novo.key, Value: titulo });
@@ -210,46 +258,107 @@ export class AdaptadorVmix implements PortaVmix {
   }
 
   /**
-   * O input que o `AddInput` criou: o único com key que não existia antes e o nome do arquivo (ou, se o vMix o nomeou
-   * de outro jeito, o único novo do tipo Video). Com o operador mexendo no vMix ao mesmo tempo, qualquer dúvida é
-   * `'ambiguo'`: não é de ninguém que se possa renomear nem remover.
+   * O input que o `AddInput` criou: o único entre as keys novas com o nome do arquivo. Input novo com outro nome é de
+   * outra pessoa ou de uma carga abandonada que o vMix só agora executou: nunca é escolhido. Nome repetido entre os
+   * novos, ou nome igual ao de uma carga abandonada, é dúvida (`ambiguo`): não é de ninguém que se possa renomear.
+   * `abandonados`: os novos com nome de carga abandonada, para o log.
    */
   private novosInputs(
     estado: EstadoVmix,
     chavesAntes: ReadonlySet<string>,
     caminho: string,
-  ): InputVmix | 'ambiguo' | undefined {
+  ): { achado: InputVmix | undefined; ambiguo: boolean; abandonados: InputVmix[] } {
     const novos = estado.inputs.filter((i) => !chavesAntes.has(i.key));
-    if (novos.length === 0) return undefined;
     const nomes = nomesDoArquivo(caminho);
     const doArquivo = novos.filter((i) => nomes.includes(i.title.trim().toLowerCase()));
-    if (doArquivo.length > 0) return doArquivo.length === 1 ? doArquivo[0] : 'ambiguo';
-    return novos.length === 1 && novos[0].type === 'Video' ? novos[0] : 'ambiguo';
+    const abandonados = novos.filter((i) => this.nomeAbandonado(i.title));
+    if (doArquivo.length === 1 && !abandonados.includes(doArquivo[0])) {
+      return { achado: doArquivo[0], ambiguo: false, abandonados };
+    }
+    return { achado: undefined, ambiguo: doArquivo.length > 0, abandonados };
   }
 
-  /** Tenta até achar (ou até `esperaCargaMs`); leitura de estado que falha conta como "ainda não" e vai para o log. */
-  private async esperarAte<T>(tentar: () => Promise<T | undefined>): Promise<T | undefined> {
+  private abandonar(caminho: string): void {
+    this.abandonadas.push({ nomes: nomesDoArquivo(caminho), em: Date.now() });
+  }
+
+  private nomeAbandonado(titulo: string): boolean {
+    const agora = Date.now();
+    this.abandonadas = this.abandonadas.filter((a) => agora - a.em < this.lembrarAbandonoMs);
+    const nome = titulo.trim().toLowerCase();
+    return this.abandonadas.some((a) => a.nomes.includes(nome));
+  }
+
+  /**
+   * Tenta até dar certo (valor definido) ou até `esperaCargaMs`. Tentativa que lança conta como "ainda não" e vai para o
+   * log; `erro` é o da última tentativa (indefinido se ela não lançou).
+   */
+  private async esperarAte<T>(tentar: () => Promise<T | undefined>): Promise<{ valor?: T; erro?: unknown }> {
     const limite = Date.now() + this.esperaCargaMs;
     for (;;) {
+      let erro: unknown;
       try {
-        const resultado = await tentar();
-        if (resultado !== undefined) return resultado;
+        const valor = await tentar();
+        if (valor !== undefined) return { valor };
       } catch (e) {
+        erro = e;
         this.log.erro(`vMix: ${mensagem(e)}; tento de novo`);
       }
       const restante = limite - Date.now();
-      if (restante <= 0) return undefined;
+      if (restante <= 0) return { erro };
       await dormir(Math.min(this.intervaloMs, restante));
     }
   }
 
-  /** O input que `carregar` acabou de criar e que não abriu. Falha de remoção só vai para o log. */
-  private async removerRecemCriado(input: InputVmix): Promise<void> {
+  /**
+   * Espera o input (por key) ter duração > 0. `leitura` só vem quando a última tentativa leu o estado: é o único caso
+   * em que se sabe o que há no vMix agora (com a leitura falhando, nada de decidir remoção por dado velho).
+   */
+  private async esperarAbrir(key: string): Promise<{ aberto?: InputVmix; leitura?: Leitura }> {
+    const ultima: { leitura?: Leitura } = {};
+    const { valor } = await this.esperarAte(async () => {
+      ultima.leitura = undefined;
+      const estado = await this.cliente.estado();
+      const input = estado.inputs.find((i) => i.key === key);
+      ultima.leitura = { input, ativo: estado.ativo };
+      return input && input.duracaoMs > 0 ? input : undefined;
+    });
+    return { aberto: valor, leitura: ultima.leitura };
+  }
+
+  /** Só o nosso: `PO·`, ou o input que criamos e que ainda tem o título da criação (rename que falhou). */
+  private podeRemover(input: InputVmix): boolean {
+    return ehPlayout(input) || this.proprios.get(input.key) === input.title;
+  }
+
+  /**
+   * Remove o input que não abriu, só com leitura atual do estado, input do playout e fora do programa. Em qualquer
+   * outra situação (estado desconhecido, programa desconhecido, no ar, título que não é nosso) deixa como está e
+   * registra. Falha de remoção só vai para o log.
+   */
+  private async removerSeSeguro(leitura: Leitura | undefined, motivo: string): Promise<void> {
+    const input = leitura?.input;
+    if (!leitura || !input) {
+      this.log.erro(`vMix: não removi o input que não abriu: o estado atual do vMix não é conhecido`);
+      return;
+    }
+    if (leitura.ativo === null) {
+      this.log.erro(`vMix: não removi o input "${input.title}" (${motivo}): o XML não diz qual input está no programa`);
+      return;
+    }
+    if (leitura.ativo === input.number) {
+      this.log.erro(`vMix: não removi o input "${input.title}" (${motivo}): está no programa`);
+      return;
+    }
+    if (!this.podeRemover(input)) {
+      this.log.erro(`vMix: não removi o input "${input.title}" (${motivo}): o título não é do playout`);
+      return;
+    }
     try {
       await this.cliente.funcao('RemoveInput', { Input: input.key });
-      this.log.erro(`vMix: removi o input "${input.title}" (o arquivo não abriu)`);
+      this.log.erro(`vMix: removi o input "${input.title}" (${motivo})`);
     } catch (e) {
-      this.log.erro(`vMix: não consegui remover o input "${input.title}" que não abriu: ${mensagem(e)}`);
+      this.log.erro(`vMix: não consegui remover o input "${input.title}" (${motivo}): ${mensagem(e)}`);
     }
   }
 
@@ -257,10 +366,11 @@ export class AdaptadorVmix implements PortaVmix {
     const guardada = this.guardados.get(chave);
     const estado = await this.cliente.estado();
 
-    // Alvos: o input guardado da chave (só se ainda é nosso: `PO·` ou criado por esta instância) e qualquer `PO·<chave>·hash8`.
+    // Alvos: o input guardado da chave (só se ainda é nosso: `PO·`, ou criado por esta instância e ainda com o título da
+    // criação) e qualquer `PO·<chave>·hash8`.
     const alvos = new Map<string, InputVmix>();
     const meu = guardada === undefined ? undefined : estado.inputs.find((i) => i.key === guardada);
-    if (meu && (ehPlayout(meu) || this.proprios.has(meu.key))) alvos.set(meu.key, meu);
+    if (meu && this.podeRemover(meu)) alvos.set(meu.key, meu);
     for (const input of estado.inputs) if (ehDaChave(input, chave)) alvos.set(input.key, input);
     if (alvos.size === 0) {
       this.guardados.delete(chave);
