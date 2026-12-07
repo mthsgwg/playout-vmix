@@ -276,6 +276,50 @@ describe('Motor', () => {
     expect(motor.encerrado(h('10:31'))).toBe(true);
   });
 
+  // Revisão final, I3 (§6.6): o motor só encerra com o ar limpo; GC ou gravação presos seguram até o fim + 30 min.
+  describe('encerrado com GC ou gravação presos no fim', () => {
+    const gcFim = { gcPadraoId: 'gcFim', referencia: 'fim' as const, deslocamentoMs: 30_000, duracaoMs: 60_000 };
+    const g = grade([gravado('G', 45, '12:00', { gravar: true, gcs: [gcFim] })]);
+
+    /** G no ar gravando, gcFim no ar desde 12:44:30; no tick das 12:45 falham o `sair` do GC e/ou o `pararGravacao`. */
+    async function sonda({ gcFalha = true, gravacaoFalha = true } = {}) {
+      const m = montar(g);
+      await m.tick(h('12:00'));
+      await m.tick(h('12:44:30'));
+      expect(m.gc.chamadas).toEqual(['12:44:30 gc entrar gcFim']);
+      if (gcFalha) m.gc.falharGc('gcFim');
+      if (gravacaoFalha) m.vmix.falharGravacao();
+      await m.tick(h('12:45'));
+      expect(noAr(m.vmix.chamadas).slice(-1)).toEqual(['12:45:00 noAr fixo:redeMinas corte pos:0']);
+      return m;
+    }
+
+    it('sair do GC e StopRecording falhando no fim: não encerra; encerra quando os dois dão certo', async () => {
+      const m = await sonda();
+      expect(m.motor.encerrado(h('12:45'))).toBe(false);
+
+      m.gc.normalizarGc('gcFim');
+      m.vmix.falharGravacao(false);
+      await m.tick(h('12:45:05'));
+      expect(m.gc.chamadas.slice(-1)).toEqual(['12:45:05 gc sair gcFim']);
+      expect(m.vmix.chamadas.slice(-1)).toEqual(['12:45:05 gravacao parar']);
+      expect(m.motor.encerrado(h('12:45:05'))).toBe(true);
+    });
+
+    it('presos de vez: só desiste no fim + 30 min', async () => {
+      const m = await sonda();
+      await m.tick(h('12:45:05'));
+      expect(m.motor.encerrado(h('13:14:59'))).toBe(false);
+      expect(m.motor.encerrado(h('13:15'))).toBe(true);
+    });
+
+    it('só o GC preso, ou só a gravação presa, já segura o encerramento', async () => {
+      expect((await sonda({ gravacaoFalha: false })).motor.encerrado(h('12:45'))).toBe(false);
+      expect((await sonda({ gcFalha: false })).motor.encerrado(h('12:45'))).toBe(false);
+      expect((await sonda({ gcFalha: false, gravacaoFalha: false })).motor.encerrado(h('12:45'))).toBe(true);
+    });
+  });
+
   it('encerrado acompanha os fatos: o fim é o da linha atual (live encerrada antes do limite)', async () => {
     const { motor, tick } = montar(grade([live('L', 'SRT-1', '10:00', '12:00')]));
     motor.observarSinal('SRT-1', true, h('09:59'));

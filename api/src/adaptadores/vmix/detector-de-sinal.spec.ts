@@ -611,6 +611,34 @@ describe('DetectorDeSinal', () => {
       ]);
     });
 
+    // Revisão final, I2: o prazo conta do último snapshot utilizável da sequência, não só da falta de qualquer um.
+    it('sonda da revisão: presente, áudio zerado, um snapshot bom e depois só imagens que não vêm: ausente', async () => {
+      fonte.roteirizar(SRT, 'quadro-A', ...nulos(30));
+      const detector = novo();
+
+      await detector.observar(COM_AUDIO(), seg(0));
+      for (let t = 1; t < 11; t += 0.25) await detector.observar(ZERADO(), seg(t));
+      expect(aoMudar.mock.calls).toEqual([[SRT, true, seg(0)]]); // 10:00:10,75: ainda dentro dos 10 s
+      await detector.observar(ZERADO(), seg(11));
+
+      expect(aoMudar.mock.calls).toEqual([
+        [SRT, true, seg(0)],
+        [SRT, false, seg(1)],
+      ]);
+      expect(avisosSemImagem()).toBe(1);
+    });
+
+    it('o prazo conta do último snapshot utilizável (às :05), e o em segue sendo o início do zero', async () => {
+      fonte.roteirizar(SRT, ...nulos(5), 'quadro-A', ...nulos(20));
+      const detector = novo();
+
+      for (let t = 0; t < 15; t += 0.25) await detector.observar(ZERADO(), seg(t));
+      expect(aoMudar).not.toHaveBeenCalled(); // 10:00:14,75: 9,75 s depois do snapshot das :05
+      await detector.observar(ZERADO(), seg(15));
+
+      expect(aoMudar.mock.calls).toEqual([[SRT, false, seg(0)]]);
+    });
+
     it('o prazo é configurável (semImagemAusenteAposMs)', async () => {
       fonte.roteirizar(SRT, ...nulos(10));
       const detector = new DetectorDeSinal([SRT], fonte, aoMudar, { semImagemAusenteAposMs: 2000, log });

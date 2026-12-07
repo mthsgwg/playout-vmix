@@ -334,11 +334,9 @@ describe('Runtime — vida do motor', () => {
   it('serviço que sobe depois do fim da grade: até 30 min põe a Rede Minas e encerra; depois não toca o vMix', async () => {
     const pouco = montar(grade([gravado('A', 30, '10:00')]));
     await pouco.ciclo(h('10:45'));
-    expect(pouco.vmix.chamadas).toEqual([
-      '10:45:00 noAr fixo:redeMinas corte pos:0',
-      '10:45:00 gravacao parar',
-      '10:45:00 removerOrfaos',
-    ]);
+    // O tick fecha a grade e ela encerra no mesmo ciclo: a varredura de órfãos não sai depois de encerrada.
+    expect(pouco.vmix.chamadas).toEqual(['10:45:00 noAr fixo:redeMinas corte pos:0', '10:45:00 gravacao parar']);
+    expect(pouco.leitor.varreduras).toBe(0);
     expect(pouco.runtime.motor).toBeNull();
 
     const muito = montar(grade([gravado('A', 30, '10:00')]));
@@ -348,6 +346,37 @@ describe('Runtime — vida do motor', () => {
     expect(muito.leitor.leituras).toBe(0);
     expect(muito.runtime.motor).toBeNull();
     expect(muito.linhas).toContain('info: Grade de 2026-11-29 encerrada');
+  });
+
+  it('tick final que encerra a grade não dispara a varredura de órfãos pedida (I3)', async () => {
+    const { runtime, vmix, leitor, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:50'));
+    await ciclo(h('10:00'));
+    expect(leitor.varreduras).toBe(1);
+
+    // Pedido de estado desconhecido no último instante: o tick seguinte já é o que fecha a grade.
+    runtime.marcarEstadoDesconhecido();
+    await ciclo(h('10:30'));
+
+    expect(runtime.motor).toBeNull();
+    expect(leitor.varreduras).toBe(1);
+    expect(vmix.chamadas.slice(-1)).toEqual(['10:30:00 gravacao parar']);
+  });
+
+  it('com GC preso no fim, a grade não encerra (o NTV-GC segue sendo chamado) até ele sair (I3)', async () => {
+    const gcFim = { gcPadraoId: 'gcFim', referencia: 'fim' as const, deslocamentoMs: 30_000, duracaoMs: 60_000 };
+    const { runtime, gc, ciclo } = montar(grade([gravado('A', 30, '10:00', { gcs: [gcFim] })]));
+    await ciclo(h('09:50'));
+    await ciclo(h('10:00'));
+    await ciclo(h('10:29:30'));
+    gc.falharGc('gcFim');
+    await ciclo(h('10:30'));
+    expect(runtime.motor).not.toBeNull();
+
+    gc.normalizarGc('gcFim');
+    await ciclo(h('10:30:05'));
+    expect(gc.chamadas.slice(-1)).toEqual(['10:30:05 gc sair gcFim']);
+    expect(runtime.motor).toBeNull();
   });
 
   it('grade inválida: log e a data conta como encerrada', async () => {
@@ -572,6 +601,32 @@ describe('Runtime — sinal de vida', () => {
     await runtime.pulsar(h('10:00:10'));
     expect(sinalDeVida.pulsos).toBe(2);
     expect(linhas).toContain('info: Sinal de vida retomado');
+  });
+
+  // Revisão final, I4: com motor, o que conta é o último tick bem-sucedido, não o ciclo que só capturou o erro.
+  it('motor cujo tick lança sempre: nenhum pulso; quando o tick volta a funcionar, volta a pulsar', async () => {
+    const { runtime, sinalDeVida, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:50'));
+    const tick = jest.spyOn(runtime.motor!, 'tick').mockRejectedValue(new Error('linha quebrada'));
+    for (let t = h('09:50') + 250; t <= h('09:51'); t += 250) await ciclo(t);
+
+    await runtime.pulsar(h('09:51'));
+    expect(sinalDeVida.pulsos).toBe(0);
+    expect(linhas).toContain('erro: Sinal de vida suspenso: nenhum tick do motor bem-sucedido nos últimos 10 s');
+
+    tick.mockRestore();
+    await ciclo(h('09:51:01'));
+    await runtime.pulsar(h('09:51:05'));
+    expect(sinalDeVida.pulsos).toBe(1);
+    expect(linhas).toContain('info: Sinal de vida retomado');
+  });
+
+  it('motor recém-criado ainda sem tick (esperando a decisão de sinal): a criação conta, por até 10 s', async () => {
+    const { runtime, sinalDeVida, ciclo } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    await ciclo(h('09:50'));
+    await ciclo(h('09:50:02'));
+    await runtime.pulsar(h('09:50:03'));
+    expect(sinalDeVida.pulsos).toBe(1);
   });
 
   it('pulso em andamento: o seguinte não sai', async () => {

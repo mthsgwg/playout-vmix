@@ -8,8 +8,11 @@ import { LinhaRegistro, registro as montarRegistro } from './registro';
 import { Fato, GradeDoDia, Instante, Linha, TEMPOS_PADRAO, Tempos } from './tipos';
 import { validarGrade } from './validar-grade';
 
-/** Depois do fim da grade, quanto esperar a Rede Minas entrar antes de dar o motor por encerrado de qualquer jeito. */
-const FIM_SEM_REDE_MINAS_MS = 30 * 60_000;
+/**
+ * Depois do fim da grade, quanto esperar o ar ficar limpo (Rede Minas no ar, nenhum GC, gravação parada) antes de dar o
+ * motor por encerrado de qualquer jeito.
+ */
+export const PRAZO_PARA_FECHAR_A_GRADE_MS = 30 * 60_000;
 
 export interface PortaAvisos {
   enviar(aviso: Aviso): Promise<void>;
@@ -99,15 +102,18 @@ export class Motor {
   }
 
   /**
-   * A grade terminou e o ar já está seguro: passou o fim da linha atual (que segue os fatos, então uma live que
-   * acabou mais cedo encerra antes) e a Rede Minas está de fato no ar (não só a tela de segurança, que o executor
-   * põe no lugar dela quando ela falha e de onde tenta de novo a cada 30 s). Se ela não entrar, o motor desiste
-   * `FIM_SEM_REDE_MINAS_MS` depois do fim para o runtime não ficar tentando para sempre.
+   * A grade terminou e o ar já está limpo: passou o fim da linha atual (que segue os fatos, então uma live que
+   * acabou mais cedo encerra antes), a Rede Minas está de fato no ar (não só a tela de segurança, que o executor
+   * põe no lugar dela quando ela falha e de onde tenta de novo a cada 30 s), nenhum GC conta como no ar (um GC cuja
+   * saída falhou é tentado de novo a cada 5 s: §6.6, nunca GC pendurado na Rede Minas) e a gravação está parada (um
+   * `parar` que falhou é tentado de novo a cada tick). Se o ar não ficar limpo, o motor desiste
+   * `PRAZO_PARA_FECHAR_A_GRADE_MS` depois do fim para o runtime não ficar tentando para sempre.
    */
   encerrado(agora: Instante): boolean {
     const fimDaGrade = Math.max(...this.linha().janelas.map((janela) => janela.fim));
     if (agora < fimDaGrade) return false;
-    return this.executor.redeMinasNoAr || agora >= fimDaGrade + FIM_SEM_REDE_MINAS_MS;
+    if (agora >= fimDaGrade + PRAZO_PARA_FECHAR_A_GRADE_MS) return true;
+    return this.executor.redeMinasNoAr && this.executor.gcsContadosNoAr.length === 0 && this.executor.gravacaoParada;
   }
 
   /** Linha do tempo com os fatos até aqui; recalculada só quando há fato novo. */

@@ -8,7 +8,10 @@ const INTERVALO_CICLO_MS = 250;
 const INTERVALO_LEITURA_MS = 250;
 /** Sinal de vida externo: um pulso por minuto. */
 const INTERVALO_PULSO_MS = 60_000;
-/** O pulso só sai se o último ciclo concluído foi há no máximo isto: um ciclo preso para o sinal de vida. */
+/**
+ * O pulso só sai se o último ciclo concluído (sem motor) ou o último tick bem-sucedido (com motor) foi há no máximo
+ * isto: um ciclo preso, ou um motor cujo tick lança, para o sinal de vida.
+ */
 const CICLO_RECENTE_MS = 10_000;
 
 export interface FonteDeGrades {
@@ -83,6 +86,8 @@ interface Corrente {
   inputs: readonly string[];
   /** Os ticks já podem sair: a primeira decisão de sinal chegou, a espera acabou ou não há live. Não volta a fechar. */
   ticksLiberados: boolean;
+  /** Instante do último tick que terminou sem lançar; `null` antes do primeiro. */
+  ultimoTickOk: Instante | null;
 }
 
 /** Início do primeiro item; sem um fixo no começo a grade é inválida e o motor, ao nascer, diz por quê. */
@@ -167,7 +172,7 @@ export class Runtime {
     );
     this.pulsoSuspenso = new SequenciaDeFalhas(
       this.log,
-      () => `Sinal de vida suspenso: nenhum ciclo do relógio concluído nos últimos ${CICLO_RECENTE_MS / 1000} s`,
+      (motivo) => `Sinal de vida suspenso: ${motivo} nos últimos ${CICLO_RECENTE_MS / 1000} s`,
       'Sinal de vida retomado',
     );
   }
@@ -180,8 +185,9 @@ export class Runtime {
   /**
    * Um passo do relógio. Sem motor, cria o da grade armada quando chega o preparo (no meio da grade, o motor nasce
    * com o estado do vMix desconhecido). Com motor, dá o tick (esperando antes, no máximo `esperaSinaisMs`, a primeira
-   * decisão de sinal das lives), varre os órfãos depois do primeiro tick e de cada estado desconhecido, e descarta o
-   * motor quando ele encerra. Se o ciclo anterior ainda está rodando (vMix lento), retorna sem fazer nada.
+   * decisão de sinal das lives), descarta o motor quando ele encerra e, se não encerrou, varre os órfãos depois do
+   * primeiro tick e de cada estado desconhecido. Se o ciclo anterior ainda está rodando (vMix lento), retorna sem fazer
+   * nada.
    */
   async ciclo(agora: Instante): Promise<void> {
     if (this.ciclando) return;
@@ -226,12 +232,18 @@ export class Runtime {
     }
   }
 
-  /** Pulso do sinal de vida, só se o último ciclo concluído foi há no máximo 10 s e o pulso anterior já terminou. */
+  /**
+   * Pulso do sinal de vida, só se o pulso anterior já terminou e, sem motor, o último ciclo concluído foi há no máximo
+   * 10 s; com motor, o último tick bem-sucedido (antes do primeiro, a criação do motor, que pode esperar até 5 s pela
+   * decisão de sinal das lives). Um ciclo que só capturou o erro do tick não conta.
+   */
   async pulsar(agora: Instante): Promise<void> {
     const sinalDeVida = this.sinalDeVida;
     if (!sinalDeVida || this.pulsando) return;
-    if (this.ultimoCicloConcluido === null || agora - this.ultimoCicloConcluido > CICLO_RECENTE_MS) {
-      this.pulsoSuspenso.falhou(null);
+    const corrente = this.corrente;
+    const referencia = corrente ? (corrente.ultimoTickOk ?? corrente.criadoEm) : this.ultimoCicloConcluido;
+    if (referencia === null || agora - referencia > CICLO_RECENTE_MS) {
+      this.pulsoSuspenso.falhou(corrente ? 'nenhum tick do motor bem-sucedido' : 'nenhum ciclo do relógio concluído');
       return;
     }
     this.pulsoSuspenso.passou();
@@ -310,7 +322,15 @@ export class Runtime {
         `Grade de ${grade.data}: serviço iniciado no meio da grade; o motor refaz o ar pelo relógio`,
       );
     }
-    return { motor, detector, data: grade.data, criadoEm: agora, inputs, ticksLiberados: inputs.length === 0 };
+    return {
+      motor,
+      detector,
+      data: grade.data,
+      criadoEm: agora,
+      inputs,
+      ticksLiberados: inputs.length === 0,
+      ultimoTickOk: null,
+    };
   }
 
   private async avancar(corrente: Corrente, agora: Instante): Promise<void> {
@@ -326,18 +346,25 @@ export class Runtime {
       motor.estadoDesconhecido();
       this.varreduraPedida = true;
     }
+    let tickOk = false;
     if (this.liberarTicks(corrente, agora)) {
       try {
         await motor.tick(agora);
         this.falhaTick.passou();
-        // As cargas que o tick pediu já estão na fila do adaptador, à frente da varredura: o que o motor adota não é
-        // órfão. Em manual o tick não recarrega nada, então a varredura espera.
-        if (this.varreduraPedida && !motor.manual) this.varrer();
+        corrente.ultimoTickOk = agora;
+        tickOk = true;
       } catch (erro) {
         this.falhaTick.falhou(erro);
       }
     }
-    if (motor.encerrado(agora)) this.encerrar(corrente);
+    // O fim antes da varredura: depois de encerrada, nenhuma chamada ao vMix.
+    if (motor.encerrado(agora)) {
+      this.encerrar(corrente);
+      return;
+    }
+    // As cargas que o tick pediu já estão na fila do adaptador, à frente da varredura: o que o motor adota não é órfão.
+    // Em manual o tick não recarrega nada, então a varredura espera.
+    if (tickOk && this.varreduraPedida && !motor.manual) this.varrer();
   }
 
   /**

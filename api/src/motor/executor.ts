@@ -149,6 +149,19 @@ export class Executor {
   }
 
   /**
+   * GCs que o executor conta como no ar: os que entraram e ainda não saíram com sucesso (inclusive os presos, cuja
+   * saída falhou) e, depois de `redefinir`, todos os da grade até sair ou entrar de novo. Uma cópia.
+   */
+  get gcsContadosNoAr(): readonly string[] {
+    return [...this.gcsNoAr];
+  }
+
+  /** A gravação está sabidamente parada (`false` gravando, ou sem saber depois de `redefinir`). */
+  get gravacaoParada(): boolean {
+    return this.gravacao === null;
+  }
+
+  /**
    * Volta a seguir o relógio: sai do manual e esquece o que sabia do vMix (`redefinir`), de modo que o próximo
    * `aplicar` coloque no ar o que o plano pede agora, inclusive a Rede Minas fora da grade.
    */

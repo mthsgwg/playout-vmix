@@ -20,6 +20,8 @@ interface SituacaoDoInput {
   ultimoSnapshotEm: Instante | null;
   /** Último snapshot da sequência; o próximo é comparado com ele, não com o primeiro. */
   hashAnterior: string | null;
+  /** Quando foi pedido o último snapshot utilizável (que veio) desta sequência de zeros; `null` se nenhum veio. */
+  ultimaImagemEm: Instante | null;
   /** Início da série atual de imagens iguais: o instante do snapshot que mostrou a imagem pela primeira vez. */
   iguaisDesde: Instante | null;
   /** Já registrou no log, nesta sequência de zeros, que o snapshot não veio. */
@@ -41,10 +43,10 @@ interface SituacaoDoInput {
  * - Medidor em zero: tira um snapshot a cada `intervaloSnapshotMs` (no máximo), mesmo depois de decidir "ausente",
  *   e compara cada um com o **anterior**. Igual: ausente. Diferente: presente (a imagem andou). O snapshot que não
  *   veio não decide nada e não conta como imagem igual nem diferente.
- * - Medidor em zero por `semImagemAusenteAposMs` (10 s) **sem nenhum snapshot utilizável** na sequência: ausente,
- *   com `em` no início do zero. Se o SRT cai e a imagem não vem (pasta sem permissão, vMix que não grava), a tela
- *   congelada ficaria no ar para sempre; o S1 só viu zeros com sinal de até 2 s. Com um snapshot utilizável na
- *   sequência, vale a regra normal.
+ * - Medidor em zero por `semImagemAusenteAposMs` (10 s) **sem snapshot utilizável** nesse tempo (contado do início do
+ *   zero ou do último snapshot que veio, o que for mais tarde): ausente, com `em` no início do zero. Se o SRT cai e a
+ *   imagem para de vir (pasta sem permissão, vMix que não grava), a tela congelada ficaria no ar para sempre; o S1 só
+ *   viu zeros com sinal de até 2 s. Enquanto os snapshots vêm, vale a regra normal.
  * - Input que não está no estado do vMix: ausente.
  *
  * O `em` de um "ausente" é o início da série atual de imagens iguais (para o primeiro snapshot da sequência, a
@@ -80,6 +82,7 @@ export class DetectorDeSinal {
         zeroDesde: null,
         ultimoSnapshotEm: null,
         hashAnterior: null,
+        ultimaImagemEm: null,
         iguaisDesde: null,
         avisouSemSnapshot: false,
         avisouSemImagem: false,
@@ -113,8 +116,9 @@ export class DetectorDeSinal {
         continue;
       }
       situacao.zeroDesde ??= agora;
-      if (situacao.hashAnterior === null && agora - situacao.zeroDesde >= this.semImagemAusenteAposMs) {
-        // Áudio zerado há tempo demais e nenhuma imagem para confirmar: não deixa a última tela no ar.
+      const semImagemDesde = Math.max(situacao.zeroDesde, situacao.ultimaImagemEm ?? -Infinity);
+      if (agora - semImagemDesde >= this.semImagemAusenteAposMs) {
+        // Áudio zerado e nenhuma imagem nova para confirmar há tempo demais: não deixa a última tela no ar.
         this.decidirPorFaltaDeImagem(key, situacao);
       }
       const passou = situacao.ultimoSnapshotEm === null ? Infinity : agora - situacao.ultimoSnapshotEm;
@@ -160,6 +164,7 @@ export class DetectorDeSinal {
       }
       return;
     }
+    situacao.ultimaImagemEm = agora;
     if (situacao.hashAnterior === null) {
       // Primeira imagem da sequência: não há com o que comparar; a série de imagens iguais começa no zero.
       situacao.hashAnterior = hash;
@@ -178,6 +183,7 @@ export class DetectorDeSinal {
   private esquecerSequencia(situacao: SituacaoDoInput): void {
     situacao.zeroDesde = null;
     situacao.hashAnterior = null;
+    situacao.ultimaImagemEm = null;
     situacao.iguaisDesde = null;
     situacao.avisouSemSnapshot = false;
     situacao.avisouSemImagem = false;
