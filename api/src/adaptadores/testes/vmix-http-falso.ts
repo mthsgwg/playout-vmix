@@ -69,14 +69,19 @@ export class VmixHttpFalso {
     this.imagens.set(key, conteudo);
   }
 
-  /** As respostas seguintes (funções e estado) demoram `ms`, até chamar `travar(0)`. */
+  /**
+   * As respostas seguintes (funções e estado) demoram `ms`, até chamar `travar(0)`. Só a resposta atrasa: o efeito do
+   * comando vale na chegada, como num vMix que executou e demora a responder (o cliente dá timeout, mas o input já foi
+   * criado, renomeado, removido...).
+   */
   travar(ms: number): void {
     this.atrasoMs = ms;
   }
 
-  /** A função passa a responder 500, sem aplicar o efeito. */
-  falhar(nome: string): void {
-    this.falhas.add(nome);
+  /** A função passa a responder 500, sem aplicar o efeito; `falhar(nome, false)` desfaz. */
+  falhar(nome: string, falha = true): void {
+    if (falha) this.falhas.add(nome);
+    else this.falhas.delete(nome);
   }
 
   private modelo(): EstadoVmix {

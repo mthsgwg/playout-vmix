@@ -1,0 +1,651 @@
+import { Registrador } from '../registrador';
+import { VmixHttpFalso } from '../testes/vmix-http-falso';
+import { AdaptadorVmix, InputsFixos, tituloCarga } from './adaptador-vmix';
+import { ClienteVmix } from './cliente-vmix';
+import { InputVmix } from './estado-vmix';
+
+function input(parcial: Partial<InputVmix>): InputVmix {
+  return {
+    key: 'k',
+    number: 1,
+    title: 't',
+    type: 'Video',
+    state: 'Paused',
+    posicaoMs: 0,
+    duracaoMs: 0,
+    meterF1: 0,
+    meterF2: 0,
+    ...parcial,
+  };
+}
+
+/** Cliente que deixa o teste agir logo depois de uma função aplicada (o operador mexendo no vMix, uma resposta que se perde). */
+class ClienteComGancho extends ClienteVmix {
+  aposFuncao?: (nome: string) => void | Promise<void>;
+
+  override async funcao(nome: string, params: Record<string, string | number> = {}): Promise<void> {
+    await super.funcao(nome, params);
+    await this.aposFuncao?.(nome);
+  }
+}
+
+const REDE_MINAS = input({ key: 'k-rm', number: 1, title: 'Rede Minas', type: 'SRT', state: 'Running' });
+const CONTINGENCIA = input({ key: 'k-ct', number: 2, title: 'Contingência', type: 'Video', duracaoMs: 600_000 });
+const TELA = input({ key: 'k-ts', number: 3, title: 'Tela de Segurança', type: 'Image' });
+const SRT = input({ key: 'k-srt', number: 19, title: 'SRT  5000', type: 'SRT', state: 'Running' });
+
+const FIXOS: InputsFixos = { redeMinas: 'k-rm', contingencia: 'k-ct', telaSeguranca: 'k-ts' };
+
+describe('tituloCarga', () => {
+  it("é 'PO·<chave>·<hash8>' com o SHA-1 do caminho", () => {
+    // sha1('/media/a.mp4') = 32be6d5a46b1daffe6dbd002d3de9715eeca56dd
+    expect(tituloCarga('G:item', '/media/a.mp4')).toBe('PO·G:item·32be6d5a');
+  });
+
+  it('caminhos diferentes dão hashes diferentes; o mesmo caminho dá o mesmo título', () => {
+    expect(tituloCarga('G:item', '/media/a.mp4')).toBe(tituloCarga('G:item', '/media/a.mp4'));
+    expect(tituloCarga('G:item', '/media/a.mp4')).not.toBe(tituloCarga('G:item', '/media/b.mp4'));
+  });
+});
+
+describe('AdaptadorVmix', () => {
+  let falso: VmixHttpFalso;
+  let url: string;
+  let cliente: ClienteComGancho;
+  let adaptador: AdaptadorVmix;
+  let erros: string[];
+  let infos: string[];
+
+  const registrador: Registrador = {
+    info: (msg) => infos.push(msg),
+    erro: (msg) => erros.push(msg),
+  };
+  const nomes = (): string[] => falso.chamadas.map((c) => c.nome);
+  const porTitulo = (titulo: string): InputVmix | undefined => falso.inputs.find((i) => i.title === titulo);
+
+  beforeEach(async () => {
+    erros = [];
+    infos = [];
+    falso = new VmixHttpFalso();
+    url = await falso.iniciar();
+    falso.inputs = [{ ...REDE_MINAS }, { ...CONTINGENCIA }, { ...TELA }, { ...SRT }];
+    falso.ativo = 1;
+    cliente = new ClienteComGancho({ url, timeoutMs: 2000 });
+    adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 1000, intervaloMs: 10, log: registrador });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await falso.parar();
+  });
+
+  describe('carregar', () => {
+    it('carregar: AddInput, espera abrir e renomeia', async () => {
+      const caminho = 'D:\\Gravados\\programa.mp4';
+      falso.duracaoDe(caminho, 120_000);
+
+      await adaptador.carregar('G:item', caminho);
+
+      expect(nomes()).toEqual(['AddInput', 'SetInputName']);
+      expect(falso.chamadas[0].params).toEqual({ Value: `Video|${caminho}` });
+      const novo = falso.inputs.find((i) => i.duracaoMs === 120_000);
+      expect(novo?.title).toBe(tituloCarga('G:item', caminho));
+      expect(falso.chamadas[1].params).toEqual({ Input: novo?.key, Value: tituloCarga('G:item', caminho) });
+    });
+
+    it('carregar espera o arquivo abrir: duração que só aparece depois de alguns ciclos', async () => {
+      falso.duracaoDe('/media/lento.mp4', null);
+      const carga = adaptador.carregar('G:lento', '/media/lento.mp4');
+      setTimeout(() => {
+        const lento = falso.inputs.find((i) => i.title === 'lento.mp4');
+        if (lento) lento.duracaoMs = 45_000;
+      }, 80);
+
+      await carga;
+
+      expect(nomes()).toEqual(['AddInput', 'SetInputName']);
+      expect(porTitulo(tituloCarga('G:lento', '/media/lento.mp4'))?.duracaoMs).toBe(45_000);
+    });
+
+    it('carregar adota o input PO· do mesmo arquivo (reinício)', async () => {
+      const caminho = '/media/a.mp4';
+      const titulo = tituloCarga('G:item', caminho);
+      falso.inputs.push(
+        input({ key: 'k-po', number: 7, title: titulo, state: 'Running', posicaoMs: 12_500, duracaoMs: 1_800_000 }),
+      );
+      falso.ativo = 7;
+
+      await adaptador.carregar('G:item', caminho);
+
+      expect(falso.chamadas).toEqual([]);
+      expect(falso.inputs.filter((i) => i.title === titulo)).toHaveLength(1);
+      expect(falso.ativo).toBe(7);
+    });
+
+    it('depois de adotar, o corte vai para o input adotado', async () => {
+      const caminho = '/media/a.mp4';
+      falso.inputs.push(input({ key: 'k-po', number: 7, title: tituloCarga('G:item', caminho), duracaoMs: 60_000 }));
+      await adaptador.carregar('G:item', caminho);
+
+      await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 5_000);
+
+      expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([
+        ['SetPosition', 'k-po'],
+        ['Play', 'k-po'],
+        ['Cut', 'k-po'],
+      ]);
+      expect(falso.ativo).toBe(7);
+    });
+
+    it('carregar duas vezes a mesma chave e arquivo: a segunda adota a primeira (idempotente)', async () => {
+      await adaptador.carregar('G:item', '/media/a.mp4');
+      await adaptador.carregar('G:item', '/media/a.mp4');
+
+      expect(nomes()).toEqual(['AddInput', 'SetInputName']);
+    });
+
+    it('arquivo que não abre: remove o input e rejeita', async () => {
+      const caminho = '/media/quebrado.mp4';
+      falso.duracaoDe(caminho, null);
+      adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 300, intervaloMs: 10, log: registrador });
+
+      await expect(adaptador.carregar('G:item', caminho)).rejects.toThrow(/quebrado\.mp4/);
+
+      expect(nomes()).toEqual(['AddInput', 'RemoveInput']);
+      expect(falso.inputs.map((i) => i.key)).toEqual(['k-rm', 'k-ct', 'k-ts', 'k-srt']);
+      // Não ficou guardado: o corte para essa chave rejeita.
+      await expect(
+        adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 0),
+      ).rejects.toThrow();
+    });
+
+    it('AddInput que o vMix recusa: rejeita com o erro do vMix, sem remover nem renomear nada', async () => {
+      falso.falhar('AddInput');
+      adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 100, intervaloMs: 10, log: registrador });
+
+      await expect(adaptador.carregar('G:item', '/media/a.mp4')).rejects.toThrow(/AddInput/);
+
+      expect(nomes()).toEqual(['AddInput']);
+      expect(falso.inputs).toHaveLength(4);
+    });
+
+    it('AddInput aplicado mas com a resposta perdida (timeout): segue com o input que apareceu', async () => {
+      let primeira = true;
+      cliente.aposFuncao = (nome) => {
+        if (nome === 'AddInput' && primeira) {
+          primeira = false;
+          throw new Error('vMix função AddInput: sem resposta em 2000 ms');
+        }
+      };
+
+      await adaptador.carregar('G:item', '/media/a.mp4');
+
+      expect(nomes()).toEqual(['AddInput', 'SetInputName']);
+      expect(porTitulo(tituloCarga('G:item', '/media/a.mp4'))).toBeDefined();
+      expect(falso.inputs).toHaveLength(5);
+    });
+
+    it('falha ao renomear só vai para o log: o input segue valendo e é o que vai ao ar', async () => {
+      falso.falhar('SetInputName');
+
+      await expect(adaptador.carregar('G:item', '/media/a.mp4')).resolves.toBeUndefined();
+      await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 0);
+
+      expect(erros.join('\n')).toMatch(/SetInputName/);
+      expect(nomes()).toEqual(['AddInput', 'SetInputName', 'Play', 'Cut']);
+      expect(falso.ativo).toBe(falso.inputs.find((i) => i.title === 'a.mp4')?.number);
+    });
+
+    it('operador adiciona um input ao mesmo tempo: fica com o do arquivo e nunca mexe no do operador', async () => {
+      cliente.aposFuncao = (nome) => {
+        if (nome === 'AddInput') {
+          falso.inputs.push(input({ key: 'k-operador', number: 50, title: 'Entrevista.mp4', duracaoMs: 90_000 }));
+        }
+      };
+
+      await adaptador.carregar('G:item', '/media/programa.mp4');
+
+      const operador = falso.inputs.find((i) => i.key === 'k-operador');
+      expect(operador?.title).toBe('Entrevista.mp4');
+      expect(falso.chamadas.filter((c) => c.params.Input === 'k-operador')).toEqual([]);
+      expect(porTitulo(tituloCarga('G:item', '/media/programa.mp4'))).toBeDefined();
+    });
+
+    it('dois inputs novos que não dá para distinguir: rejeita e não mexe em nenhum', async () => {
+      cliente.aposFuncao = (nome) => {
+        if (nome === 'AddInput') {
+          falso.inputs.push(input({ key: 'k-op1', number: 50, title: 'Outro.mp4', duracaoMs: 90_000 }));
+          falso.inputs.push(input({ key: 'k-op2', number: 51, title: 'Mais outro.mp4', duracaoMs: 90_000 }));
+          // O input do arquivo some (o operador o removeu): sobram só os dois do operador.
+          falso.inputs = falso.inputs.filter((i) => i.title !== 'programa.mp4');
+        }
+      };
+      adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 100, intervaloMs: 10, log: registrador });
+
+      await expect(adaptador.carregar('G:item', '/media/programa.mp4')).rejects.toThrow();
+
+      expect(nomes()).toEqual(['AddInput']);
+      expect(falso.inputs.map((i) => i.key)).toEqual(expect.arrayContaining(['k-op1', 'k-op2']));
+    });
+
+    it('um único input novo que não tem o nome do arquivo nem é Video (do operador): rejeita e não mexe nele', async () => {
+      cliente.aposFuncao = (nome) => {
+        if (nome === 'AddInput') {
+          // O arquivo não gerou input; no mesmo instante o operador criou uma cor.
+          falso.inputs = falso.inputs.filter((i) => i.title !== 'programa.mp4');
+          falso.inputs.push(input({ key: 'k-cor', number: 50, title: 'Fundo azul', type: 'Colour', duracaoMs: 0 }));
+        }
+      };
+      adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 100, intervaloMs: 10, log: registrador });
+
+      await expect(adaptador.carregar('G:item', '/media/programa.mp4')).rejects.toThrow();
+
+      expect(nomes()).toEqual(['AddInput']);
+      expect(falso.inputs.find((i) => i.key === 'k-cor')?.title).toBe('Fundo azul');
+    });
+
+    it('vMix que nomeia o input de outro jeito: o único input novo do tipo Video vale', async () => {
+      cliente.aposFuncao = (nome) => {
+        if (nome === 'AddInput') {
+          const novo = falso.inputs.find((i) => i.title === 'programa.mp4');
+          if (novo) novo.title = 'Programa (nome do vMix)';
+        }
+      };
+
+      await adaptador.carregar('G:item', '/media/programa.mp4');
+
+      expect(nomes()).toEqual(['AddInput', 'SetInputName']);
+      expect(porTitulo(tituloCarga('G:item', '/media/programa.mp4'))).toBeDefined();
+    });
+
+    it('estado do vMix que falha durante a espera: continua tentando até o limite', async () => {
+      let leituras = 0;
+      const original = cliente.estado.bind(cliente);
+      jest.spyOn(cliente, 'estado').mockImplementation(async () => {
+        leituras += 1;
+        // A leitura de antes do AddInput (1) e a primeira da espera (2) funcionam; a terceira falha.
+        if (leituras === 3) throw new Error('vMix estado: sem resposta em 2000 ms');
+        return original();
+      });
+      // A leitura 2 acontece logo depois do AddInput; para a falha cair na espera, o input demora a abrir.
+      falso.duracaoDe('/media/a.mp4', null);
+      const carga = adaptador.carregar('G:item', '/media/a.mp4');
+      setTimeout(() => {
+        const lento = falso.inputs.find((i) => i.title === 'a.mp4');
+        if (lento) lento.duracaoMs = 30_000;
+      }, 120);
+
+      await carga;
+
+      expect(leituras).toBeGreaterThan(3);
+      expect(porTitulo(tituloCarga('G:item', '/media/a.mp4'))?.duracaoMs).toBe(30_000);
+    });
+
+    it('serializa: duas cargas sem await, de arquivos diferentes, cada chave fica com o input do seu arquivo', async () => {
+      falso.duracaoDe('/media/a.mp4', 11_000);
+      falso.duracaoDe('/media/b.mp4', 22_000);
+      falso.travar(30);
+
+      await Promise.all([adaptador.carregar('G:a', '/media/a.mp4'), adaptador.carregar('G:b', '/media/b.mp4')]);
+      falso.travar(0);
+
+      expect(nomes()).toEqual(['AddInput', 'SetInputName', 'AddInput', 'SetInputName']);
+      expect(porTitulo(tituloCarga('G:a', '/media/a.mp4'))?.duracaoMs).toBe(11_000);
+      expect(porTitulo(tituloCarga('G:b', '/media/b.mp4'))?.duracaoMs).toBe(22_000);
+
+      await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:b' }, { tipo: 'corte' }, 0);
+      expect(falso.ativo).toBe(porTitulo(tituloCarga('G:b', '/media/b.mp4'))?.number);
+    });
+
+    it('uma carga que falha não trava a fila: a seguinte roda', async () => {
+      falso.duracaoDe('/media/quebrado.mp4', null);
+      adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 100, intervaloMs: 10, log: registrador });
+
+      const [primeira, segunda] = await Promise.allSettled([
+        adaptador.carregar('G:ruim', '/media/quebrado.mp4'),
+        adaptador.carregar('G:boa', '/media/boa.mp4'),
+      ]);
+
+      expect(primeira.status).toBe('rejected');
+      expect(segunda.status).toBe('fulfilled');
+      expect(porTitulo(tituloCarga('G:boa', '/media/boa.mp4'))).toBeDefined();
+    });
+  });
+
+  describe('descarregar', () => {
+    it('remove o input guardado da chave e nenhum outro', async () => {
+      await adaptador.carregar('G:a', '/media/a.mp4');
+      await adaptador.carregar('G:b', '/media/b.mp4');
+      falso.chamadas.length = 0;
+
+      await adaptador.descarregar('G:a');
+
+      expect(falso.chamadas).toHaveLength(1);
+      expect(falso.chamadas[0].nome).toBe('RemoveInput');
+      expect(porTitulo(tituloCarga('G:a', '/media/a.mp4'))).toBeUndefined();
+      expect(porTitulo(tituloCarga('G:b', '/media/b.mp4'))).toBeDefined();
+      expect(falso.inputs.map((i) => i.key)).toEqual(expect.arrayContaining(['k-rm', 'k-ct', 'k-ts', 'k-srt']));
+    });
+
+    it('chave que o adaptador não conhece (serviço reiniciado): remove o PO·<chave>· pelo título', async () => {
+      falso.inputs.push(input({ key: 'k-po', number: 7, title: tituloCarga('G:a', '/media/a.mp4') }));
+      falso.inputs.push(input({ key: 'k-po10', number: 8, title: tituloCarga('G:a10', '/media/a.mp4') }));
+
+      await adaptador.descarregar('G:a');
+
+      expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([['RemoveInput', 'k-po']]);
+      expect(falso.inputs.find((i) => i.key === 'k-po10')).toBeDefined();
+    });
+
+    it('nada a fazer: resolve sem chamar função', async () => {
+      await expect(adaptador.descarregar('G:que-nao-existe')).resolves.toBeUndefined();
+
+      expect(falso.chamadas).toEqual([]);
+    });
+
+    it('nunca remove input sem o prefixo PO·, mesmo com a chave no título', async () => {
+      falso.inputs.push(input({ key: 'k-op', number: 7, title: 'G:a' }));
+      falso.inputs.push(input({ key: 'k-op2', number: 8, title: 'po·G:a·32be6d5a' }));
+      falso.inputs.push(input({ key: 'k-op3', number: 9, title: 'PO·G:a·naoehhash' }));
+
+      await adaptador.descarregar('G:a');
+
+      expect(falso.chamadas).toEqual([]);
+    });
+
+    it('input adotado que o operador renomeou para fora de PO·: deixa de ser do playout e não é removido', async () => {
+      falso.inputs.push(input({ key: 'k-po', number: 7, title: tituloCarga('G:a', '/media/a.mp4'), duracaoMs: 60_000 }));
+      await adaptador.carregar('G:a', '/media/a.mp4');
+      falso.inputs.find((i) => i.key === 'k-po')!.title = 'Abertura do operador';
+
+      await adaptador.descarregar('G:a');
+
+      expect(falso.chamadas).toEqual([]);
+      expect(falso.inputs.find((i) => i.key === 'k-po')).toBeDefined();
+    });
+
+    it('nunca remove o input que está no programa', async () => {
+      await adaptador.carregar('G:a', '/media/a.mp4');
+      const dele = porTitulo(tituloCarga('G:a', '/media/a.mp4'));
+      falso.ativo = dele?.number ?? null;
+      falso.chamadas.length = 0;
+
+      await adaptador.descarregar('G:a');
+
+      expect(falso.chamadas).toEqual([]);
+      expect(porTitulo(tituloCarga('G:a', '/media/a.mp4'))).toBeDefined();
+      expect(erros.join('\n')).toMatch(/programa/);
+    });
+
+    it('input que o adaptador criou e não conseguiu renomear também é removido (é dele)', async () => {
+      falso.falhar('SetInputName');
+      await adaptador.carregar('G:a', '/media/a.mp4');
+      falso.falhar('SetInputName', false);
+      falso.chamadas.length = 0;
+
+      await adaptador.descarregar('G:a');
+
+      expect(nomes()).toEqual(['RemoveInput']);
+      expect(falso.inputs.find((i) => i.title === 'a.mp4')).toBeUndefined();
+    });
+
+    it('com o programa desconhecido (XML sem <active>): não remove nada', async () => {
+      await adaptador.carregar('G:a', '/media/a.mp4');
+      falso.ativo = null;
+      falso.chamadas.length = 0;
+
+      await adaptador.descarregar('G:a');
+
+      expect(falso.chamadas).toEqual([]);
+    });
+
+    it('vMix que falha: rejeita (o motor ignora o erro e o input fica no vMix)', async () => {
+      await adaptador.carregar('G:a', '/media/a.mp4');
+      falso.falhar('RemoveInput');
+
+      await expect(adaptador.descarregar('G:a')).rejects.toThrow(/RemoveInput/);
+    });
+  });
+
+  describe('colocarNoAr', () => {
+    it('gravado na posição: SetPosition, Play e Cut nessa ordem', async () => {
+      await adaptador.carregar('G:item', '/media/a.mp4');
+      const key = porTitulo(tituloCarga('G:item', '/media/a.mp4'))?.key;
+      falso.chamadas.length = 0;
+
+      await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 754_321);
+
+      expect(falso.chamadas.map((c) => [c.nome, c.params])).toEqual([
+        ['SetPosition', { Input: key, Value: '754321' }],
+        ['Play', { Input: key }],
+        ['Cut', { Input: key }],
+      ]);
+      expect(falso.inputs.find((i) => i.key === key)).toMatchObject({ posicaoMs: 754_321, state: 'Running' });
+    });
+
+    it('gravado do início (posição 0): sem SetPosition, só Play e Cut', async () => {
+      await adaptador.carregar('G:item', '/media/a.mp4');
+      falso.chamadas.length = 0;
+
+      await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 0);
+
+      expect(nomes()).toEqual(['Play', 'Cut']);
+    });
+
+    it('fade usa Duration; stinger 2 usa Stinger2', async () => {
+      await adaptador.carregar('G:item', '/media/a.mp4');
+      const key = porTitulo(tituloCarga('G:item', '/media/a.mp4'))?.key;
+      falso.chamadas.length = 0;
+
+      await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'fade', duracaoMs: 750 }, 0);
+      falso.ativo = 1; // volta para a Rede Minas, para o próximo corte ser uma transição de verdade
+      await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'stinger', numero: 2 }, 0);
+
+      expect(falso.chamadas.map((c) => [c.nome, c.params])).toEqual([
+        ['Play', { Input: key }],
+        ['Fade', { Input: key, Duration: '750' }],
+        ['Play', { Input: key }],
+        ['Stinger2', { Input: key }],
+      ]);
+    });
+
+    it('contingência dá Play antes do corte; Rede Minas e tela só cortam', async () => {
+      falso.ativo = 3;
+      await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'contingencia' }, { tipo: 'corte' }, 0);
+      expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([
+        ['Play', 'k-ct'],
+        ['Cut', 'k-ct'],
+      ]);
+
+      falso.chamadas.length = 0;
+      await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'redeMinas' }, { tipo: 'corte' }, 0);
+      await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'telaSeguranca' }, { tipo: 'corte' }, 0);
+      expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([
+        ['Cut', 'k-rm'],
+        ['Cut', 'k-ts'],
+      ]);
+    });
+
+    it('srt: só a transição, pelo título ou número do input', async () => {
+      await adaptador.colocarNoAr({ tipo: 'srt', input: 'srt 5000' }, { tipo: 'fade', duracaoMs: 500 }, 0);
+
+      expect(falso.chamadas.map((c) => [c.nome, c.params])).toEqual([
+        ['Fade', { Input: 'k-srt', Duration: '500' }],
+      ]);
+      expect(falso.ativo).toBe(19);
+    });
+
+    it('input que não existe: rejeita sem transição', async () => {
+      await expect(
+        adaptador.colocarNoAr({ tipo: 'srt', input: 'SRT-que-nao-existe' }, { tipo: 'corte' }, 0),
+      ).rejects.toThrow(/SRT-que-nao-existe/);
+
+      const sumida = new AdaptadorVmix(cliente, { ...FIXOS, contingencia: 'k-sumida' }, { log: registrador });
+      await expect(sumida.colocarNoAr({ tipo: 'fixo', papel: 'contingencia' }, { tipo: 'corte' }, 0)).rejects.toThrow(
+        /contingencia/,
+      );
+
+      // Chave nunca carregada.
+      await expect(
+        adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:nunca' }, { tipo: 'corte' }, 0),
+      ).rejects.toThrow(/G:nunca/);
+
+      expect(falso.chamadas).toEqual([]);
+      expect(falso.ativo).toBe(1);
+    });
+
+    it('carregado que o operador removeu do vMix: rejeita sem transição e sem Play', async () => {
+      await adaptador.carregar('G:item', '/media/a.mp4');
+      falso.inputs = falso.inputs.filter((i) => !i.title.startsWith('PO·'));
+      falso.chamadas.length = 0;
+
+      await expect(
+        adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 5_000),
+      ).rejects.toThrow(/G:item/);
+
+      expect(falso.chamadas).toEqual([]);
+    });
+
+    it('vMix que falha no corte: rejeita', async () => {
+      falso.falhar('Cut');
+
+      await expect(
+        adaptador.colocarNoAr({ tipo: 'fixo', papel: 'telaSeguranca' }, { tipo: 'corte' }, 0),
+      ).rejects.toThrow(/Cut/);
+    });
+
+    it('contingência que já está no programa: só Play, sem Cut (reenvio do executor)', async () => {
+      falso.ativo = 2;
+
+      await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'contingencia' }, { tipo: 'corte' }, 0);
+      await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'contingencia' }, { tipo: 'fade', duracaoMs: 500 }, 0);
+
+      expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([
+        ['Play', 'k-ct'],
+        ['Play', 'k-ct'],
+      ]);
+      expect(falso.ativo).toBe(2);
+    });
+
+    it('Rede Minas, tela e SRT que já estão no programa: nenhuma função', async () => {
+      falso.ativo = 1;
+      await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'redeMinas' }, { tipo: 'corte' }, 0);
+      falso.ativo = 3;
+      await adaptador.colocarNoAr({ tipo: 'fixo', papel: 'telaSeguranca' }, { tipo: 'corte' }, 0);
+      falso.ativo = 19;
+      await adaptador.colocarNoAr({ tipo: 'srt', input: 'k-srt' }, { tipo: 'corte' }, 0);
+
+      expect(falso.chamadas).toEqual([]);
+    });
+
+    it('input adotado que já está no programa, com posição > 0: sem SetPosition e sem transição, só Play', async () => {
+      const caminho = '/media/a.mp4';
+      falso.inputs.push(
+        input({
+          key: 'k-po',
+          number: 7,
+          title: tituloCarga('G:item', caminho),
+          state: 'Running',
+          posicaoMs: 600_000,
+          duracaoMs: 1_800_000,
+        }),
+      );
+      falso.ativo = 7;
+      await adaptador.carregar('G:item', caminho);
+
+      await adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 605_000);
+
+      expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([['Play', 'k-po']]);
+      expect(falso.inputs.find((i) => i.key === 'k-po')?.posicaoMs).toBe(600_000);
+      expect(falso.ativo).toBe(7);
+    });
+  });
+
+  describe('gravação', () => {
+    it('gravação idempotente', async () => {
+      falso.gravando = true;
+      await adaptador.iniciarGravacao();
+      expect(nomes()).not.toContain('StartRecording');
+
+      falso.gravando = false;
+      await adaptador.pararGravacao();
+      expect(nomes()).not.toContain('StopRecording');
+      expect(falso.chamadas).toEqual([]);
+    });
+
+    it('inicia quando parado e para quando gravando', async () => {
+      await adaptador.iniciarGravacao();
+      expect(nomes()).toEqual(['StartRecording']);
+      expect(falso.gravando).toBe(true);
+
+      await adaptador.pararGravacao();
+      expect(nomes()).toEqual(['StartRecording', 'StopRecording']);
+      expect(falso.gravando).toBe(false);
+    });
+  });
+
+  describe('removerOrfaos', () => {
+    it('removerOrfaos: só PO· de fora desta instância, nunca o que está no programa, nunca sem PO·', async () => {
+      await adaptador.carregar('G:meu', '/media/meu.mp4');
+      const adotado = tituloCarga('G:adotado', '/media/adotado.mp4');
+      const orfao = tituloCarga('G:velho', '/media/velho.mp4');
+      const orfaoNoAr = tituloCarga('G:noar', '/media/noar.mp4');
+      falso.inputs.push(
+        input({ key: 'k-adotado', number: 30, title: adotado, duracaoMs: 60_000 }),
+        input({ key: 'k-orfao', number: 31, title: orfao, duracaoMs: 60_000 }),
+        input({ key: 'k-noar', number: 32, title: orfaoNoAr, duracaoMs: 60_000 }),
+        input({ key: 'k-operador', number: 33, title: 'Entrevista.mp4', duracaoMs: 60_000 }),
+        input({ key: 'k-minusculo', number: 34, title: 'po·G:x·32be6d5a', duracaoMs: 60_000 }),
+        input({ key: 'k-semponto', number: 35, title: 'PO G:x', duracaoMs: 60_000 }),
+      );
+      falso.ativo = 32;
+      await adaptador.carregar('G:adotado', '/media/adotado.mp4');
+      falso.chamadas.length = 0;
+
+      const removidos = await adaptador.removerOrfaos();
+
+      expect(removidos).toEqual([orfao]);
+      expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([['RemoveInput', 'k-orfao']]);
+      expect(falso.inputs.map((i) => i.key)).toEqual(
+        expect.arrayContaining(['k-rm', 'k-ct', 'k-ts', 'k-srt', 'k-adotado', 'k-noar', 'k-operador', 'k-minusculo', 'k-semponto']),
+      );
+      expect(porTitulo(tituloCarga('G:meu', '/media/meu.mp4'))).toBeDefined();
+      expect(falso.ativo).toBe(32);
+    });
+
+    it('sem órfãos: devolve lista vazia e não chama função', async () => {
+      await expect(adaptador.removerOrfaos()).resolves.toEqual([]);
+
+      expect(falso.chamadas).toEqual([]);
+    });
+
+    it('com o programa desconhecido (XML sem <active>): não remove nada', async () => {
+      falso.inputs.push(input({ key: 'k-orfao', number: 31, title: tituloCarga('G:velho', '/media/velho.mp4') }));
+      falso.ativo = null;
+
+      await expect(adaptador.removerOrfaos()).resolves.toEqual([]);
+
+      expect(falso.chamadas).toEqual([]);
+    });
+
+    it('uma remoção que falha vai para o log e as outras seguem', async () => {
+      const a = tituloCarga('G:a', '/media/a.mp4');
+      const b = tituloCarga('G:b', '/media/b.mp4');
+      falso.inputs.push(input({ key: 'k-a', number: 31, title: a }), input({ key: 'k-b', number: 32, title: b }));
+      let primeira = true;
+      cliente.aposFuncao = (nome) => {
+        if (nome === 'RemoveInput' && primeira) {
+          primeira = false;
+          throw new Error('vMix função RemoveInput: sem resposta em 2000 ms');
+        }
+      };
+
+      const removidos = await adaptador.removerOrfaos();
+
+      // A primeira chegou ao vMix (o efeito vale na chegada), mas a resposta se perdeu; só a segunda conta como removida.
+      expect(removidos).toEqual([b]);
+      expect(erros.join('\n')).toMatch(/RemoveInput/);
+      expect(falso.inputs.find((i) => i.key === 'k-b')).toBeUndefined();
+    });
+  });
+});

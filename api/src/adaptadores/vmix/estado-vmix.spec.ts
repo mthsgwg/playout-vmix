@@ -99,6 +99,19 @@ describe('lerEstadoVmix', () => {
     expect(lerEstadoVmix(xml).inputs[0].title).toBe('Tom & Jerry "1".mp4');
   });
 
+  it('XML parcial sem <version> (truncado): erro, nunca "o input PO· sumiu"', () => {
+    const parcial =
+      '<vmix><inputs><input key="k" number="1" type="Video" title="PO·G:a·1a2b3c4d" state="Running">x</input></inputs></vmix>';
+
+    expect(() => lerEstadoVmix(parcial)).toThrow(/version/i);
+    expect(() => lerEstadoVmix('<vmix><inputs /></vmix>')).toThrow(/version/i);
+    expect(() => lerEstadoVmix('<vmix><version>  </version><inputs /></vmix>')).toThrow(/version/i);
+  });
+
+  it('com <version> e sem <inputs>: lista vazia continua valendo', () => {
+    expect(lerEstadoVmix('<vmix><version>29.0.0.49</version></vmix>').inputs).toEqual([]);
+  });
+
   it('resposta que não é o estado do vMix: erro, não estado vazio', () => {
     expect(() => lerEstadoVmix('<html><body>502</body></html>')).toThrow(/vmix/i);
     expect(() => lerEstadoVmix('')).toThrow(/vmix/i);

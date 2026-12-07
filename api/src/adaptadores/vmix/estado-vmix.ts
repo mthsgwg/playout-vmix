@@ -72,10 +72,15 @@ function converterInput(no: No): InputVmix {
 
 const verdadeiro = (valor: unknown): boolean => textoDe(valor).trim().toLowerCase() === 'true';
 
-/** Converte o XML de `GET /api/` do vMix. Resposta sem a raiz `<vmix>` não é estado: lança em vez de devolver vazio. */
+/**
+ * Converte o XML de `GET /api/` do vMix. Resposta sem a raiz `<vmix>` ou sem `<version>` não é estado: lança em
+ * vez de devolver vazio. Um XML truncado ou parcial nunca pode parecer "o input PO· sumiu" (o que levaria a
+ * carregar o arquivo de novo).
+ */
 export function lerEstadoVmix(xml: string): EstadoVmix {
   const raiz: unknown = parser.parse(xml)?.vmix;
   if (!ehNo(raiz)) throw new Error('resposta do vMix sem a raiz <vmix>: não é o estado');
+  if (textoDe(raiz.version).trim() === '') throw new Error('resposta do vMix sem <version>: estado parcial ou truncado');
 
   const inputs = ehNo(raiz.inputs) ? raiz.inputs.input : undefined;
   // Um único <input> vira objeto, não lista.

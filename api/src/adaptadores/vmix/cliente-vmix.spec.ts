@@ -124,6 +124,24 @@ describe('ClienteVmix', () => {
     expect(falso.chamadas).toHaveLength(0);
   });
 
+  it('HTTP_PROXY apontando para uma porta morta não desvia as chamadas ao vMix local', async () => {
+    const guardado = { HTTP_PROXY: process.env.HTTP_PROXY, http_proxy: process.env.http_proxy };
+    process.env.HTTP_PROXY = 'http://127.0.0.1:1';
+    process.env.http_proxy = 'http://127.0.0.1:1';
+    try {
+      const cliente = new ClienteVmix({ url, timeoutMs: 2000 });
+
+      await expect(cliente.funcao('Cut', { Input: 'abc' })).resolves.toBeUndefined();
+      await expect(cliente.estado()).resolves.toMatchObject({ versao: '29.0.0.49' });
+      expect(falso.chamadas).toHaveLength(1);
+    } finally {
+      for (const [nome, valor] of Object.entries(guardado)) {
+        if (valor === undefined) delete process.env[nome];
+        else process.env[nome] = valor;
+      }
+    }
+  });
+
   it('timeout padrão é 2000 ms', async () => {
     falso.travar(4000);
     const cliente = new ClienteVmix({ url });

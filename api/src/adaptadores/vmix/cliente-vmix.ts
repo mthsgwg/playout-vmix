@@ -34,6 +34,8 @@ export class ClienteVmix {
         responseType: 'text',
         transformResponse: [(corpo: string) => corpo],
         timeout: this.timeoutMs,
+        // Um HTTP_PROXY na máquina da emissora não pode desviar para um proxy as chamadas ao vMix local.
+        proxy: false,
         // O `timeout` do axios vigia o socket parado; o sinal limita o tempo total, mesmo com bytes pingando.
         signal: AbortSignal.timeout(this.timeoutMs),
       });

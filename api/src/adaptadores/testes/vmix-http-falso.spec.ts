@@ -137,6 +137,27 @@ describe('VmixHttpFalso', () => {
     expect(falso.chamadas.map((c) => c.nome)).toEqual(['Cut', 'StartRecording']);
   });
 
+  it('falhar(nome, false) desfaz a falha: a função volta a funcionar e aplicar o efeito', async () => {
+    falso.inputs = [input({ key: 'k1', number: 1 })];
+    falso.falhar('Cut');
+    await expect(cliente.funcao('Cut', { Input: 'k1' })).rejects.toThrow(/Cut/);
+
+    falso.falhar('Cut', false);
+    await expect(cliente.funcao('Cut', { Input: 'k1' })).resolves.toBeUndefined();
+
+    expect(falso.ativo).toBe(1);
+  });
+
+  it('travar: o efeito vale na chegada do comando e só a resposta demora', async () => {
+    falso.inputs = [input({ key: 'k1', number: 1 })];
+    falso.travar(500);
+    const curto = new ClienteVmix({ url, timeoutMs: 100 });
+
+    await expect(curto.funcao('Cut', { Input: 'k1' })).rejects.toThrow(/Cut/);
+
+    expect(falso.ativo).toBe(1);
+  });
+
   it('o XML do estado leva o título com & e aspas sem quebrar', async () => {
     falso.inputs = [input({ key: 'k1', number: 1, title: 'Tom & "Jerry" <1>' })];
 
