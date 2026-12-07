@@ -99,6 +99,19 @@ describe('Motor', () => {
     ]);
   });
 
+  it('live que o vMix não aceita: o aviso usa o nome da live e diz o que ficou no ar', async () => {
+    const { vmix, avisos, motor, tick } = montar(
+      grade([live('L', 'SRT-1', '10:00', '11:00', { nome: 'Jogo ao vivo', reserva: reserva('R', 30) })]),
+    );
+    motor.observarSinal('SRT-1', true, h('09:59'));
+    vmix.falharNoAr('srt:SRT-1');
+    await tick(h('10:00'));
+    await tick(h('10:00:01'));
+    expect(avisos.avisos.map((a) => a.texto)).toEqual([
+      '10h00 — vMix não colocou Jogo ao vivo no ar → contingência no ar, tentando de novo',
+    ]);
+  });
+
   it('aviso que falha ao enviar não derruba o tick', async () => {
     const { vmix, avisos, motor, tick } = montar(grade([gravado('A', 30, '10:00')]));
     vmix.falharCarregar('C:/videos/A.mp4');

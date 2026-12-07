@@ -177,7 +177,7 @@ describe('Executor', () => {
       '10:00:03 noAr srt:SRT-1 corte pos:0',
     ]);
     expect(ocorrencias).toEqual([
-      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:00') },
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'nada', em: h('10:00') },
       { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: false, em: h('10:00') },
     ]);
   });
@@ -403,7 +403,7 @@ describe('Executor', () => {
       '10:30:01 noAr srt:SRT-1 corte pos:0',
       '10:30:02 noAr srt:SRT-1 corte pos:0',
     ]);
-    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', em: h('10:30') }]);
+    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em: h('10:30') }]);
 
     // Depois de a live ter entrado, uma nova sequência de falhas volta a gerar a ocorrência.
     fatos.push(sinal('SRT-1', false, '10:40'), sinal('SRT-1', true, '10:40:30'));
@@ -411,8 +411,8 @@ describe('Executor', () => {
     await aplicar('10:40:15');
     await aplicar('10:40:30');
     expect(ocorrencias).toEqual([
-      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:30') },
-      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:40:30') },
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em: h('10:30') },
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em: h('10:40:30') },
     ]);
   });
 
@@ -431,7 +431,7 @@ describe('Executor', () => {
       '10:00:01 noAr srt:SRT-1 corte pos:0',
     ]);
     expect(ocorrencias).toEqual([
-      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:00') },
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'telaSeguranca', em: h('10:00') },
       { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: true, em: h('10:00') },
     ]);
   });
@@ -499,7 +499,7 @@ describe('Executor', () => {
     await aplicar('10:10:05', ['SRT-1']);
     await aplicar('10:10:06', ['SRT-1']);
     expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr srt:SRT-1 corte pos:0', '10:00:00 noAr fixo:contingencia corte pos:0']);
-    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', em: h('10:00') }]);
+    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em: h('10:00') }]);
 
     // O sinal volta: a live, que não foi dada como aplicada, entra no tick seguinte.
     fatos.push(sinal('SRT-1', true, '10:10:10'));
@@ -540,7 +540,27 @@ describe('Executor', () => {
       '10:10:00 noAr srt:SRT-1 corte pos:0',
       '10:10:01 noAr srt:SRT-1 corte pos:0',
     ]);
-    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', em: h('10:10') }]);
+    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', noAr: 'reserva', em: h('10:10') }]);
+  });
+
+  it('a sequência de falhas da live acaba quando o item muda: outra live no mesmo input avisa de novo', async () => {
+    // A e B usam o SRT-1, e o vMix não aceita a live em nenhuma das duas.
+    const { vmix, ocorrencias, aplicar } = montar(
+      grade([live('A', 'SRT-1', '10:00', '10:30'), live('B', 'SRT-1', undefined, '11:00')]),
+      { iniciais: [sinal('SRT-1', true, '09:59')] },
+    );
+    vmix.falharNoAr('srt:SRT-1');
+    await aplicar('10:00');
+    await aplicar('10:00:01'); // mesma live, mesma sequência: sem ocorrência nova
+    await aplicar('10:15');
+    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em: h('10:00') }]);
+
+    await aplicar('10:30'); // B começa: outra live, outra sequência
+    await aplicar('10:30:01');
+    expect(ocorrencias).toEqual([
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em: h('10:00') },
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em: h('10:30') },
+    ]);
   });
 
   it('assumirManual durante aplicar para as fases seguintes', async () => {

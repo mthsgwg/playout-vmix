@@ -1,4 +1,4 @@
-import { Avisador, descreverNoAr } from './avisador';
+import { Aviso, Avisador, descreverNoAr } from './avisador';
 import { Ocorrencia } from './executor';
 import { diaMes, hora } from './hora';
 import { linhaDoTempo } from './linha-do-tempo';
@@ -7,6 +7,20 @@ import { falha, gravado, grade, live, reserva, sinal } from './testes/fabricas';
 import { h, hms } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
+
+/** Como o Motor: a cada segundo de `de` a `ate`, a linha só com os fatos já observados (e o futuro projetado). */
+function avisosPorSegundo(g: GradeDoDia, fatos: Fato[], de: string, ate: string): Aviso[] {
+  const a = new Avisador(g, T);
+  const saida: Aviso[] = [];
+  for (let agora = h(de); agora <= h(ate); agora += 1000) {
+    const vistos = fatos.filter((f) => f.em <= agora);
+    saida.push(...a.avaliar(linhaDoTempo(g, vistos, T), vistos, agora, []));
+  }
+  return saida;
+}
+
+/** 'HH:MM:SS chave' de cada aviso. */
+const legivel = (avisos: Aviso[]): string[] => avisos.map((a) => `${hms(a.em)} ${a.chave}`);
 
 describe('hora e diaMes', () => {
   it('hora: HHhMM com zero à esquerda, em America/Sao_Paulo', () => {
@@ -94,14 +108,17 @@ describe('Avisador', () => {
     const l = linhaDoTempo(g, fatos, T);
     const a = new Avisador(g, T);
     expect(a.avaliar(l, fatos, h('13:32'), []).map((x) => x.chave)).toEqual(['semSinal:I']);
-    expect(a.avaliar(l, fatos, h('13:39:59'), [])).toEqual([]);
-    expect(a.avaliar(l, fatos, h('13:40'), [])).toEqual([
-      { chave: `chegou:I:${h('13:40')}`, em: h('13:40'), texto: '13h40 — live Jogo chegou → Jogo no ar' },
+    // Chegou às 13:40, mas só se anuncia com a live 60 s no ar (um pisco não anuncia chegada).
+    expect(a.avaliar(l, fatos, h('13:40'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('13:40:59'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('13:41'), [])).toEqual([
+      { chave: `chegou:I:${h('13:40')}`, em: h('13:41'), texto: '13h41 — live Jogo chegou → Jogo no ar' },
     ]);
-    expect(a.avaliar(l, fatos, h('13:41'), [])).toEqual([]);
-    // Volta depois de uma queda é "voltou", não "chegou" de novo.
+    expect(a.avaliar(l, fatos, h('13:41:01'), [])).toEqual([]);
+    // Volta depois de uma queda é "voltou", não "chegou" de novo (e também só depois de 60 s no ar).
     expect(a.avaliar(l, fatos, h('13:50:15'), []).map((x) => x.chave)).toEqual([`caiu:I:${h('13:50:15')}`]);
-    expect(a.avaliar(l, fatos, h('13:50:30'), []).map((x) => x.chave)).toEqual([`voltou:I:${h('13:50:30')}`]);
+    expect(a.avaliar(l, fatos, h('13:50:30'), []).map((x) => x.chave)).toEqual([]);
+    expect(a.avaliar(l, fatos, h('13:51:30'), []).map((x) => x.chave)).toEqual([`voltou:I:${h('13:50:30')}`]);
   });
 
   it('live que chega antes de completar o tempo do aviso de sem sinal não avisa que chegou (M4)', () => {
@@ -118,8 +135,9 @@ describe('Avisador', () => {
     const l = linhaDoTempo(g, fatos, T);
     const a = new Avisador(g, T);
     expect(a.avaliar(l, fatos, h('11:05'), []).map((x) => x.chave)).toEqual(['semSinal:L2', 'reserva:L2']);
-    expect(a.avaliar(l, fatos, h('11:20'), [])).toEqual([
-      { chave: `chegou:L2:${h('11:20')}`, em: h('11:20'), texto: '11h20 — live L2 chegou → L2 no ar' },
+    expect(a.avaliar(l, fatos, h('11:20'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('11:21'), [])).toEqual([
+      { chave: `chegou:L2:${h('11:20')}`, em: h('11:21'), texto: '11h21 — live L2 chegou → L2 no ar' },
     ]);
   });
 
@@ -138,9 +156,11 @@ describe('Avisador', () => {
 
     expect(a.avaliar(l, fatos, h('10:30:15'), []).map((x) => x.chave)).toEqual([`caiu:L:${h('10:30:15')}`]);
     expect(a.avaliar(l, fatos, h('10:30:20'), [])).toEqual([]);
-    expect(a.avaliar(l, fatos, h('10:30:40'), []).map((x) => x.chave)).toEqual([`voltou:L:${h('10:30:40')}`]);
+    expect(a.avaliar(l, fatos, h('10:30:40'), []).map((x) => x.chave)).toEqual([]);
+    expect(a.avaliar(l, fatos, h('10:31:40'), []).map((x) => x.chave)).toEqual([`voltou:L:${h('10:30:40')}`]);
     expect(a.avaliar(l, fatos, h('10:35'), [])).toEqual([]);
-    expect(a.avaliar(l, fatos, h('10:40:15'), []).map((x) => x.chave)).toEqual([`caiu:L:${h('10:40:15')}`]);
+    // A segunda queda não é mais `caiu`: é a live instável (a chave leva o intervalo de 10 min desde a primeira).
+    expect(a.avaliar(l, fatos, h('10:40:15'), []).map((x) => x.chave)).toEqual(['instavel:L:1']);
     expect(a.avaliar(l, fatos, h('10:40:30'), [])).toEqual([]);
     // L é o último item: ao encerrar, a grade também termina e o resumo sai junto.
     const fim = a.avaliar(l, fatos, h('10:41'), []);
@@ -165,7 +185,8 @@ describe('Avisador', () => {
     expect(a.avaliar(l, fatos, h('10:30:15'), []).map((x) => x.texto)).toEqual([
       '10h30 — live L caiu → contingência no ar até 10h30 (L)',
     ]);
-    expect(a.avaliar(l, fatos, h('10:30:40'), []).map((x) => x.texto)).toEqual(['10h30 — live L voltou → L no ar']);
+    expect(a.avaliar(l, fatos, h('10:30:40'), [])).toEqual([]); // voltou só depois de 60 s no ar
+    expect(a.avaliar(l, fatos, h('10:31:40'), []).map((x) => x.texto)).toEqual(['10h31 — live L voltou → L no ar']);
   });
 
   it('volta e queda não disparam por contingência anterior ao sinal nem por contingência futura', () => {
@@ -175,8 +196,10 @@ describe('Avisador', () => {
     const a = new Avisador(g, T);
     // 10:02 contingência de espera (antes de inicioNoAr): só o aviso de sem sinal, nada de queda
     expect(a.avaliar(l, fatos, h('10:02'), []).map((x) => x.chave)).toEqual(['semSinal:L']);
-    // 10:05 a live chega 5 min atrasada: avisa que chegou, mas não é "voltou" (a contingência foi antes de inicioNoAr)
-    expect(a.avaliar(l, fatos, h('10:05'), []).map((x) => x.chave)).toEqual([`chegou:L:${h('10:05')}`]);
+    // 10:05 a live chega 5 min atrasada: 60 s depois avisa que chegou, mas não é "voltou" (a contingência foi antes
+    // de inicioNoAr)
+    expect(a.avaliar(l, fatos, h('10:05'), []).map((x) => x.chave)).toEqual([]);
+    expect(a.avaliar(l, fatos, h('10:06'), []).map((x) => x.chave)).toEqual([`chegou:L:${h('10:05')}`]);
     // 10:20 live no ar com uma contingência no futuro da linha: nada
     expect(a.avaliar(l, fatos, h('10:20'), [])).toEqual([]);
   });
@@ -260,7 +283,7 @@ describe('Avisador', () => {
       { tipo: 'gcFalhou', gcPadraoId: 'G1', itemId: 'A', em },
       { tipo: 'fonteFixaFalhou', papel: 'contingencia', telaNoAr: true, em },
       { tipo: 'fonteFixaFalhou', papel: 'redeMinas', telaNoAr: true, em },
-      { tipo: 'liveFalhou', input: 'SRT-1', em },
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em },
       { tipo: 'gravacaoFalhou', em },
     ];
     const seg = h('10:00'); // início do segmento (gravado A) em que as ocorrências aconteceram
@@ -320,7 +343,7 @@ describe('Avisador', () => {
     const g = grade([gravado('A', 30, '10:00'), gravado('B', 30, '11:00')]);
     const l = linhaDoTempo(g, [], T);
     const a = new Avisador(g, T);
-    const oc = (hora: string): Ocorrencia[] => [{ tipo: 'liveFalhou', input: 'SRT-1', em: h(hora) }];
+    const oc = (hora: string): Ocorrencia[] => [{ tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em: h(hora) }];
 
     expect(a.avaliar(l, [], h('10:05'), oc('10:05'))).toEqual([
       {
@@ -430,23 +453,10 @@ describe('Avisador', () => {
 });
 
 describe('Avisador — paciência do início (§6.5)', () => {
-  /** Como o Motor: a cada segundo de `de` a `ate`, a linha só com os fatos já observados; 'HH:MM:SS chave'. */
-  function avisosPorSegundo(g: GradeDoDia, fatos: Fato[], de: string, ate: string): string[] {
-    const a = new Avisador(g, T);
-    const saida: string[] = [];
-    for (let agora = h(de); agora <= h(ate); agora += 1000) {
-      const vistos = fatos.filter((f) => f.em <= agora);
-      for (const aviso of a.avaliar(linhaDoTempo(g, vistos, T), vistos, agora, [])) {
-        saida.push(`${hms(aviso.em)} ${aviso.chave}`);
-      }
-    }
-    return saida;
-  }
-
   it('pisco dentro da paciência não gera caiu', () => {
     const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
     const fatos = [sinal('SRT-1', true, '10:01'), sinal('SRT-1', false, '10:01:03')];
-    const avisos = avisosPorSegundo(g, fatos, '09:59', '10:10');
+    const avisos = legivel(avisosPorSegundo(g, fatos, '09:59', '10:10'));
     expect(avisos.filter((a) => a.includes('caiu:'))).toEqual([]);
     expect(avisos).toEqual(['10:02:00 semSinal:L']);
   });
@@ -454,18 +464,255 @@ describe('Avisador — paciência do início (§6.5)', () => {
   it('sem sinal aos 2 min mesmo depois de um pisco', () => {
     const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
     const fatos = [sinal('SRT-1', true, '10:00:30'), sinal('SRT-1', false, '10:00:33')];
-    expect(avisosPorSegundo(g, fatos, '09:59', '10:03')).toEqual(['10:02:00 semSinal:L']);
+    expect(legivel(avisosPorSegundo(g, fatos, '09:59', '10:03'))).toEqual(['10:02:00 semSinal:L']);
   });
 
   it('chegou avisa cada chegada real', () => {
     const g = grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('R', 40) })]);
-    // Pisco às 10:03 (depois do aviso de sem sinal) e chegada de verdade às 10:20, durante a reserva.
+    // Pisco às 10:03 (depois do aviso de sem sinal) e chegada de verdade às 10:20, durante a reserva: o pisco não
+    // anuncia chegada (a live não ficou 60 s no ar), a chegada de verdade anuncia 60 s depois de entrar.
     const fatos = [sinal('SRT-1', true, '10:03'), sinal('SRT-1', false, '10:03:03'), sinal('SRT-1', true, '10:20')];
-    expect(avisosPorSegundo(g, fatos, '09:59', '10:25')).toEqual([
+    expect(legivel(avisosPorSegundo(g, fatos, '09:59', '10:25'))).toEqual([
       '10:02:00 semSinal:L',
-      `10:03:00 chegou:L:${h('10:03')}`,
       '10:05:00 reserva:L',
-      `10:20:00 chegou:L:${h('10:20')}`,
+      `10:21:00 chegou:L:${h('10:20')}`,
     ]);
+  });
+});
+
+describe('Avisador — live instável e volta estável (§6.5, §7.2)', () => {
+  it('live instável: um caiu e no máximo um instável a cada 10 min', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    // Depois da paciência: queda de 20 s a cada 60 s, de 10:10 a 10:40.
+    const fatos: Fato[] = [sinal('SRT-1', true, '09:59')];
+    for (let minuto = 10; minuto <= 40; minuto++) {
+      const ini = `10:${minuto}`;
+      fatos.push(sinal('SRT-1', false, ini), sinal('SRT-1', true, `${ini}:20`));
+    }
+
+    const avisos = avisosPorSegundo(g, fatos, '10:00', '10:41');
+    const quedas = avisos.filter((a) => a.chave.startsWith('caiu:L:'));
+    const instaveis = avisos.filter((a) => a.chave.startsWith('instavel:L:'));
+    expect(quedas.map((a) => a.chave)).toEqual([`caiu:L:${h('10:10:15')}`]);
+    expect(instaveis.length).toBeLessThanOrEqual(4);
+    expect(instaveis[0].texto.startsWith('10h11 — live L instável: 2 quedas desde 10h10 →')).toBe(true);
+    // Um por intervalo de 10 min desde a 1ª queda (10:10:15): a 1ª queda de cada intervalo dá o total até ali.
+    expect(legivel(instaveis)).toEqual([
+      '10:11:15 instavel:L:0',
+      '10:20:15 instavel:L:1',
+      '10:30:15 instavel:L:2',
+      '10:40:15 instavel:L:3',
+    ]);
+    expect(instaveis.map((a) => a.texto)).toEqual([
+      '10h11 — live L instável: 2 quedas desde 10h10 → contingência no ar até 10h12 (Rede Minas)',
+      '10h20 — live L instável: 11 quedas desde 10h10 → contingência no ar até 10h21 (Rede Minas)',
+      '10h30 — live L instável: 21 quedas desde 10h10 → contingência no ar até 10h31 (Rede Minas)',
+      '10h40 — live L instável: 31 quedas desde 10h10 → contingência no ar até 10h41 (Rede Minas)',
+    ]);
+    // Nenhum "voltou" no meio da instabilidade: a live nunca ficou 60 s no ar.
+    expect(avisos.filter((a) => a.chave.startsWith('voltou:'))).toEqual([]);
+  });
+
+  it('uma queda que cruza a fronteira do intervalo não repete o aviso instável', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    // 1ª queda a partir de 10:10:15; a 2ª começa 10:19:55 e dura até depois de 10:20:15 (o intervalo seguinte).
+    const fatos = [
+      sinal('SRT-1', true, '09:59'),
+      sinal('SRT-1', false, '10:10'),
+      sinal('SRT-1', true, '10:10:20'),
+      sinal('SRT-1', false, '10:19:40'),
+      sinal('SRT-1', true, '10:20:30'),
+    ];
+    const avisos = avisosPorSegundo(g, fatos, '10:10', '10:21');
+    expect(legivel(avisos)).toEqual([
+      `10:10:15 caiu:L:${h('10:10:15')}`,
+      `10:11:20 voltou:L:${h('10:10:20')}`,
+      '10:19:55 instavel:L:0', // e nada às 10:20:15, quando o intervalo seguinte começa dentro da mesma queda
+    ]);
+  });
+
+  it('voltou só depois de 60 s estável', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    const fatos = [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:30'), sinal('SRT-1', true, '10:30:40')];
+    const l = linhaDoTempo(g, fatos, T);
+    const a = new Avisador(g, T);
+    expect(a.avaliar(l, fatos, h('10:30:15'), []).map((x) => x.chave)).toEqual([`caiu:L:${h('10:30:15')}`]);
+    expect(a.avaliar(l, fatos, h('10:30:40'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('10:31:39'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('10:31:40'), [])).toEqual([
+      { chave: `voltou:L:${h('10:30:40')}`, em: h('10:31:40'), texto: '10h31 — live L voltou → L no ar' },
+    ]);
+    expect(a.avaliar(l, fatos, h('10:31:41'), [])).toEqual([]);
+  });
+
+  it('live que volta e cai antes de 60 s não avisa voltou', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00'), gravado('D', 30, '11:00')]);
+    // Volta às 10:30:40 e some de novo às 10:31:00 (sem voltar): encerrada às 10:32.
+    const fatos = [
+      sinal('SRT-1', true, '09:59'),
+      sinal('SRT-1', false, '10:30'),
+      sinal('SRT-1', true, '10:30:40'),
+      sinal('SRT-1', false, '10:31'),
+    ];
+    const avisos = avisosPorSegundo(g, fatos, '10:29', '10:40');
+    expect(avisos.filter((a) => a.chave.startsWith('voltou:'))).toEqual([]);
+    expect(legivel(avisos)).toEqual([
+      `10:30:15 caiu:L:${h('10:30:15')}`,
+      '10:31:15 instavel:L:0',
+      '10:32:00 encerrada:L',
+    ]);
+    expect(avisos[1].texto).toBe('10h31 — live L instável: 2 quedas desde 10h30 → contingência no ar até 11h00 (D)');
+  });
+
+  it('com a live que volta e cai, o voltou sai só na volta que fica 60 s', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    const fatos = [
+      sinal('SRT-1', true, '09:59'),
+      sinal('SRT-1', false, '10:30'),
+      sinal('SRT-1', true, '10:30:40'),
+      sinal('SRT-1', false, '10:31'),
+      sinal('SRT-1', true, '10:31:40'),
+    ];
+    expect(legivel(avisosPorSegundo(g, fatos, '10:29', '10:35'))).toEqual([
+      `10:30:15 caiu:L:${h('10:30:15')}`,
+      '10:31:15 instavel:L:0',
+      `10:32:40 voltou:L:${h('10:31:40')}`,
+    ]);
+  });
+
+  it('o nome da live (não o id) aparece nos avisos de instável', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00', { nome: 'Jogo ao vivo' })]);
+    const fatos = [
+      sinal('SRT-1', true, '09:59'),
+      sinal('SRT-1', false, '10:30'),
+      sinal('SRT-1', true, '10:30:20'),
+      sinal('SRT-1', false, '10:31'),
+    ];
+    const textos = avisosPorSegundo(g, fatos, '10:29', '10:32').map((a) => a.texto);
+    expect(textos[1]).toBe(
+      '10h31 — live Jogo ao vivo instável: 2 quedas desde 10h30 → contingência no ar até 10h32 (Rede Minas)',
+    );
+  });
+
+  it('chegou só depois de 60 s no ar: pisco não anuncia chegada', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    // Chega às 10:03, some 30 s depois (pisco dentro da paciência: volta a esperar) e chega de vez às 10:03:50.
+    const fatos = [sinal('SRT-1', true, '10:03'), sinal('SRT-1', false, '10:03:30'), sinal('SRT-1', true, '10:03:50')];
+    const avisos = avisosPorSegundo(g, fatos, '09:59', '10:06');
+    expect(legivel(avisos)).toEqual(['10:02:00 semSinal:L', `10:04:50 chegou:L:${h('10:03:50')}`]);
+    expect(avisos[1].texto).toBe('10h04 — live L chegou → L no ar');
+  });
+
+  it('chegou não sai se a live cai antes de ficar 60 s no ar', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00'), gravado('D', 30, '11:00')]);
+    // Chega às 10:10 (depois da paciência) e cai 30 s depois, sem voltar.
+    const fatos = [sinal('SRT-1', true, '10:10'), sinal('SRT-1', false, '10:10:30')];
+    const avisos = legivel(avisosPorSegundo(g, fatos, '09:59', '10:15'));
+    expect(avisos.filter((a) => a.includes('chegou:'))).toEqual([]);
+  });
+
+  it('chegou não sai na volta de uma queda dentro dos primeiros 60 s: quem avisa é o voltou', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    // Chega às 10:10, cai 10:10:30 (contingência 10:10:45), volta 10:11:00: 60 s depois de chegar, mas só 0 s estável.
+    const fatos = [sinal('SRT-1', true, '10:10'), sinal('SRT-1', false, '10:10:30'), sinal('SRT-1', true, '10:11')];
+    const avisos = avisosPorSegundo(g, fatos, '09:59', '10:13');
+    expect(avisos.filter((a) => a.chave.startsWith('chegou:'))).toEqual([]);
+    expect(legivel(avisos.filter((a) => a.chave.startsWith('voltou:')))).toEqual([`10:12:00 voltou:L:${h('10:11')}`]);
+  });
+});
+
+describe('Avisador — semSinal e reserva com a live que já esteve no ar', () => {
+  it('semSinal não sai com a live ainda no ar (os 15 s de imagem parada): sai quando ela deixa o ar', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    // No ar às 10:00:30; o sinal some às 10:01:55 (dentro da paciência): imagem parada até 10:02:10, e só então a contingência.
+    const fatos = [sinal('SRT-1', true, '10:00:30'), sinal('SRT-1', false, '10:01:55')];
+    const l = linhaDoTempo(g, fatos, T);
+    // A projeção já tem `inicioNoAr = null` (a queda é dentro da paciência), mas a live ainda está no ar.
+    expect(l.janelas[0].inicioNoAr).toBeNull();
+    expect(descreverNoAr(g, l, h('10:02:05'))).toBe('L no ar');
+
+    const a = new Avisador(g, T);
+    expect(a.avaliar(l, fatos, h('10:02:00'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('10:02:09'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('10:02:10'), [])).toEqual([
+      {
+        chave: 'semSinal:L',
+        em: h('10:02:10'),
+        texto: '10h02 — live L sem sinal há 2 min → contingência no ar até 11h00 (Rede Minas)',
+      },
+    ]);
+  });
+
+  it('reserva depois de uma live que caiu no começo e não voltou', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00', { nome: 'Jogo', reserva: reserva('R', 30) })]);
+    // A queda é dentro da paciência (10:04:55) e vence só às 10:05:10, depois dela: a reserva entra na hora.
+    const tardia = [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:04:55')];
+    const avisos = avisosPorSegundo(g, tardia, '10:04', '10:06');
+    expect(legivel(avisos)).toEqual(['10:05:10 semSinal:L', '10:05:10 reserva:L']);
+    expect(avisos[1].texto).toBe('10h05 — live Jogo caiu no começo e não voltou → reserva de Jogo no ar');
+
+    // A queda vence antes do fim da paciência (contingência 10:01:15) e a live não volta: a reserva entra às 10:05.
+    const cedo = [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:01')];
+    const reservaCedo = avisosPorSegundo(g, cedo, '10:00', '10:06').find((a) => a.chave === 'reserva:L');
+    expect(reservaCedo).toEqual({
+      chave: 'reserva:L',
+      em: h('10:05'),
+      texto: '10h05 — live Jogo caiu no começo e não voltou → reserva de Jogo no ar',
+    });
+  });
+
+  it('reserva de uma live que nunca chegou segue "não chegou"', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('R', 30) })]);
+    const reservaAviso = avisosPorSegundo(g, [], '10:04', '10:06').find((a) => a.chave === 'reserva:L');
+    expect(reservaAviso?.texto).toBe('10h05 — live L não chegou → reserva de L no ar');
+  });
+});
+
+describe('Avisador — liveFalhou diz o que está no ar', () => {
+  const g = grade([live('L', 'SRT-1', '10:00', '11:00', { nome: 'Jogo ao vivo' })]);
+  const fatos = [sinal('SRT-1', true, '09:59')];
+  const em = h('10:00:05');
+
+  function textoDe(noAr: Extract<Ocorrencia, { tipo: 'liveFalhou' }>['noAr']): string {
+    const avisos = new Avisador(g, T).avaliar(linhaDoTempo(g, fatos, T), fatos, em, [
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr, em },
+    ]);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0].chave).toBe(`liveFalhou:SRT-1:${h('10:00')}`);
+    return avisos[0].texto;
+  }
+
+  it('mostra o nome da live (não a key do input) quando o segmento atual é a live daquele input', () => {
+    expect(textoDe('contingencia')).toBe(
+      '10h00 — vMix não colocou Jogo ao vivo no ar → contingência no ar, tentando de novo',
+    );
+    const gId = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    const [aviso] = new Avisador(gId, T).avaliar(linhaDoTempo(gId, fatos, T), fatos, em, [
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'contingencia', em },
+    ]);
+    expect(aviso.texto).toContain('não colocou L no ar');
+  });
+
+  it('texto pelo que o executor deixou no ar: reserva, contingência, tela de segurança ou nada confirmado', () => {
+    expect(textoDe('reserva')).toBe(
+      '10h00 — vMix não colocou Jogo ao vivo no ar → reserva de Jogo ao vivo no ar, tentando de novo',
+    );
+    expect(textoDe('contingencia')).toBe(
+      '10h00 — vMix não colocou Jogo ao vivo no ar → contingência no ar, tentando de novo',
+    );
+    expect(textoDe('telaSeguranca')).toBe(
+      '10h00 — vMix não colocou Jogo ao vivo no ar → tela de segurança no ar, tentando de novo',
+    );
+    expect(textoDe('nada')).toBe(
+      '10h00 — vMix não colocou Jogo ao vivo no ar → nada confirmado no ar, tentando de novo',
+    );
+  });
+
+  it('sem a live no segmento atual, usa o input', () => {
+    const gGravado = grade([gravado('A', 30, '10:00')]);
+    const [aviso] = new Avisador(gGravado, T).avaliar(linhaDoTempo(gGravado, [], T), [], em, [
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'telaSeguranca', em },
+    ]);
+    expect(aviso.texto).toBe('10h00 — vMix não colocou SRT-1 no ar → tela de segurança no ar, tentando de novo');
   });
 });

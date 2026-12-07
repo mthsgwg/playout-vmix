@@ -76,6 +76,10 @@ export interface Tempos {
   retentarGcMs: number;
   /** Por quanto tempo um arquivo já carregado que não entra no ar é tentado de novo antes de dado como falho. */
   retentarArquivoMs: number;
+  /** Live instável: no máximo um aviso de "instável" por intervalo (a contar da primeira queda), com o total de quedas. */
+  avisoInstavelIntervaloMs: number;
+  /** Tempo da live no ar, sem cair, para anunciar que chegou ou que voltou (um pisco não anuncia nada). */
+  voltouEstavelMs: number;
 }
 
 export const TEMPOS_PADRAO: Tempos = {
@@ -88,6 +92,8 @@ export const TEMPOS_PADRAO: Tempos = {
   retentarFonteFixaMs: 30_000,
   retentarGcMs: 5_000,
   retentarArquivoMs: 10_000,
+  avisoInstavelIntervaloMs: 600_000,
+  voltouEstavelMs: 60_000,
 };
 
 export type Fonte =

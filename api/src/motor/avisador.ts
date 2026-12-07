@@ -1,4 +1,4 @@
-import { Ocorrencia } from './executor';
+import { CamadaNoAr, Ocorrencia } from './executor';
 import { diaMes, hora } from './hora';
 import { Fato, Fonte, GradeDoDia, Instante, Item, JanelaItem, Linha, Segmento, Tempos } from './tipos';
 
@@ -69,6 +69,20 @@ export function descreverNoAr(grade: GradeDoDia, linha: Linha, agora: Instante):
   }
 }
 
+/** O que o executor deixou no ar quando a live não entrou, em português (`nome` é o da live, se conhecido). */
+function descreverCamada(camada: CamadaNoAr, nome: string | null): string {
+  switch (camada) {
+    case 'reserva':
+      return nome === null ? 'reserva no ar' : `reserva de ${nome} no ar`;
+    case 'contingencia':
+      return 'contingência no ar';
+    case 'telaSeguranca':
+      return 'tela de segurança no ar';
+    case 'nada':
+      return 'nada confirmado no ar';
+  }
+}
+
 /** Contexto de uma avaliação: instante, hora do texto e o que está no ar. */
 interface Contexto {
   linha: Linha;
@@ -95,7 +109,7 @@ export class Avisador {
 
     // Ordem da tabela de situações; a deduplicação por chave vale também dentro da mesma chamada.
     const candidatos: Candidato[] = [
-      ...this.semSinal(ctx),
+      ...this.semSinal(ctx, segmento),
       ...this.reserva(ctx, segmento),
       ...this.chegou(ctx, segmento),
       ...this.caiu(ctx, segmento),
@@ -117,10 +131,15 @@ export class Avisador {
     return avisos;
   }
 
-  private semSinal({ linha, agora, hora: hh, noAr }: Contexto): Candidato[] {
+  /**
+   * Sem sinal aos `avisoSemSinalMs` da janela. Não sai com a própria live no ar: numa queda dentro da paciência a
+   * projeção já tem `inicioNoAr = null` durante a imagem parada, e o texto diria "→ L no ar"; sai quando ela deixa o ar.
+   */
+  private semSinal({ linha, agora, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
     const minutos = this.tempos.avisoSemSinalMs / 60_000;
+    const noArAgora = segmento.fonte.tipo === 'live' ? segmento.fonte.itemId : null;
     return linha.janelas
-      .filter((j) => item(this.grade, j.itemId)?.tipo === 'live')
+      .filter((j) => item(this.grade, j.itemId)?.tipo === 'live' && j.itemId !== noArAgora)
       .filter((j) => j.inicioNoAr === null || j.inicioNoAr > agora)
       .filter((j) => agora >= j.inicio && agora < j.fim && agora - j.inicio >= this.tempos.avisoSemSinalMs)
       .map((j) => ({
@@ -129,22 +148,30 @@ export class Avisador {
       }));
   }
 
-  private reserva({ hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+  /** A reserva entrou: a live nunca chegou, ou chegou no começo (paciência) e caiu sem voltar. */
+  private reserva({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
     if (segmento.fonte.tipo !== 'reserva') return [];
     const id = segmento.fonte.itemId;
-    return [{ chave: `reserva:${id}`, texto: `${hh} — live ${nomeDe(this.grade, id)} não chegou → ${noAr}` }];
+    const jaEsteveNoAr = linha.segmentos.some(
+      (s) => s.fonte.tipo === 'live' && s.itemId === id && s.inicio < segmento.inicio,
+    );
+    const situacao = jaEsteveNoAr ? 'caiu no começo e não voltou' : 'não chegou';
+    return [{ chave: `reserva:${id}`, texto: `${hh} — live ${nomeDe(this.grade, id)} ${situacao} → ${noAr}` }];
   }
 
   /**
-   * Live que chegou depois de completar o tempo do aviso de sem sinal (esse aviso já era devido). A chave leva a
-   * entrada (`inicioNoAr`): depois de um pisco na paciência, a live volta a esperar e a próxima chegada avisa de novo.
+   * Live que chegou depois de completar o tempo do aviso de sem sinal (esse aviso já era devido), e que ficou no ar
+   * `voltouEstavelMs` desde a entrada sem cair: um pisco não anuncia chegada. A chave leva a entrada (`inicioNoAr`):
+   * depois de um pisco na paciência, a live volta a esperar e a próxima chegada avisa de novo. Numa volta depois de
+   * queda quem avisa é o `voltou`.
    */
-  private chegou({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+  private chegou({ linha, agora, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
     if (segmento.fonte.tipo !== 'live') return [];
     const id = segmento.fonte.itemId;
     const janela = linha.janelas.find((j) => j.itemId === id);
     if (!janela || janela.inicioNoAr === null) return [];
     if (janela.inicioNoAr - janela.inicio < this.tempos.avisoSemSinalMs) return [];
+    if (segmento.inicio !== janela.inicioNoAr || agora - janela.inicioNoAr < this.tempos.voltouEstavelMs) return [];
     return [
       {
         chave: `chegou:${id}:${janela.inicioNoAr}`,
@@ -153,21 +180,38 @@ export class Avisador {
     ];
   }
 
-  private caiu({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+  /**
+   * Queda de live = contingência do item que começa em/depois da entrada no ar. A primeira avisa `caiu`; as
+   * seguintes, `instavel` com o total de quedas e a hora da primeira, no máximo uma por `avisoInstavelIntervaloMs`
+   * (contado da primeira queda; o intervalo é o da queda que começou, então uma queda que cruza a fronteira não
+   * repete o aviso). Só a queda em curso avisa: a live estável depois dela não gera aviso nenhum.
+   */
+  private caiu({ linha, agora, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
     if (segmento.fonte.tipo !== 'contingencia' || segmento.itemId === null) return [];
     const id = segmento.itemId;
     const noArDesde = linha.janelas.find((j) => j.itemId === id)?.inicioNoAr ?? null;
     // Contingência de espera (antes de ir ao ar) não é queda.
     if (noArDesde === null || segmento.inicio < noArDesde) return [];
+    const nome = nomeDe(this.grade, id);
+    // A linha também projeta o futuro: só contam as quedas que já começaram.
+    const quedas = linha.segmentos.filter(
+      (s) => s.fonte.tipo === 'contingencia' && s.itemId === id && s.inicio >= noArDesde && s.inicio <= agora,
+    );
+    if (quedas.length === 1) {
+      return [{ chave: `caiu:${id}:${segmento.inicio}`, texto: `${hh} — live ${nome} caiu → ${noAr}` }];
+    }
+    const primeira = quedas[0].inicio;
+    const intervalo = Math.floor((segmento.inicio - primeira) / this.tempos.avisoInstavelIntervaloMs);
     return [
       {
-        chave: `caiu:${id}:${segmento.inicio}`,
-        texto: `${hh} — live ${nomeDe(this.grade, id)} caiu → ${noAr}`,
+        chave: `instavel:${id}:${intervalo}`,
+        texto: `${hh} — live ${nome} instável: ${quedas.length} quedas desde ${hora(primeira)} → ${noAr}`,
       },
     ];
   }
 
-  private voltou({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+  /** Volta depois de uma queda, só com a live no ar há `voltouEstavelMs` desde a volta (a que cai antes não avisa). */
+  private voltou({ linha, agora, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
     if (segmento.fonte.tipo !== 'live') return [];
     const id = segmento.fonte.itemId;
     const noArDesde = linha.janelas.find((j) => j.itemId === id)?.inicioNoAr ?? null;
@@ -176,7 +220,7 @@ export class Avisador {
     const houveQueda = linha.segmentos.some(
       (s) => s.fonte.tipo === 'contingencia' && s.itemId === id && s.inicio >= noArDesde && s.fim <= segmento.inicio,
     );
-    if (!houveQueda) return [];
+    if (!houveQueda || agora - segmento.inicio < this.tempos.voltouEstavelMs) return [];
     return [
       {
         chave: `voltou:${id}:${segmento.inicio}`,
@@ -258,11 +302,17 @@ export class Avisador {
               : `${hh} — ${fonte} falhou e a tela de segurança também → nada confirmado no ar`,
           };
         }
-        case 'liveFalhou':
+        case 'liveFalhou': {
+          // A key do vMix não é nome de gente: com a live daquele input no segmento atual, usa o nome do item.
+          const nome =
+            segmento.fonte.tipo === 'live' && segmento.fonte.input === o.input
+              ? nomeDe(this.grade, segmento.fonte.itemId)
+              : null;
           return {
             chave: `liveFalhou:${o.input}:${trecho}`,
-            texto: `${hh} — vMix não colocou ${o.input} no ar → contingência no ar, tentando de novo`,
+            texto: `${hh} — vMix não colocou ${nome ?? o.input} no ar → ${descreverCamada(o.noAr, nome)}, tentando de novo`,
           };
+        }
         case 'gravacaoFalhou':
           return { chave: `gravacao:${trecho}`, texto: `${hh} — gravação não respondeu → ${noAr}` };
       }

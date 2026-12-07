@@ -125,6 +125,10 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
       'semSinal:I',
       'resumo:2026-11-29',
     ]);
+    // A chegada só é anunciada com a live 60 s no ar (a chave segue sendo a da entrada, 11:20).
+    expect(avisos.avisos.find((a) => a.chave.startsWith('chegou:L2:'))).toEqual(
+      expect.objectContaining({ em: h('11:21'), texto: '11h21 — live L2 chegou → L2 no ar' }),
+    );
   });
 });
 

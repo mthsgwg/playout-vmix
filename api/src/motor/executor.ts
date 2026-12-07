@@ -2,11 +2,14 @@ import { Carga, EstadoDesejado, chaveCarga } from './estado-desejado';
 import { FonteVmix, Portas, rotuloVmix } from './portas';
 import { Fato, Fonte, Instante, Segmento, Tempos, Transicao } from './tipos';
 
+/** O que o executor deixou no ar quando o vMix não aceitou a live (para o aviso dizer o que está no ar). */
+export type CamadaNoAr = 'reserva' | 'contingencia' | 'telaSeguranca' | 'nada';
+
 export type Ocorrencia =
   | { tipo: 'gcFalhou'; gcPadraoId: string; itemId: string | null; em: Instante }
   | { tipo: 'gcPreso'; gcPadraoId: string; em: Instante }
   | { tipo: 'fonteFixaFalhou'; papel: 'redeMinas' | 'contingencia'; telaNoAr: boolean; em: Instante }
-  | { tipo: 'liveFalhou'; input: string; em: Instante }
+  | { tipo: 'liveFalhou'; input: string; noAr: CamadaNoAr; em: Instante }
   | { tipo: 'gravacaoFalhou'; em: Instante };
 
 export interface ResultadoAplicacao {
@@ -72,7 +75,10 @@ export class Executor {
   /** Pedido por `redefinir()` (e `retomar()`): a próxima fonte vai ao ar mesmo que seja a Rede Minas antes da grade;
    * dura até uma fonte ser aplicada. */
   private forcarReentrada = false;
-  /** Inputs SRT numa sequência de falhas de `colocarNoAr` (a ocorrência sai uma vez por sequência). */
+  /**
+   * Lives (itens) numa sequência de falhas de `colocarNoAr`: a ocorrência sai uma vez por sequência. É por item, não
+   * por input: outra live no mesmo input começa uma sequência nova.
+   */
   private readonly livesEmFalha = new Set<string>();
   /** Fontes fixas numa sequência de falhas; a sequência acaba quando algo além da tela entra no ar. */
   private readonly fixasEmFalha = new Set<PapelFixo>();
@@ -240,18 +246,26 @@ export class Executor {
       try {
         await this.colocar({ tipo: 'srt', input: fonte.input }, transicao, 0);
         this.marcarAplicada(pedido);
-        this.livesEmFalha.delete(fonte.input);
+        this.livesEmFalha.delete(fonte.itemId);
       } catch {
         // A live não conta como aplicada (tenta de novo a cada tick); enquanto isso, nada de quadro congelado:
         // contingência por baixo, uma vez (se ela falhar, a tela de segurança; se nem a tela entrar, as duas são
         // tentadas de novo no próximo tick).
-        if (!this.livesEmFalha.has(fonte.input)) {
-          this.livesEmFalha.add(fonte.input);
-          resultado.ocorrencias.push({ tipo: 'liveFalhou', input: fonte.input, em: agora });
-        }
+        const posicao = resultado.ocorrencias.length;
         // A reserva da própria live já no ar é melhor que a contingência: segue até a live entrar.
         if (!this.camadaDeSegurancaNoAr() && !this.reservaDaLiveNoAr(fonte.itemId)) {
           await this.colocarFixo('contingencia', CORTE, agora, resultado);
+        }
+        if (!this.livesEmFalha.has(fonte.itemId)) {
+          this.livesEmFalha.add(fonte.itemId);
+          // O que ficou no ar só se sabe depois da camada de segurança; a ocorrência da live segue antes das da fonte
+          // fixa que essa camada gerou (a ordem de sempre).
+          resultado.ocorrencias.splice(posicao, 0, {
+            tipo: 'liveFalhou',
+            input: fonte.input,
+            noAr: this.camadaNoAr(fonte.itemId),
+            em: agora,
+          });
         }
       }
       return;
@@ -317,6 +331,13 @@ export class Executor {
   /** A reserva (arquivo carregado) deste item de live é o que está no ar. */
   private reservaDaLiveNoAr(itemId: string): boolean {
     return this.noAr?.tipo === 'carregado' && this.noAr.chave === chaveCarga(itemId, 'reserva');
+  }
+
+  /** O que está no ar de seguro, para a ocorrência da live que não entrou. */
+  private camadaNoAr(itemId: string): CamadaNoAr {
+    if (this.reservaDaLiveNoAr(itemId)) return 'reserva';
+    if (this.noAr?.tipo === 'fixo' && this.noAr.papel === 'contingencia') return 'contingencia';
+    return this.telaNoAr() ? 'telaSeguranca' : 'nada';
   }
 
   private telaNoAr(): boolean {
