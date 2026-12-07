@@ -87,10 +87,22 @@ function sinaisDoInput(input: string, fatos: readonly Fato[]): Sinal[] {
   return fatos.filter((f): f is Sinal => f.tipo === 'sinal' && f.input === input).sort((a, b) => a.em - b.em);
 }
 
+/** Estado da live na janela (§6.5); `desde` é o início do segmento em curso. */
+type EstadoLive =
+  | { fase: 'esperando'; desde: Instante }
+  | { fase: 'noAr'; desde: Instante; entrada: Transicao }
+  | { fase: 'congelada'; desde: Instante; entrada: Transicao; quedaEm: Instante }
+  | { fase: 'caida'; quedaEm: Instante };
+
 /**
- * Janela de uma live SRT em [inicio, ate), com `ate = min(limite, próximo fixo) > inicio`.
- * AGUARDANDO (nunca foi ao ar): plano de espera (contingência, reserva, contingência) até o sinal chegar.
- * NO_AR: queda vira contingência após `quedaParaContingenciaMs`; sem volta em `esperaVoltaMs`, encerrada.
+ * Janela de uma live SRT em [inicio, ate), com `ate = min(limite, próximo fixo) > inicio` (§6.5).
+ * ESPERANDO: plano de espera (contingência; no fim da paciência, a reserva) até o sinal chegar; toda entrada vinda
+ * daqui usa a transição do item e define `inicioNoAr`. NO_AR: o sinal some e a live fica CONGELADA no ar; se ele
+ * voltar antes de `quedaParaContingenciaMs`, nada muda. Vencido esse prazo, a queda conta pelo instante em que o
+ * sinal sumiu: antes do fim da paciência, contingência e de volta a ESPERANDO (`inicioNoAr = null`: não é queda nem
+ * consome a live); a partir dele, CAÍDA: contingência, e a volta em menos de `esperaVoltaMs` desde a queda põe a
+ * live de novo no ar com corte (mesmo `inicioNoAr`); sem volta, encerrada.
+ * Os eventos de sinal são processados em ordem; antes de cada um (e no fim, em `ate`), os prazos vencidos.
  * O futuro assume que o último sinal observado persiste.
  */
 function trechoLive(item: ItemLive, inicio: Instante, ate: Instante, fatos: readonly Fato[], tempos: Tempos): Trecho {
@@ -103,76 +115,119 @@ function trechoLive(item: ItemLive, inicio: Instante, ate: Instante, fatos: read
     segmentos,
     janela: { itemId: item.id, inicio, fim, inicioNoAr, desfecho },
   });
+  const semLive = (): Trecho =>
+    trecho(ate, null, segmentos.some((seg) => seg.fonte.tipo === 'reserva') ? 'reserva' : 'semSinal');
+
+  const fonteLive: Fonte = { tipo: 'live', itemId: item.id, input: item.inputSrt };
+  const fimPaciencia = inicio + tempos.reservaAposMs;
+  const queda = tempos.quedaParaContingenciaMs;
+  // Da queda ao encerramento; nunca antes da contingência entrar.
+  const encerraApos = Math.max(tempos.esperaVoltaMs, queda);
+
+  // A reserva começa no máximo uma vez por janela.
+  let reservaComecou = false;
+  const esperar = (de: Instante, a: Instante): void => {
+    if (emitirPlanoDeEspera(item, de, a, fimPaciencia, !reservaComecou, fatos, emitir)) reservaComecou = true;
+  };
 
   // Estado inicial: o último sinal até `inicio` (vale também o deixado por uma live anterior no mesmo input).
   const sinais = sinaisDoInput(item.inputSrt, fatos);
   const presenteNoInicio = sinais.findLast((f) => f.em <= inicio)?.presente ?? false;
+  let estado: EstadoLive = presenteNoInicio
+    ? { fase: 'noAr', desde: inicio, entrada: item.transicao }
+    : { fase: 'esperando', desde: inicio };
+  let inicioNoAr: Instante | null = presenteNoInicio ? inicio : null;
+
   const eventos = sinais.filter((f) => f.em > inicio && f.em < ate);
+  for (const evento of [...eventos, null]) {
+    const em = evento?.em ?? ate;
 
-  // AGUARDANDO: o primeiro sinal presente corta o plano de espera.
-  const chegou = presenteNoInicio ? -1 : eventos.findIndex((f) => f.presente);
-  const inicioNoAr = presenteNoInicio ? inicio : chegou >= 0 ? eventos[chegou].em : null;
-  emitirPlanoDeEspera(item, inicio, inicioNoAr ?? ate, fatos, tempos, emitir);
-  if (inicioNoAr === null) {
-    return trecho(ate, null, segmentos.some((seg) => seg.fonte.tipo === 'reserva') ? 'reserva' : 'semSinal');
-  }
-
-  // NO_AR: só a primeira entrada da live usa a transição do item.
-  const fonteLive: Fonte = { tipo: 'live', itemId: item.id, input: item.inputSrt };
-  let entrada = item.transicao;
-  let liveDesde = inicioNoAr;
-  let caiuEm: Instante | null = null;
-  for (const { presente, em } of eventos.slice(chegou + 1)) {
-    if (caiuEm !== null && em >= caiuEm + tempos.esperaVoltaMs) break;
-    if (!presente && caiuEm === null) {
-      caiuEm = em;
-    } else if (presente && caiuEm !== null) {
-      const contingenciaEm = caiuEm + tempos.quedaParaContingenciaMs;
-      if (em >= contingenciaEm) {
-        emitir(liveDesde, contingenciaEm, fonteLive, entrada);
-        emitir(contingenciaEm, em, CONTINGENCIA);
-        liveDesde = em;
-        entrada = CORTE;
+    // Prazos vencidos até `em`: um prazo no mesmo instante de um evento vence antes dele.
+    if (estado.fase === 'congelada' && estado.quedaEm + queda <= em) {
+      const contingenciaEm: Instante = estado.quedaEm + queda;
+      emitir(estado.desde, contingenciaEm, fonteLive, estado.entrada);
+      if (estado.quedaEm < fimPaciencia) {
+        estado = { fase: 'esperando', desde: contingenciaEm };
+        inicioNoAr = null;
+      } else {
+        estado = { fase: 'caida', quedaEm: estado.quedaEm };
       }
-      caiuEm = null;
+    }
+    if (estado.fase === 'caida' && estado.quedaEm + encerraApos <= em) {
+      const encerraEm = estado.quedaEm + encerraApos;
+      emitir(estado.quedaEm + queda, encerraEm, CONTINGENCIA);
+      return trecho(encerraEm, inicioNoAr, 'encerrada');
+    }
+    if (evento === null) break;
+
+    switch (estado.fase) {
+      case 'esperando':
+        if (evento.presente) {
+          esperar(estado.desde, em);
+          estado = { fase: 'noAr', desde: em, entrada: item.transicao };
+          inicioNoAr = em;
+        }
+        break;
+      case 'noAr':
+        if (!evento.presente) estado = { ...estado, fase: 'congelada', quedaEm: em };
+        break;
+      case 'congelada':
+        if (evento.presente) estado = { fase: 'noAr', desde: estado.desde, entrada: estado.entrada };
+        break;
+      case 'caida':
+        if (evento.presente) {
+          emitir(estado.quedaEm + queda, em, CONTINGENCIA);
+          estado = { fase: 'noAr', desde: em, entrada: CORTE };
+        }
+        break;
     }
   }
 
-  if (caiuEm === null) {
-    emitir(liveDesde, ate, fonteLive, entrada);
-    return trecho(ate, inicioNoAr, ate === item.limite ? 'limite' : 'cortadoPorFixo');
+  switch (estado.fase) {
+    case 'esperando':
+      esperar(estado.desde, ate);
+      return semLive();
+    case 'noAr':
+      emitir(estado.desde, ate, fonteLive, estado.entrada);
+      return trecho(ate, inicioNoAr, ate === item.limite ? 'limite' : 'cortadoPorFixo');
+    case 'congelada':
+      // A janela acaba antes da contingência: a imagem fica no ar até `ate`, e a queda conta pelo que viraria.
+      emitir(estado.desde, ate, fonteLive, estado.entrada);
+      return estado.quedaEm < fimPaciencia ? semLive() : trecho(ate, inicioNoAr, 'encerrada');
+    case 'caida':
+      emitir(estado.quedaEm + queda, ate, CONTINGENCIA);
+      return trecho(ate, inicioNoAr, 'encerrada');
   }
-  const fim = Math.min(caiuEm + tempos.esperaVoltaMs, ate);
-  const contingenciaEm = Math.min(caiuEm + tempos.quedaParaContingenciaMs, fim);
-  emitir(liveDesde, contingenciaEm, fonteLive, entrada);
-  emitir(contingenciaEm, fim, CONTINGENCIA);
-  return trecho(fim, inicioNoAr, 'encerrada');
 }
 
 /**
- * Plano da live que ainda não foi ao ar, em [inicio, ate): contingência; após `reservaAposMs`, a reserva
- * (se houver) até acabar ou falhar; depois contingência.
+ * Plano de espera da live em [de, ate): contingência até o fim da paciência; dali (ou de `de`, se já passou), com
+ * `comReserva`, a reserva do começo do arquivo até acabar ou falhar; depois contingência. Devolve se a reserva
+ * começou (chegou a vez dela antes de `ate`).
  */
 function emitirPlanoDeEspera(
   item: ItemLive,
-  inicio: Instante,
+  de: Instante,
   ate: Instante,
+  fimPaciencia: Instante,
+  comReserva: boolean,
   fatos: readonly Fato[],
-  tempos: Tempos,
   emitir: (de: Instante, a: Instante, fonte: Fonte) => void,
-): void {
-  const reservaEm = Math.min(inicio + tempos.reservaAposMs, ate);
-  emitir(inicio, reservaEm, CONTINGENCIA);
+): boolean {
+  const reservaEm = Math.min(Math.max(de, fimPaciencia), ate);
+  emitir(de, reservaEm, CONTINGENCIA);
 
+  const reserva = comReserva && reservaEm < ate ? item.reserva : null;
   let reservaAte = reservaEm;
-  if (item.reserva) {
-    const fimNatural = Math.min(reservaEm + item.reserva.duracaoMs, ate);
+  if (reserva) {
+    const fimNatural = Math.min(reservaEm + reserva.duracaoMs, ate);
     const falhouEm = primeiraFalha(item.id, 'reserva', fimNatural, fatos);
     reservaAte = falhouEm === null ? fimNatural : Math.max(reservaEm, falhouEm);
-    emitir(reservaEm, reservaAte, { tipo: 'reserva', itemId: item.id, caminho: item.reserva.caminho });
+    emitir(reservaEm, reservaAte, { tipo: 'reserva', itemId: item.id, caminho: reserva.caminho });
   }
 
   emitir(reservaAte, ate, CONTINGENCIA);
+  return reserva !== null;
 }
 
 function chaveDaFonte(fonte: Fonte): string {

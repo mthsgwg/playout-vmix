@@ -42,7 +42,7 @@ describe('estadoDesejado', () => {
       }),
     ]);
     expect(em(g, '10:02:00', [sinal('SRT-1', true, '10:01')]).gcs).toEqual(['gc']);
-    expect(em(g, '10:02:14', [sinal('SRT-1', true, '10:01'), sinal('SRT-1', false, '10:02:10')]).gcs).toEqual([]);
+    expect(em(g, '10:02:25', [sinal('SRT-1', true, '10:01'), sinal('SRT-1', false, '10:02:10')]).gcs).toEqual([]);
   });
 
   it('GC fora do item nunca aparece', () => {

@@ -59,8 +59,14 @@ export type Fato =
 
 export interface Tempos {
   avisoSemSinalMs: number;
+  /**
+   * Paciência do início da live (§6.5): até `início + reservaAposMs`, sem sinal fica a contingência e uma queda
+   * volta a esperar (não consome a live); no fim dela entra a reserva, se a live não estiver no ar.
+   */
   reservaAposMs: number;
+  /** Tempo sem sinal (tela congelada no ar) até a contingência entrar. */
   quedaParaContingenciaMs: number;
+  /** Queda depois da paciência: até quando (desde a queda) a volta do sinal põe a live de novo no ar. */
   esperaVoltaMs: number;
   preCarregarMs: number;
   retomarMinimoRestanteMs: number;
@@ -75,7 +81,7 @@ export interface Tempos {
 export const TEMPOS_PADRAO: Tempos = {
   avisoSemSinalMs: 120_000,
   reservaAposMs: 300_000,
-  quedaParaContingenciaMs: 3_000,
+  quedaParaContingenciaMs: 15_000,
   esperaVoltaMs: 60_000,
   preCarregarMs: 120_000,
   retomarMinimoRestanteMs: 30_000,

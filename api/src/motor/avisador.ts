@@ -135,14 +135,22 @@ export class Avisador {
     return [{ chave: `reserva:${id}`, texto: `${hh} — live ${nomeDe(this.grade, id)} não chegou → ${noAr}` }];
   }
 
-  /** Live que chegou depois de completar o tempo do aviso de sem sinal (esse aviso já era devido). */
+  /**
+   * Live que chegou depois de completar o tempo do aviso de sem sinal (esse aviso já era devido). A chave leva a
+   * entrada (`inicioNoAr`): depois de um pisco na paciência, a live volta a esperar e a próxima chegada avisa de novo.
+   */
   private chegou({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
     if (segmento.fonte.tipo !== 'live') return [];
     const id = segmento.fonte.itemId;
     const janela = linha.janelas.find((j) => j.itemId === id);
     if (!janela || janela.inicioNoAr === null) return [];
     if (janela.inicioNoAr - janela.inicio < this.tempos.avisoSemSinalMs) return [];
-    return [{ chave: `chegou:${id}`, texto: `${hh} — live ${nomeDe(this.grade, id)} chegou → ${noAr}` }];
+    return [
+      {
+        chave: `chegou:${id}:${janela.inicioNoAr}`,
+        texto: `${hh} — live ${nomeDe(this.grade, id)} chegou → ${noAr}`,
+      },
+    ];
   }
 
   private caiu({ linha, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {

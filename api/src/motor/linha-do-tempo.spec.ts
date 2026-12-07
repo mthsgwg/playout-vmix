@@ -117,31 +117,6 @@ describe('linhaDoTempo — lives SRT', () => {
       '11:00:00-… redeMinas',
     ]));
 
-  it('queda menor que 3 s não tira do ar', () =>
-    expect(
-      faixas(
-        linhaDoTempo(
-          grade([L()]),
-          [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:30:00'), sinal('SRT-1', true, '10:30:02')],
-          T,
-        ).segmentos,
-      ),
-    ).toContain('10:00:00-11:00:00 live L'));
-
-  it('queda: contingência após 3 s; volta antes de 60 s', () => {
-    const l = linhaDoTempo(
-      grade([L()]),
-      [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:30:00'), sinal('SRT-1', true, '10:30:40')],
-      T,
-    );
-    expect(faixas(l.segmentos).slice(1, 4)).toEqual([
-      '10:00:00-10:30:03 live L',
-      '10:30:03-10:30:40 contingencia L',
-      '10:30:40-11:00:00 live L',
-    ]);
-    expect(l.segmentos[3].entrada).toEqual({ tipo: 'corte' });
-  });
-
   it('queda sem volta: encerrada 60 s depois e o em seguida começa ali', () => {
     const l = linhaDoTempo(
       grade([L(), gravado('B', 30), gravado('C', 30, '12:00')]),
@@ -149,8 +124,8 @@ describe('linhaDoTempo — lives SRT', () => {
       T,
     );
     expect(faixas(l.segmentos).slice(1, 5)).toEqual([
-      '10:00:00-10:30:03 live L',
-      '10:30:03-10:31:00 contingencia L',
+      '10:00:00-10:30:15 live L',
+      '10:30:15-10:31:00 contingencia L',
       '10:31:00-11:01:00 gravado B',
       '11:01:00-12:00:00 contingencia',
     ]);
@@ -205,7 +180,7 @@ describe('linhaDoTempo — lives SRT', () => {
     expect(faixas(l.segmentos).slice(1, 3)).toEqual(['10:00:00-11:00:00 live L1', '11:00:00-12:00:00 live L2']);
   });
 
-  it('transição da live só na primeira entrada; reserva e volta de queda entram com corte', () => {
+  it('transição do item na entrada vinda da espera; reserva e volta de queda entram com corte', () => {
     const fade = { tipo: 'fade', duracaoMs: 1000 } as const;
     const l = linhaDoTempo(
       grade([L('11:00', { transicao: fade, reserva: reserva('R', 40) })]),
@@ -219,6 +194,118 @@ describe('linhaDoTempo — lives SRT', () => {
       ['contingencia', 'corte'],
       ['live', 'corte'],
     ]);
+  });
+
+  describe('paciência do início e queda em 15 s (§6.5)', () => {
+    const fade = { tipo: 'fade', duracaoMs: 1000 } as const;
+
+    it('pisco antes da live real não consome a live', () => {
+      const l = linhaDoTempo(
+        grade([L('11:00', { transicao: fade })]),
+        [sinal('SRT-1', true, '10:01:00'), sinal('SRT-1', false, '10:01:03'), sinal('SRT-1', true, '10:04:00')],
+        T,
+      );
+      expect(faixas(l.segmentos).slice(1, 5)).toEqual([
+        '10:00:00-10:01:00 contingencia L',
+        '10:01:00-10:01:18 live L',
+        '10:01:18-10:04:00 contingencia L',
+        '10:04:00-11:00:00 live L',
+      ]);
+      expect(l.segmentos.filter((s) => s.fonte.tipo === 'live').map((s) => s.entrada)).toEqual([fade, fade]);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:04'), desfecho: 'limite' });
+    });
+
+    it('pisco e nada mais: reserva no fim da paciência', () => {
+      const l = linhaDoTempo(
+        grade([L('11:00', { reserva: reserva('R', 40) })]),
+        [sinal('SRT-1', true, '10:01'), sinal('SRT-1', false, '10:01:03')],
+        T,
+      );
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:01:00 contingencia L',
+        '10:01:00-10:01:18 live L',
+        '10:01:18-10:05:00 contingencia L',
+        '10:05:00-10:45:00 reserva L',
+        '10:45:00-11:00:00 contingencia L',
+        '11:00:00-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: null, desfecho: 'reserva' });
+    });
+
+    it('queda dentro da paciência que vence depois dela: reserva entra ali', () => {
+      const l = linhaDoTempo(
+        grade([L('11:00', { reserva: reserva('R', 40) })]),
+        [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:04:50')],
+        T,
+      );
+      expect(faixas(l.segmentos).slice(1, 4)).toEqual([
+        '10:00:00-10:05:05 live L',
+        '10:05:05-10:45:05 reserva L',
+        '10:45:05-11:00:00 contingencia L',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: null, desfecho: 'reserva' });
+    });
+
+    it('tela congelada que volta antes de 15 s não tira do ar (dentro e depois da paciência)', () => {
+      const l = linhaDoTempo(
+        grade([L()]),
+        [
+          sinal('SRT-1', true, '09:59'),
+          sinal('SRT-1', false, '10:02:00'),
+          sinal('SRT-1', true, '10:02:10'),
+          sinal('SRT-1', false, '10:30:00'),
+          sinal('SRT-1', true, '10:30:14'),
+        ],
+        T,
+      );
+      expect(faixas(l.segmentos)).toContain('10:00:00-11:00:00 live L');
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:00'), desfecho: 'limite' });
+    });
+
+    it('queda depois da paciência: contingência após 15 s; volta antes de 60 s', () => {
+      const l = linhaDoTempo(
+        grade([L()]),
+        [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:30:00'), sinal('SRT-1', true, '10:30:40')],
+        T,
+      );
+      expect(faixas(l.segmentos).slice(1, 4)).toEqual([
+        '10:00:00-10:30:15 live L',
+        '10:30:15-10:30:40 contingencia L',
+        '10:30:40-11:00:00 live L',
+      ]);
+      expect(l.segmentos[3].entrada).toEqual({ tipo: 'corte' });
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:00'), desfecho: 'limite' });
+    });
+
+    it('queda depois da paciência sem volta: encerrada, sem reserva', () => {
+      const l = linhaDoTempo(
+        grade([L('11:00', { reserva: reserva('R', 40) })]),
+        [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:30')],
+        T,
+      );
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:30:15 live L',
+        '10:30:15-10:31:00 contingencia L',
+        '10:31:00-… redeMinas',
+      ]);
+      expect(l.segmentos.some((s) => s.fonte.tipo === 'reserva')).toBe(false);
+      expect(l.janelas[0]).toMatchObject({ fim: h('10:31'), inicioNoAr: h('10:00'), desfecho: 'encerrada' });
+    });
+
+    it('queda exatamente no fim da paciência já é queda depois dela', () => {
+      const l = linhaDoTempo(grade([L()]), [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:05')], T);
+      expect(faixas(l.segmentos).slice(1, 3)).toEqual(['10:00:00-10:05:15 live L', '10:05:15-10:06:00 contingencia L']);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:00'), desfecho: 'encerrada' });
+    });
+
+    it('live que termina congelada dentro da paciência: conta como espera (sem sinal), não como queda', () => {
+      // O limite chega antes dos 15 s: a live fica no ar até ele, mas a queda é de paciência (não consome a live).
+      const l = linhaDoTempo(grade([L('10:03')]), [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:02:50')], T);
+      expect(faixas(l.segmentos)).toEqual(['…-10:00:00 redeMinas', '10:00:00-10:03:00 live L', '10:03:00-… redeMinas']);
+      expect(l.janelas[0]).toMatchObject({ fim: h('10:03'), inicioNoAr: null, desfecho: 'semSinal' });
+    });
   });
 
   it('live em seguida que só começaria depois do limite é pulada', () => {
@@ -251,16 +338,16 @@ describe('linhaDoTempo — lives SRT', () => {
       );
       expect(faixas(l.segmentos)).toEqual([
         '…-10:00:00 redeMinas',
-        '10:00:00-10:59:33 live L',
-        '10:59:33-11:00:00 contingencia L',
+        '10:00:00-10:59:45 live L',
+        '10:59:45-11:00:00 contingencia L',
         '11:00:00-11:30:00 gravado C',
         '11:30:00-… redeMinas',
       ]);
       expect(l.janelas[0]).toMatchObject({ fim: h('11:00'), desfecho: 'encerrada' });
     });
 
-    it('queda nos últimos 3 s: a live sai no limite (R5)', () => {
-      const l = linhaDoTempo(grade([L()]), [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:59:58')], T);
+    it('queda nos últimos 15 s: a imagem fica até o limite e a live sai nele (R5)', () => {
+      const l = linhaDoTempo(grade([L()]), [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:59:50')], T);
       expect(faixas(l.segmentos)).toEqual(['…-10:00:00 redeMinas', '10:00:00-11:00:00 live L', '11:00:00-… redeMinas']);
       expect(l.janelas[0]).toMatchObject({ fim: h('11:00'), desfecho: 'encerrada' });
     });
@@ -284,8 +371,8 @@ describe('linhaDoTempo — lives SRT', () => {
       );
       expect(faixas(l.segmentos)).toEqual([
         '…-10:00:00 redeMinas',
-        '10:00:00-10:30:03 live L',
-        '10:30:03-10:31:00 contingencia L',
+        '10:00:00-10:30:15 live L',
+        '10:30:15-10:31:00 contingencia L',
         '10:31:00-… redeMinas',
       ]);
       expect(l.janelas[0]).toMatchObject({ fim: h('10:31'), desfecho: 'encerrada' });

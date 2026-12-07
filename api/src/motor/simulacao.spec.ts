@@ -92,7 +92,7 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
 
     expect(noAr(vmix.chamadas)).toEqual([
       '10:00:00 noAr srt:SRT-1 corte pos:0',
-      '10:48:03 noAr fixo:contingencia corte pos:0',
+      '10:48:15 noAr fixo:contingencia corte pos:0',
       '11:05:00 noAr carregado:L2:reserva corte pos:0',
       '11:20:00 noAr srt:SRT-2 corte pos:0',
       '12:00:00 noAr carregado:G:item corte pos:0',
@@ -117,11 +117,11 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
       'I 13:30:00-14:30:00 semSinal',
     ]);
     expect(avisos.avisos.map((a) => a.chave)).toEqual([
-      `caiu:L1:${h('10:48:03')}`,
+      `caiu:L1:${h('10:48:15')}`,
       'encerrada:L1',
       'semSinal:L2',
       'reserva:L2',
-      'chegou:L2',
+      `chegou:L2:${h('11:20')}`,
       'semSinal:I',
       'resumo:2026-11-29',
     ]);
@@ -162,7 +162,7 @@ describe('fim de semana simulado com o vMix travando (passos de 250 ms)', () => 
     const contingenciaETela = ['13:15:00 noAr fixo:contingencia corte pos:0', '13:15:00 noAr fixo:telaSeguranca corte pos:0'];
     expect(noAr(vmix.chamadas)).toEqual([
       '10:00:00 noAr srt:SRT-1 corte pos:0',
-      '10:48:03 noAr fixo:contingencia corte pos:0',
+      '10:48:15 noAr fixo:contingencia corte pos:0',
       '11:05:00 noAr carregado:L2:reserva corte pos:0',
       '11:20:00 noAr srt:SRT-2 corte pos:0',
       '12:00:00 noAr carregado:G:item corte pos:0',
@@ -199,11 +199,11 @@ describe('fim de semana simulado com o vMix travando (passos de 250 ms)', () => 
       'I 13:30:00-14:30:00 semSinal',
     ]);
     expect(avisos.avisos.map((a) => a.chave)).toEqual([
-      `caiu:L1:${h('10:48:03')}`,
+      `caiu:L1:${h('10:48:15')}`,
       'encerrada:L1',
       'semSinal:L2',
       'reserva:L2',
-      'chegou:L2',
+      `chegou:L2:${h('11:20')}`,
       `fonteFixa:contingencia:${h('13:15')}`,
       'semSinal:I',
       `fonteFixa:redeMinas:${h('14:30')}`,

@@ -405,13 +405,13 @@ describe('Executor', () => {
     expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', em: h('10:30') }]);
 
     // Depois de a live ter entrado, uma nova sequência de falhas volta a gerar a ocorrência.
-    fatos.push(sinal('SRT-1', false, '10:40'), sinal('SRT-1', true, '10:40:10'));
+    fatos.push(sinal('SRT-1', false, '10:40'), sinal('SRT-1', true, '10:40:30'));
     vmix.falharNoAr('srt:SRT-1');
-    await aplicar('10:40:03');
-    await aplicar('10:40:10');
+    await aplicar('10:40:15');
+    await aplicar('10:40:30');
     expect(ocorrencias).toEqual([
       { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:30') },
-      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:40:10') },
+      { tipo: 'liveFalhou', input: 'SRT-1', em: h('10:40:30') },
     ]);
   });
 
@@ -474,15 +474,15 @@ describe('Executor', () => {
 
     // A live cai: contingência no lugar, o GC deixa de ser desejado e a saída falha.
     fatos.push(sinal('SRT-1', false, '10:10'));
-    await aplicar('10:10:04');
-    expect(ocorrencias).toEqual([{ tipo: 'gcPreso', gcPadraoId: 'gcL', em: h('10:10:04') }]);
+    await aplicar('10:10:15');
+    expect(ocorrencias).toEqual([{ tipo: 'gcPreso', gcPadraoId: 'gcL', em: h('10:10:15') }]);
 
     // A live volta (o GC é desejado de novo, sem nunca ter saído) e cai outra vez: a mesma sequência de falhas.
     fatos.push(sinal('SRT-1', true, '10:10:20'));
     await aplicar('10:10:20');
     fatos.push(sinal('SRT-1', false, '10:11'));
-    await aplicar('10:11:04');
-    expect(gc.chamadas).toEqual(['10:00:00 gc entrar gcL', '10:10:04 gc sair gcL', '10:11:04 gc sair gcL']);
+    await aplicar('10:11:15');
+    expect(gc.chamadas).toEqual(['10:00:00 gc entrar gcL', '10:10:15 gc sair gcL', '10:11:15 gc sair gcL']);
     expect(ocorrencias.filter((o) => o.tipo === 'gcPreso')).toHaveLength(1);
   });
 
