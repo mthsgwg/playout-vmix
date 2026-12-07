@@ -222,6 +222,38 @@ describe('fim de semana simulado com o vMix travando (passos de 250 ms)', () => 
   });
 });
 
+describe('vMix sem resposta atravessando um fixo (sonda da revisão final, I1)', () => {
+  it('G às 12:00, H fixo às 12:45, I em seguida; vMix fora de 12:44:55 a 12:45:25: nada falha e a grade não acaba antes', async () => {
+    const g = grade([programaG(), gravado('H', 30, '12:45'), gravado('I', 10)]);
+    const { vmix, gc, avisos, motor } = montar(g);
+    vmix.semRespostaEntre(h('12:44:55'), h('12:45:25'));
+
+    await simular({ motor, relogios: [vmix, gc], de: h('11:55'), ate: h('13:30'), passoMs: 250, sinais: [] });
+
+    const naTravada = (c: string) => c.slice(0, 8) >= '12:44:55' && c.slice(0, 8) < '12:45:25';
+    // Fora da travada, o ar de sempre: H entra quando o vMix volta, na posição do relógio (25 s de programa).
+    expect(noAr(vmix.chamadas).filter((c) => !naTravada(c))).toEqual([
+      '12:00:00 noAr carregado:G:item corte pos:0',
+      '12:45:25 noAr carregado:H:item corte pos:25000',
+      '13:15:00 noAr carregado:I:item corte pos:0',
+      '13:25:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    // Na travada só o próprio H é tentado: nem contingência nem tela (também não responderiam).
+    const tentativas = noAr(vmix.chamadas).filter(naTravada);
+    expect(tentativas.length).toBeGreaterThan(0);
+    expect(tentativas.filter((c) => !c.includes('noAr carregado:H:item'))).toEqual([]);
+    expect(motor.fatos().filter((f) => f.tipo === 'arquivoFalhou')).toEqual([]);
+    expect(motor.encerrado(h('12:46'))).toBe(false);
+    expect(registroLegivel(motor, h('13:30'))).toEqual([
+      'G 12:00:00-12:45:00 ok',
+      'H 12:45:00-13:15:00 ok',
+      'I 13:15:00-13:25:00 ok',
+    ]);
+    expect(avisos.avisos.map((a) => a.chave)).toEqual(['resumo:2026-11-29']);
+    expect(avisos.avisos.filter((a) => a.texto.includes('nada confirmado no ar'))).toEqual([]);
+  });
+});
+
 describe('simulador', () => {
   it('entrega o sinal no primeiro tick em ou depois da hora do roteiro, com o instante do roteiro', async () => {
     const { vmix, gc, motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));

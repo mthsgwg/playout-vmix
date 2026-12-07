@@ -1,6 +1,6 @@
 import type { Aviso } from '../avisador';
 import type { PortaAvisos } from '../motor';
-import { FonteVmix, PortaGc, PortaVmix, rotuloVmix } from '../portas';
+import { FonteVmix, PortaGc, PortaVmix, rotuloVmix, VmixSemResposta } from '../portas';
 import { Instante, Transicao } from '../tipos';
 import { hms } from './tempo';
 
@@ -74,11 +74,15 @@ abstract class PortaFalsa {
     return achadas[0];
   }
 
-  /** Registra `'HH:MM:SS <chamada>'`, espera o atraso e a retenção e só então lança, se `falhar`. */
-  protected async registrar(chamada: string, falhar: boolean): Promise<void> {
+  /**
+   * Registra `'HH:MM:SS <chamada>'`, espera o atraso e a retenção e só então lança, se `falhar` (um `Error` é lançado
+   * como está; `true`, um erro comum).
+   */
+  protected async registrar(chamada: string, falhar: boolean | Error): Promise<void> {
     this.chamadas.push(`${hms(this.agora)} ${chamada}`);
     if (this.atrasoMs > 0) await new Promise((resolve) => setTimeout(resolve, this.atrasoMs));
     if (this.prefixosRetidos.some((prefixo) => chamada.startsWith(prefixo))) await this.reter(chamada);
+    if (falhar instanceof Error) throw falhar;
     if (falhar) throw new Error(`falha simulada: ${chamada}`);
   }
 
@@ -112,6 +116,7 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
   private readonly caminhosQueFalham = new Set<string>();
   private readonly rotulosQueFalham = new Set<string>();
   private readonly falhasNoTempo: Array<{ rotulo: string; de: Instante; ate: Instante }> = [];
+  private readonly semResposta: Array<{ de: Instante; ate: Instante }> = [];
   private gravacaoFalha = false;
   private fila: Promise<void> = Promise.resolve();
 
@@ -139,34 +144,52 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
     this.rotulosQueFalham.delete(rotulo);
   }
 
-  /** `iniciarGravacao` e `pararGravacao` passam a lançar. */
-  falharGravacao(): void {
-    this.gravacaoFalha = true;
+  /** `iniciarGravacao` e `pararGravacao` passam a lançar; `falharGravacao(false)` desfaz. */
+  falharGravacao(falha = true): void {
+    this.gravacaoFalha = falha;
+  }
+
+  /**
+   * O vMix fora do ar: toda chamada (carga, descarga, fonte, gravação) feita com o relógio da porta em `[de, ate)`
+   * lança `VmixSemResposta`, antes de qualquer outra falha simulada. A chamada é registrada mesmo assim.
+   */
+  semRespostaEntre(de: Instante, ate: Instante): void {
+    this.semResposta.push({ de, ate });
   }
 
   carregar(chave: string, caminho: string): Promise<void> {
-    return this.naFila(() => this.registrar(`carregar ${chave} ${caminho}`, this.caminhosQueFalham.has(caminho)));
+    return this.naFila(() => {
+      const chamada = `carregar ${chave} ${caminho}`;
+      return this.registrar(chamada, this.foraDoAr(chamada) ?? this.caminhosQueFalham.has(caminho));
+    });
   }
 
   descarregar(chave: string): Promise<void> {
-    return this.naFila(() => this.registrar(`descarregar ${chave}`, false));
+    return this.naFila(() => {
+      const chamada = `descarregar ${chave}`;
+      return this.registrar(chamada, this.foraDoAr(chamada) ?? false);
+    });
   }
 
   colocarNoAr(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void> {
     const rotulo = rotuloVmix(fonte);
     const falhaNoTempo = this.falhasNoTempo.some((f) => f.rotulo === rotulo && f.de <= this.agora && this.agora < f.ate);
-    return this.registrar(
-      `noAr ${rotulo} ${descreverTransicao(transicao)} pos:${posicaoMs}`,
-      this.rotulosQueFalham.has(rotulo) || falhaNoTempo,
-    );
+    const chamada = `noAr ${rotulo} ${descreverTransicao(transicao)} pos:${posicaoMs}`;
+    return this.registrar(chamada, this.foraDoAr(chamada) ?? (this.rotulosQueFalham.has(rotulo) || falhaNoTempo));
   }
 
   iniciarGravacao(): Promise<void> {
-    return this.registrar('gravacao iniciar', this.gravacaoFalha);
+    return this.registrar('gravacao iniciar', this.foraDoAr('gravacao iniciar') ?? this.gravacaoFalha);
   }
 
   pararGravacao(): Promise<void> {
-    return this.registrar('gravacao parar', this.gravacaoFalha);
+    return this.registrar('gravacao parar', this.foraDoAr('gravacao parar') ?? this.gravacaoFalha);
+  }
+
+  /** O erro de vMix fora do ar, se o relógio da porta está numa janela de `semRespostaEntre`. */
+  private foraDoAr(chamada: string): VmixSemResposta | undefined {
+    const fora = this.semResposta.some((j) => j.de <= this.agora && this.agora < j.ate);
+    return fora ? new VmixSemResposta(`sem resposta simulada: ${chamada}`) : undefined;
   }
 
   /** Com `filaDeCargas`, roda `tarefa` depois da anterior da fila (termine ela bem ou mal); sem, na hora. */

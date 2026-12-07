@@ -1,4 +1,5 @@
 import axios, { isAxiosError } from 'axios';
+import { VmixSemResposta } from '../../motor';
 import { EstadoVmix, lerEstadoVmix } from './estado-vmix';
 
 /** Fala com a API HTTP do vMix: `GET {url}/api/?Function=<Nome>&<Param>=<valor>` e `GET {url}/api/` (XML). */
@@ -11,7 +12,10 @@ export class ClienteVmix {
     this.timeoutMs = opcoes.timeoutMs ?? 2000;
   }
 
-  /** Resolve em qualquer 2xx. Falha de rede, timeout ou HTTP fora de 2xx rejeita com `vMix <nome>: ...`. */
+  /**
+   * Resolve em qualquer 2xx. Rejeita com `vMix função <nome>: ...`: `VmixSemResposta` em falha de rede, timeout ou HTTP
+   * 5xx (o vMix não respondeu ao pedido); erro comum em HTTP 4xx.
+   */
   async funcao(nome: string, params: Record<string, string | number> = {}): Promise<void> {
     const consulta = Object.entries({ Function: nome, ...params })
       .map(([chave, valor]) => `${encodeURIComponent(chave)}=${encodeURIComponent(String(valor))}`)
@@ -19,6 +23,7 @@ export class ClienteVmix {
     await this.pegar(`/api/?${consulta}`, `função ${nome}`);
   }
 
+  /** Como `funcao`; um XML que não dá para ler (o vMix respondeu) é erro comum. */
   async estado(): Promise<EstadoVmix> {
     const xml = await this.pegar('/api/', 'estado');
     try {
@@ -41,7 +46,10 @@ export class ClienteVmix {
       });
       return resposta.data;
     } catch (e) {
-      throw new Error(`vMix ${rotulo}: ${this.motivo(e)}`);
+      const mensagem = `vMix ${rotulo}: ${this.motivo(e)}`;
+      // Só uma resposta HTTP abaixo de 500 é o vMix dizendo "não"; o resto é o vMix que não respondeu.
+      const respondeu = isAxiosError(e) && e.response !== undefined && e.response.status < 500;
+      throw respondeu ? new Error(mensagem) : new VmixSemResposta(mensagem);
     }
   }
 

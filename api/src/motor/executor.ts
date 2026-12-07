@@ -1,5 +1,5 @@
 import { Carga, EstadoDesejado, chaveCarga } from './estado-desejado';
-import { FonteVmix, Portas, rotuloVmix } from './portas';
+import { FonteVmix, Portas, rotuloVmix, VmixSemResposta } from './portas';
 import { Fato, Fonte, Instante, Segmento, Tempos, Transicao } from './tipos';
 
 /** O que o executor deixou no ar quando o vMix não aceitou a live (para o aviso dizer o que está no ar). */
@@ -68,6 +68,10 @@ export function rotulo(fonte: Fonte): string {
  * Aplica nas portas a diferença entre o estado desejado e o que já aplicou. Nunca deixa escapar erro de porta:
  * cada falha vira um fato (arquivo) ou uma ocorrência (o resto), devolvidos em `aplicar` (a falha de uma pré-carga,
  * que não é esperada, no `aplicar` seguinte).
+ *
+ * O vMix sem resposta (`VmixSemResposta`) não é falha do arquivo nem do input: nada vira fato nem ocorrência, a camada
+ * de segurança não é tentada (também não responderia) e o que estava pedido é tentado de novo no próximo `aplicar`,
+ * com a posição do relógio.
  */
 export class Executor {
   private _manual = false;
@@ -101,6 +105,11 @@ export class Executor {
   private readonly emAndamento = new Map<string, Promise<void>>();
   /** Cargas desta época que falharam e ainda não viraram fato: o próximo `aplicar` as drena no começo. */
   private readonly falhasADrenar = new Set<string>();
+  /**
+   * Cargas descartadas porque o vMix não respondeu, desde o começo do `aplicar` atual: não são disparadas de novo nele
+   * (o próximo `aplicar` as dispara).
+   */
+  private readonly semResposta = new Set<string>();
   private readonly gcsNoAr = new Set<string>();
   private readonly gcsFalhos = new Set<string>();
   /** GCs cuja saída falhou → instante da última tentativa (`gcPreso` sai uma vez por sequência de falhas). */
@@ -163,6 +172,7 @@ export class Executor {
     this.epoca++;
     this.emAndamento.clear();
     this.falhasADrenar.clear();
+    this.semResposta.clear();
     this.aplicada = null;
     this.forcarReentrada = true;
     this.noAr = null;
@@ -186,11 +196,11 @@ export class Executor {
     // Para entre as fases se `assumirManual()` ou `redefinir()` chegou durante um `await` (o vMix pode demorar).
     const interrompido = () => this._manual || this.epoca !== epoca;
 
-    // O corte vem logo depois do arquivo que ele usa, e nenhuma chamada do tick espera atrás de uma pré-carga lenta:
-    // as pré-cargas não são esperadas, e as descargas (que no adaptador dividem a fila com as cargas) só saem sem
-    // carga em andamento. Das cargas, o tick só espera a do segmento atual, de que o corte precisa (ela pode esperar
-    // atrás de uma pré-carga na fila do adaptador; em geral já foi pré-carregada). Os GCs vêm depois do corte e levam
-    // no máximo cerca de dois timeouts do NTV-GC.
+    // O corte vem logo depois do arquivo que ele usa, e nenhuma chamada do tick além da carga do segmento atual espera
+    // atrás de uma pré-carga lenta: as pré-cargas não são esperadas, e as descargas (que no adaptador dividem a fila
+    // com as cargas) só saem sem carga em andamento. A carga do segmento atual é esperada porque o corte precisa dela,
+    // e ela pode esperar atrás de uma pré-carga na fila do adaptador (em geral já foi pré-carregada). Os GCs vêm depois
+    // do corte e levam no máximo cerca de dois timeouts do NTV-GC.
     this.drenarFalhas(agora, resultado);
     await this.carregarArquivoDoSegmento(desejado.segmento, agora, resultado);
     if (interrompido()) return resultado;
@@ -205,16 +215,20 @@ export class Executor {
     return resultado;
   }
 
-  /** As pré-cargas que falharam desde o último `aplicar` viram fato agora, uma vez (e nunca são tentadas de novo). */
+  /**
+   * As pré-cargas que falharam desde o último `aplicar` viram fato agora, uma vez (e nunca são tentadas de novo); as
+   * descartadas por falta de resposta do vMix voltam a poder ser disparadas.
+   */
   private drenarFalhas(agora: Instante, resultado: ResultadoAplicacao): void {
     for (const chave of this.falhasADrenar) this.darComoFalho(chave, agora, resultado);
     this.falhasADrenar.clear();
+    this.semResposta.clear();
   }
 
   /**
    * Só o arquivo (gravado ou reserva) do segmento atual, se ainda não carregado nem falho; o corte precisa dele, então
    * é esperado. Se já está em andamento (disparado como pré-carga), espera essa mesma carga, sem disparar outra. A
-   * falha vira fato neste tick.
+   * falha vira fato neste tick; com o vMix sem resposta, a carga só é descartada (o corte espera o próximo tick).
    */
   private async carregarArquivoDoSegmento(
     segmento: Segmento,
@@ -232,12 +246,13 @@ export class Executor {
 
   /**
    * Dispara a carga do que falta, sem esperar: ao terminar, a chave entra em `carregadas` ou, se falhou, vira fato no
-   * começo do próximo `aplicar`. Uma chave em andamento, carregada ou falha não é disparada de novo.
+   * começo do próximo `aplicar`. Uma chave em andamento, carregada ou falha não é disparada de novo, nem uma que o vMix
+   * deixou sem resposta neste `aplicar`.
    */
   private preCarregar(cargas: readonly Carga[]): void {
     for (const { chave, caminho } of cargas) {
       if (this.carregadas.has(chave) || this.cargasFalhas.has(chave)) continue;
-      if (this.emAndamento.has(chave) || this.falhasADrenar.has(chave)) continue;
+      if (this.emAndamento.has(chave) || this.falhasADrenar.has(chave) || this.semResposta.has(chave)) continue;
       void this.disparar(chave, caminho);
     }
   }
@@ -245,23 +260,24 @@ export class Executor {
   /**
    * Chama `carregar` (já, na ordem das chamadas) e acompanha a carga em `emAndamento` até terminar. A promessa
    * devolvida nunca rejeita (nem se a porta lançar na hora); o resultado fica em `carregadas` ou `falhasADrenar`, se a
-   * época ainda for a do disparo.
+   * época ainda for a do disparo. Com o vMix sem resposta não fica em nenhum: a chave é disparada de novo depois.
    */
   private disparar(chave: string, caminho: string): Promise<void> {
     const epoca = this.epoca;
     const carga = (async () => this.portas.vmix.carregar(chave, caminho))().then(
-      () => this.concluirCarga(chave, epoca, true),
-      () => this.concluirCarga(chave, epoca, false),
+      () => this.concluirCarga(chave, epoca, 'carregou'),
+      (erro: unknown) => this.concluirCarga(chave, epoca, erro instanceof VmixSemResposta ? 'semResposta' : 'falhou'),
     );
     this.emAndamento.set(chave, carga);
     return carga;
   }
 
-  private concluirCarga(chave: string, epoca: number, carregou: boolean): void {
+  private concluirCarga(chave: string, epoca: number, resultado: 'carregou' | 'falhou' | 'semResposta'): void {
     if (epoca !== this.epoca) return; // disparada antes de `redefinir`: ignorada
     this.emAndamento.delete(chave);
-    if (carregou) this.carregadas.add(chave);
-    else this.falhasADrenar.add(chave);
+    if (resultado === 'carregou') this.carregadas.add(chave);
+    else if (resultado === 'falhou') this.falhasADrenar.add(chave);
+    else this.semResposta.add(chave); // descartada, sem virar fato; o próximo `aplicar` a dispara de novo
   }
 
   private async aplicarFonte(
@@ -279,6 +295,9 @@ export class Executor {
     const antesDaGrade = segmento.inicio === -Infinity;
     if (fonte.tipo === 'redeMinas' && antesDaGrade && this.aplicada === null && !this.forcarReentrada) return;
     if (ehArquivo(fonte) && this.cargasFalhas.has(chaveDoArquivo(fonte))) return;
+    // Arquivo que não carregou porque o vMix não respondeu: nem corte nem camada de segurança (também não
+    // responderiam); o próximo tick carrega de novo.
+    if (ehArquivo(fonte) && !this.carregadas.has(chaveDoArquivo(fonte))) return;
 
     const natural = agora - segmento.inicio < TOLERANCIA_NATURAL_MS;
     const transicao = natural ? segmento.entrada : CORTE;
@@ -305,7 +324,9 @@ export class Executor {
         await this.colocar({ tipo: 'srt', input: fonte.input }, transicao, 0);
         this.marcarAplicada(pedido);
         this.livesEmFalha.delete(fonte.itemId);
-      } catch {
+      } catch (erro) {
+        // vMix sem resposta: a live é tentada de novo no próximo tick, sem camada de segurança e sem ocorrência.
+        if (erro instanceof VmixSemResposta) return;
         // A live não conta como aplicada (tenta de novo a cada tick); enquanto isso, nada de quadro congelado:
         // contingência por baixo, uma vez (se ela falhar, a tela de segurança; se nem a tela entrar, as duas são
         // tentadas de novo no próximo tick).
@@ -351,15 +372,18 @@ export class Executor {
       if (retentando) await this.colocar({ tipo: 'carregado', chave }, CORTE, agora - segmento.inicio);
       else await this.colocar({ tipo: 'carregado', chave }, transicao, natural ? 0 : agora - segmento.inicio);
       this.marcarAplicada(pedido);
-    } catch {
+    } catch (erro) {
+      // vMix sem resposta: não começa nem avança a sequência de `retentarArquivoMs` e não tenta a camada de
+      // segurança; o arquivo segue pedido e é tentado de novo no próximo tick, na posição do relógio.
+      if (erro instanceof VmixSemResposta) return;
       await this.arquivoNaoEntrou(chave, agora, resultado);
     }
   }
 
   /**
-   * Corte para arquivo que falhou. Carregado: camada de segurança por baixo (se nenhuma está no ar), o arquivo
-   * segue não aplicado e é tentado de novo a cada tick; só depois de `retentarArquivoMs` de falhas seguidas
-   * vira o fato `arquivoFalhou` (uma vez). Não carregado: vira o fato na hora.
+   * Corte para arquivo que o vMix recusou. Carregado: camada de segurança por baixo (se nenhuma está no ar), o arquivo
+   * segue não aplicado e é tentado de novo a cada tick; só depois de `retentarArquivoMs` de recusas seguidas vira o
+   * fato `arquivoFalhou` (uma vez). Não carregado (só se um `redefinir` chegou durante o corte): vira o fato na hora.
    */
   private async arquivoNaoEntrou(chave: string, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
     if (!this.carregadas.has(chave)) {
@@ -415,7 +439,8 @@ export class Executor {
 
   /**
    * Input fixo; se falhar, a tela de segurança (sem novo corte se ela já está no ar) e uma ocorrência por
-   * sequência de falhas. Devolve se algo seguro foi ao ar: a fixa ou a tela. Nunca lança.
+   * sequência de falhas. Devolve se algo seguro foi ao ar: a fixa ou a tela. Nunca lança. Com o vMix sem resposta
+   * (na fixa ou na tela), devolve `false` sem ocorrência: quem chamou tenta de novo no próximo tick.
    */
   private async colocarFixo(
     papel: PapelFixo,
@@ -426,14 +451,17 @@ export class Executor {
     try {
       await this.colocar({ tipo: 'fixo', papel }, transicao, 0);
       return true;
-    } catch {
+    } catch (erro) {
+      if (erro instanceof VmixSemResposta) return false;
       let telaNoAr = this.telaNoAr();
       if (!telaNoAr) {
         try {
           await this.colocar(TELA, CORTE, 0);
           telaNoAr = true;
-        } catch {
-          // Sem a última camada nada está confirmado no ar; quem chamou tenta de novo no próximo tick.
+        } catch (erroDaTela) {
+          // Sem a última camada nada está confirmado no ar; quem chamou tenta de novo no próximo tick. Se foi o vMix
+          // que parou de responder, a ocorrência espera: a falha da fixa volta a ser vista na próxima tentativa.
+          if (erroDaTela instanceof VmixSemResposta) return false;
         }
       }
       if (!this.fixasEmFalha.has(papel)) {

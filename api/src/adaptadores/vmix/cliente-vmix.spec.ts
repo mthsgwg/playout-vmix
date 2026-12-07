@@ -1,3 +1,4 @@
+import { VmixSemResposta } from '../../motor';
 import { VmixHttpFalso } from '../testes/vmix-http-falso';
 import { ClienteVmix } from './cliente-vmix';
 import { InputVmix } from './estado-vmix';
@@ -140,6 +141,44 @@ describe('ClienteVmix', () => {
         else process.env[nome] = valor;
       }
     }
+  });
+
+  describe('VmixSemResposta (o vMix não respondeu) e erro comum (o vMix respondeu que não)', () => {
+    it('timeout: VmixSemResposta, na função e no estado', async () => {
+      falso.travar(1000);
+      const cliente = new ClienteVmix({ url, timeoutMs: 100 });
+
+      await expect(cliente.funcao('Cut', { Input: 'abc' })).rejects.toBeInstanceOf(VmixSemResposta);
+      await expect(cliente.estado()).rejects.toBeInstanceOf(VmixSemResposta);
+      await expect(cliente.estado()).rejects.toThrow(/vMix estado: sem resposta em 100 ms/);
+    });
+
+    it('HTTP 5xx: VmixSemResposta, com o nome da função e o status', async () => {
+      falso.falhar('Cut');
+      const cliente = new ClienteVmix({ url, timeoutMs: 2000 });
+
+      const erro = await cliente.funcao('Cut', { Input: 'abc' }).catch((e: unknown) => e);
+      expect(erro).toBeInstanceOf(VmixSemResposta);
+      expect((erro as Error).message).toBe('vMix função Cut: HTTP 500');
+    });
+
+    it('conexão recusada (vMix fechado): VmixSemResposta', async () => {
+      const cliente = new ClienteVmix({ url, timeoutMs: 2000 });
+      await falso.parar();
+
+      await expect(cliente.funcao('Cut', { Input: 'abc' })).rejects.toBeInstanceOf(VmixSemResposta);
+      await expect(cliente.estado()).rejects.toBeInstanceOf(VmixSemResposta);
+    });
+
+    it('HTTP 4xx: erro comum (o vMix respondeu)', async () => {
+      // O vMix falso responde 404 fora de /api.
+      const cliente = new ClienteVmix({ url: `${url}/outro`, timeoutMs: 2000 });
+
+      const erro = await cliente.funcao('Cut', { Input: 'abc' }).catch((e: unknown) => e);
+      expect(erro).toBeInstanceOf(Error);
+      expect(erro).not.toBeInstanceOf(VmixSemResposta);
+      expect((erro as Error).message).toBe('vMix função Cut: HTTP 404');
+    });
   });
 
   it('timeout padrão é 2000 ms', async () => {

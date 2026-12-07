@@ -1,3 +1,7 @@
+import { Motor, VmixSemResposta } from '../../motor';
+import { grade, gravado } from '../../motor/testes/fabricas';
+import { AvisosFalsos, GcFalso } from '../../motor/testes/portas-falsas';
+import { h } from '../../motor/testes/tempo';
 import { Registrador } from '../registrador';
 import { VmixHttpFalso } from '../testes/vmix-http-falso';
 import { AdaptadorVmix, InputsFixos, tituloCarga } from './adaptador-vmix';
@@ -282,6 +286,92 @@ describe('AdaptadorVmix', () => {
         await expect(adaptador.carregar('G:item', '/media/a.mp4')).rejects.toThrow(/sem resposta/);
 
         expect(nomes()).toEqual(['AddInput']);
+      });
+    });
+
+    // Revisão final, I1: `VmixSemResposta` só quando a espera terminou sem o vMix responder; o motor tenta de novo.
+    describe('VmixSemResposta na carga', () => {
+      /** Cliente com timeout curto cujo vMix trava (respostas atrasadas 1 s) logo depois da leitura `n` do estado. */
+      function travarDepoisDaLeitura(n: number): ClienteComGancho {
+        const curto = new ClienteComGancho({ url, timeoutMs: 80 });
+        const original = curto.estado.bind(curto);
+        let leituras = 0;
+        jest.spyOn(curto, 'estado').mockImplementation(async () => {
+          leituras += 1;
+          const estado = await original();
+          if (leituras === n) falso.travar(1000);
+          return estado;
+        });
+        adaptador = new AdaptadorVmix(curto, FIXOS, { esperaCargaMs: 300, intervaloMs: 10, log: registrador });
+        return curto;
+      }
+
+      it('vMix fora durante toda a espera: VmixSemResposta', async () => {
+        const curto = new ClienteComGancho({ url, timeoutMs: 80 });
+        adaptador = new AdaptadorVmix(curto, FIXOS, { esperaCargaMs: 250, intervaloMs: 10, log: registrador });
+        falso.travar(1000);
+
+        await expect(adaptador.carregar('G:item', '/media/a.mp4')).rejects.toBeInstanceOf(VmixSemResposta);
+        falso.travar(0);
+
+        expect(falso.chamadas).toEqual([]);
+      });
+
+      it('AddInput sem resposta e o vMix travado até o fim da espera: VmixSemResposta; quando ele volta, a mesma carga carrega', async () => {
+        const caminho = '/media/a.mp4';
+        travarDepoisDaLeitura(1); // a leitura de antes do AddInput responde; o AddInput já não
+
+        await expect(adaptador.carregar('G:item', caminho)).rejects.toBeInstanceOf(VmixSemResposta);
+        const tardio = falso.inputs.find((i) => i.title === 'a.mp4'); // o vMix executou o AddInput sem responder
+        expect(tardio).toBeDefined();
+
+        falso.travar(0);
+        await adaptador.carregar('G:item', caminho);
+
+        const carregado = porTitulo(tituloCarga('G:item', caminho));
+        expect(carregado).toBeDefined();
+        expect(carregado?.key).not.toBe(tardio?.key);
+        // O input da carga sem resposta não é tocado (não tem `PO·` e não se sabe de quem é).
+        expect(falso.chamadas.filter((c) => c.params.Input === tardio?.key)).toEqual([]);
+      });
+
+      it('vMix que trava enquanto o arquivo abre: VmixSemResposta e o input fica; a carga seguinte o retoma, sem outro AddInput', async () => {
+        const caminho = '/media/lento.mp4';
+        falso.duracaoDe(caminho, null); // nasce com duração 0, abrindo
+        travarDepoisDaLeitura(2); // a leitura que vê o input novo responde; as da espera pela duração, não
+
+        await expect(adaptador.carregar('G:item', caminho)).rejects.toBeInstanceOf(VmixSemResposta);
+        const criado = falso.inputs.find((i) => i.title === 'lento.mp4');
+        expect(criado).toBeDefined();
+        expect(nomes()).toEqual(['AddInput']);
+
+        // O vMix volta, e o arquivo abriu enquanto ele estava travado.
+        falso.travar(0);
+        criado!.duracaoMs = 60_000;
+        await adaptador.carregar('G:item', caminho);
+
+        expect(nomes()).toEqual(['AddInput', 'SetInputName']);
+        expect(porTitulo(tituloCarga('G:item', caminho))?.key).toBe(criado?.key);
+      });
+
+      it('arquivo que não abre, com o vMix respondendo: erro comum', async () => {
+        falso.duracaoDe('/media/quebrado.mp4', null);
+        adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 150, intervaloMs: 10, log: registrador });
+
+        const erro = await adaptador.carregar('G:item', '/media/quebrado.mp4').catch((e: unknown) => e);
+
+        expect(erro).toBeInstanceOf(Error);
+        expect(erro).not.toBeInstanceOf(VmixSemResposta);
+      });
+
+      it('AddInput recusado (HTTP 500) e o input não aparece, com o estado respondendo: erro comum', async () => {
+        falso.falhar('AddInput');
+        adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 100, intervaloMs: 10, log: registrador });
+
+        const erro = await adaptador.carregar('G:item', '/media/a.mp4').catch((e: unknown) => e);
+
+        expect(erro).not.toBeInstanceOf(VmixSemResposta);
+        expect((erro as Error).message).toMatch(/AddInput/);
       });
     });
 
@@ -767,6 +857,53 @@ describe('AdaptadorVmix', () => {
       ).rejects.toThrow(/Cut/);
     });
 
+    describe('VmixSemResposta (I1)', () => {
+      it('leitura do estado sem resposta: VmixSemResposta, sem nenhuma função', async () => {
+        const curto = new ClienteComGancho({ url, timeoutMs: 80 });
+        adaptador = new AdaptadorVmix(curto, FIXOS, { log: registrador });
+        falso.travar(1000);
+
+        await expect(
+          adaptador.colocarNoAr({ tipo: 'fixo', papel: 'telaSeguranca' }, { tipo: 'corte' }, 0),
+        ).rejects.toBeInstanceOf(VmixSemResposta);
+        falso.travar(0);
+
+        expect(falso.chamadas).toEqual([]);
+      });
+
+      it('transição que dá HTTP 500 ou timeout: VmixSemResposta', async () => {
+        falso.falhar('Cut');
+        await expect(
+          adaptador.colocarNoAr({ tipo: 'fixo', papel: 'telaSeguranca' }, { tipo: 'corte' }, 0),
+        ).rejects.toBeInstanceOf(VmixSemResposta);
+
+        falso.falhar('Cut', false);
+        const curto = new ClienteComGancho({ url, timeoutMs: 80 });
+        curto.aposFuncao = (nome) => {
+          if (nome === 'Play') falso.travar(1000); // o vMix trava entre o Play e o corte
+        };
+        adaptador = new AdaptadorVmix(curto, FIXOS, { log: registrador });
+        await expect(
+          adaptador.colocarNoAr({ tipo: 'fixo', papel: 'contingencia' }, { tipo: 'corte' }, 0),
+        ).rejects.toBeInstanceOf(VmixSemResposta);
+        falso.travar(0);
+      });
+
+      it('input que não existe e arquivo não carregado: erro comum (não é o vMix sem resposta)', async () => {
+        const semInput = await adaptador
+          .colocarNoAr({ tipo: 'srt', input: 'SRT-que-nao-existe' }, { tipo: 'corte' }, 0)
+          .catch((e: unknown) => e);
+        const naoCarregado = await adaptador
+          .colocarNoAr({ tipo: 'carregado', chave: 'G:nunca' }, { tipo: 'corte' }, 0)
+          .catch((e: unknown) => e);
+
+        for (const erro of [semInput, naoCarregado]) {
+          expect(erro).toBeInstanceOf(Error);
+          expect(erro).not.toBeInstanceOf(VmixSemResposta);
+        }
+      });
+    });
+
     it('contingência que já está no programa: só Play, sem Cut (reenvio do executor)', async () => {
       falso.ativo = 2;
 
@@ -900,5 +1037,93 @@ describe('AdaptadorVmix', () => {
       expect(erros.join('\n')).toMatch(/RemoveInput/);
       expect(falso.inputs.find((i) => i.key === 'k-b')).toBeUndefined();
     });
+  });
+});
+
+/**
+ * Revisão final, I1, pelo caminho real: `Motor` (executor) → `AdaptadorVmix` → `ClienteVmix` → vMix falso em HTTP. Os
+ * ticks recebem a hora da grade; o adaptador espera em tempo real (timeout de 80 ms, espera de carga de 300 ms).
+ */
+describe('AdaptadorVmix com o motor: vMix fora atravessando um fixo', () => {
+  let falso: VmixHttpFalso;
+  let adaptador: AdaptadorVmix;
+  let motor: Motor;
+  let avisos: AvisosFalsos;
+  let keyDeG: string | undefined;
+  const titulo = (id: string): string => tituloCarga(`${id}:item`, `C:/videos/${id}.mp4`);
+  const doItem = (id: string): InputVmix | undefined => falso.inputs.find((i) => i.title === titulo(id));
+  /** Espera (tempo real) a pré-carga, que o motor não espera, aparecer renomeada no vMix. */
+  async function carregado(id: string): Promise<void> {
+    for (let i = 0; i < 200 && !doItem(id); i++) await new Promise((r) => setTimeout(r, 10));
+    expect(doItem(id)).toBeDefined();
+  }
+
+  beforeEach(async () => {
+    falso = new VmixHttpFalso();
+    const url = await falso.iniciar();
+    falso.inputs = [{ ...REDE_MINAS }, { ...CONTINGENCIA }, { ...TELA }];
+    falso.ativo = 1;
+    const log: Registrador = { info: () => undefined, erro: () => undefined };
+    adaptador = new AdaptadorVmix(new ClienteVmix({ url, timeoutMs: 80 }), FIXOS, {
+      esperaCargaMs: 300,
+      intervaloMs: 10,
+      log,
+    });
+    avisos = new AvisosFalsos();
+    motor = new Motor(grade([gravado('G', 45, '12:00'), gravado('H', 30, '12:45'), gravado('I', 10)]), {
+      vmix: adaptador,
+      gc: new GcFalso(),
+      avisos,
+    });
+    await motor.tick(h('11:58'));
+    await carregado('G');
+    await motor.tick(h('12:00'));
+    await motor.tick(h('12:43'));
+    await carregado('H');
+    keyDeG = doItem('G')?.key;
+    expect(falso.ativo).toBe(doItem('G')?.number);
+  });
+
+  afterEach(async () => {
+    await falso.parar();
+  });
+
+  it('vMix travado de 12:44:55 a 12:45:25: H não falha e entra às 12:45:25, na posição do relógio', async () => {
+    falso.travar(10_000);
+    for (const hora of ['12:44:55', '12:45', '12:45:05', '12:45:10', '12:45:15', '12:45:20']) await motor.tick(h(hora));
+    // Na travada nenhuma função chegou a sair: cada tick parou na leitura do estado, sem resposta.
+    expect(falso.chamadas.filter((c) => c.nome !== 'AddInput' && c.nome !== 'SetInputName').map((c) => c.nome)).toEqual([
+      'Play',
+      'Cut',
+    ]);
+    falso.travar(0);
+    falso.chamadas.length = 0;
+
+    await motor.tick(h('12:45:25'));
+
+    const hInput = doItem('H');
+    expect(falso.chamadas.map((c) => [c.nome, c.params.Input, c.params.Value])).toEqual([
+      ['SetPosition', hInput?.key, '25000'],
+      ['Play', hInput?.key, undefined],
+      ['Cut', hInput?.key, undefined],
+      ['RemoveInput', keyDeG, undefined], // G saiu do ar: descarregado no mesmo tick
+    ]);
+    expect(falso.ativo).toBe(hInput?.number);
+    expect(motor.fatos()).toEqual([]);
+    expect(motor.encerrado(h('12:46'))).toBe(false);
+    expect(motor.linha().janelas.map((j) => `${j.itemId} ${j.desfecho}`)).toEqual(['G ok', 'H ok', 'I ok']);
+    expect(avisos.avisos).toEqual([]);
+  });
+
+  it('input de H que de fato não existe (apagado do vMix): contingência, e H falha depois de 10 s como antes', async () => {
+    falso.inputs = falso.inputs.filter((i) => i.title !== titulo('H'));
+    for (let t = h('12:45'); t <= h('12:45:10'); t += 1000) await motor.tick(t);
+
+    expect(motor.fatos()).toEqual([{ tipo: 'arquivoFalhou', itemId: 'H', alvo: 'item', em: h('12:45:10') }]);
+    expect(falso.chamadas.filter((c) => c.nome === 'Cut').map((c) => c.params.Input)).toEqual([keyDeG, 'k-ct']);
+    // A grade segue: I sobe para o lugar de H (carrega e entra), em vez de a grade acabar.
+    await motor.tick(h('12:45:11'));
+    await motor.tick(h('12:45:12'));
+    expect(falso.ativo).toBe(doItem('I')?.number);
   });
 });

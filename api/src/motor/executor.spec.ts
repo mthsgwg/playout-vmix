@@ -1003,4 +1003,114 @@ describe('Executor', () => {
       expect(outro.ocorrencias).toEqual([]);
     });
   });
+
+  // Revisão final, I1: o vMix que não responde (`VmixSemResposta`) não é falha do arquivo nem do input.
+  describe('vMix sem resposta', () => {
+    it('corte para arquivo carregado: não conta para os 10 s, sem camada de segurança; entra na posição do relógio quando o vMix volta', async () => {
+      const { vmix, fatos, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
+      await aplicar('09:58'); // pré-carga de A, antes da travada
+      await esvaziar();
+      vmix.semRespostaEntre(h('09:59:55'), h('10:00:25'));
+      for (const hora of ['10:00', '10:00:01', '10:00:10', '10:00:11', '10:00:20', '10:00:25', '10:00:26']) {
+        await aplicar(hora);
+      }
+      expect(noAr(vmix.chamadas)).toEqual([
+        '10:00:00 noAr carregado:A:item corte pos:0',
+        '10:00:01 noAr carregado:A:item corte pos:0',
+        '10:00:10 noAr carregado:A:item corte pos:10000',
+        '10:00:11 noAr carregado:A:item corte pos:11000',
+        '10:00:20 noAr carregado:A:item corte pos:20000',
+        '10:00:25 noAr carregado:A:item corte pos:25000',
+      ]);
+      expect(fatos).toEqual([]);
+      expect(ocorrencias).toEqual([]);
+    });
+
+    it('pré-carga: descartada sem virar fato e disparada de novo no tick seguinte', async () => {
+      const { vmix, fatos, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
+      vmix.semRespostaEntre(h('09:58'), h('09:58:30'));
+      for (const hora of ['09:58', '09:58:10', '09:58:30', '09:58:31', '10:00']) {
+        await aplicar(hora);
+        await esvaziar();
+      }
+      expect(cargasDe(vmix.chamadas, 'A:item')).toEqual([
+        '09:58:00 carregar A:item C:/videos/A.mp4',
+        '09:58:10 carregar A:item C:/videos/A.mp4',
+        '09:58:30 carregar A:item C:/videos/A.mp4',
+      ]);
+      expect(fatos).toEqual([]);
+      expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
+    });
+
+    it('carga do segmento atual: sem fato, sem corte nem camada de segurança; carrega e corta quando o vMix volta', async () => {
+      const { vmix, fatos, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
+      vmix.semRespostaEntre(h('10:05'), h('10:05:30'));
+      for (const hora of ['10:05', '10:05:15', '10:05:30']) await aplicar(hora);
+      expect(cargasDe(vmix.chamadas, 'A:item')).toEqual([
+        '10:05:00 carregar A:item C:/videos/A.mp4',
+        '10:05:15 carregar A:item C:/videos/A.mp4',
+        '10:05:30 carregar A:item C:/videos/A.mp4',
+      ]);
+      expect(noAr(vmix.chamadas)).toEqual(['10:05:30 noAr carregado:A:item corte pos:330000']);
+      expect(fatos).toEqual([]);
+      expect(ocorrencias).toEqual([]);
+    });
+
+    it('a regra "quase no fim" vale quando o vMix volta: contingência, sem fato', async () => {
+      const { vmix, fatos, ocorrencias, aplicar } = montar(grade([gravado('A', 1, '10:00')]), { realimentar: false });
+      await aplicar('09:58');
+      await esvaziar();
+      vmix.semRespostaEntre(h('09:59:55'), h('10:00:40'));
+      for (const hora of ['10:00', '10:00:20', '10:00:40', '10:00:41']) await aplicar(hora);
+      expect(noAr(vmix.chamadas)).toEqual([
+        '10:00:00 noAr carregado:A:item corte pos:0',
+        '10:00:20 noAr carregado:A:item corte pos:20000',
+        '10:00:40 noAr fixo:contingencia corte pos:0',
+      ]);
+      expect(fatos).toEqual([]);
+      expect(ocorrencias).toEqual([]);
+    });
+
+    it('fonte fixa: sem tela de segurança e sem ocorrência; tentada de novo no tick seguinte', async () => {
+      const { vmix, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]));
+      await aplicar('10:00');
+      vmix.semRespostaEntre(h('10:30'), h('10:30:01'));
+      await aplicar('10:30');
+      await aplicar('10:30:01');
+      expect(noAr(vmix.chamadas)).toEqual([
+        '10:00:00 noAr carregado:A:item corte pos:0',
+        '10:30:00 noAr fixo:redeMinas corte pos:0',
+        '10:30:01 noAr fixo:redeMinas corte pos:0',
+      ]);
+      expect(ocorrencias).toEqual([]);
+    });
+
+    it('live: sem contingência e sem liveFalhou; entra quando o vMix volta', async () => {
+      const { vmix, ocorrencias, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+        iniciais: [sinal('SRT-1', true, '09:59')],
+      });
+      vmix.semRespostaEntre(h('10:00'), h('10:00:05'));
+      await aplicar('10:00');
+      await aplicar('10:00:05');
+      expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr srt:SRT-1 corte pos:0', '10:00:05 noAr srt:SRT-1 corte pos:0']);
+      expect(ocorrencias).toEqual([]);
+    });
+
+    it('arquivo que o vMix recusa de verdade (erro comum) segue virando fato depois de 10 s, mesmo depois de uma travada', async () => {
+      const { vmix, fatos, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
+      await aplicar('09:58');
+      await esvaziar();
+      vmix.semRespostaEntre(h('09:59:55'), h('10:00:05'));
+      vmix.falharNoAr('carregado:A:item');
+      for (const hora of ['10:00', '10:00:05', '10:00:14', '10:00:15']) await aplicar(hora);
+      expect(noAr(vmix.chamadas)).toEqual([
+        '10:00:00 noAr carregado:A:item corte pos:0',
+        '10:00:05 noAr carregado:A:item corte pos:5000',
+        '10:00:05 noAr fixo:contingencia corte pos:0',
+        '10:00:14 noAr carregado:A:item corte pos:14000',
+        '10:00:15 noAr carregado:A:item corte pos:15000',
+      ]);
+      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:00:15') }]);
+    });
+  });
 });
