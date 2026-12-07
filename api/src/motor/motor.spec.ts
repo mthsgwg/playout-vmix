@@ -207,6 +207,34 @@ describe('Motor', () => {
     expect(sem.motor.encerrado(h('11:00'))).toBe(true);
   });
 
+  it('encerrado: só a tela de segurança no ar (Rede Minas falha) não encerra; a nova tentativa que entra encerra', async () => {
+    const { vmix, motor, tick } = montar(grade([gravado('A', 30, '10:00')]));
+    vmix.falharNoAr('fixo:redeMinas');
+    await tick(h('10:00'));
+    await tick(h('10:30'));
+    // A tela entrou no lugar da Rede Minas: a fonte pedida conta como aplicada, mas o ar ainda não está seguro.
+    expect(noAr(vmix.chamadas).slice(-2)).toEqual([
+      '10:30:00 noAr fixo:redeMinas corte pos:0',
+      '10:30:00 noAr fixo:telaSeguranca corte pos:0',
+    ]);
+    expect(motor.encerrado(h('10:30'))).toBe(false);
+
+    // O executor tenta a Rede Minas de novo a cada 30 s com a tela no ar; falhando, o runtime segue ticando.
+    await tick(h('10:30:30'));
+    expect(noAr(vmix.chamadas).slice(-1)).toEqual(['10:30:30 noAr fixo:redeMinas corte pos:0']);
+    expect(motor.encerrado(h('10:30:30'))).toBe(false);
+    expect(motor.encerrado(h('10:59:00'))).toBe(false); // fim + 29 min
+    expect(motor.encerrado(h('11:00'))).toBe(true); // fim + 30 min: desiste
+
+    // A Rede Minas volta antes disso: a próxima tentativa a põe no ar e só então o motor encerra.
+    vmix.normalizarNoAr('fixo:redeMinas');
+    await tick(h('10:30:45'));
+    expect(motor.encerrado(h('10:30:45'))).toBe(false); // ainda não passaram os 30 s da última tentativa
+    await tick(h('10:31'));
+    expect(noAr(vmix.chamadas).slice(-1)).toEqual(['10:31:00 noAr fixo:redeMinas corte pos:0']);
+    expect(motor.encerrado(h('10:31'))).toBe(true);
+  });
+
   it('encerrado acompanha os fatos: o fim é o da linha atual (live encerrada antes do limite)', async () => {
     const { motor, tick } = montar(grade([live('L', 'SRT-1', '10:00', '12:00')]));
     motor.observarSinal('SRT-1', true, h('09:59'));

@@ -115,6 +115,14 @@ export class Executor {
   }
 
   /**
+   * A Rede Minas é o que o executor colocou no ar por último com sucesso. Diferente de `fonteAplicada`: com a
+   * Rede Minas falhando e só a tela de segurança no ar, a fonte pedida conta como aplicada, mas isto é `false`.
+   */
+  get redeMinasNoAr(): boolean {
+    return this.noAr?.tipo === 'fixo' && this.noAr.papel === 'redeMinas';
+  }
+
+  /**
    * Volta a seguir o relógio: sai do manual e esquece o que sabia do vMix (`redefinir`), de modo que o próximo
    * `aplicar` coloque no ar o que o plano pede agora, inclusive a Rede Minas fora da grade.
    */

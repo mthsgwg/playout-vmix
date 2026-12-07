@@ -97,13 +97,14 @@ export class Motor {
 
   /**
    * A grade terminou e o ar já está seguro: passou o fim da linha atual (que segue os fatos, então uma live que
-   * acabou mais cedo encerra antes) e a Rede Minas é a fonte aplicada. Se ela não conseguiu entrar, o motor
-   * desiste `FIM_SEM_REDE_MINAS_MS` depois do fim para o runtime não ficar tentando para sempre.
+   * acabou mais cedo encerra antes) e a Rede Minas está de fato no ar (não só a tela de segurança, que o executor
+   * põe no lugar dela quando ela falha e de onde tenta de novo a cada 30 s). Se ela não entrar, o motor desiste
+   * `FIM_SEM_REDE_MINAS_MS` depois do fim para o runtime não ficar tentando para sempre.
    */
   encerrado(agora: Instante): boolean {
     const fimDaGrade = Math.max(...this.linha().janelas.map((janela) => janela.fim));
     if (agora < fimDaGrade) return false;
-    return this.executor.fonteAplicada === 'fixo:redeMinas' || agora >= fimDaGrade + FIM_SEM_REDE_MINAS_MS;
+    return this.executor.redeMinasNoAr || agora >= fimDaGrade + FIM_SEM_REDE_MINAS_MS;
   }
 
   /** Linha do tempo com os fatos até aqui; recalculada só quando há fato novo. */
