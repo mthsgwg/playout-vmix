@@ -31,3 +31,12 @@ export const registradorMudo: Registrador = {
   info: () => undefined,
   erro: () => undefined,
 };
+
+/** Escreve no log sem nunca lançar: um log que falha (disco cheio) não pode derrubar quem só queria registrar. */
+export function escreverNoLog(log: Registrador, nivel: 'info' | 'erro', msg: string): void {
+  try {
+    log[nivel](msg);
+  } catch {
+    // Não há para onde reportar a falha do próprio log.
+  }
+}

@@ -1,4 +1,4 @@
-import { registradorConsole, registradorMudo } from './registrador';
+import { escreverNoLog, registradorConsole, registradorMudo } from './registrador';
 
 describe('registrador', () => {
   beforeEach(() => {
@@ -44,5 +44,18 @@ describe('registrador', () => {
 
     expect(log).not.toHaveBeenCalled();
     expect(erro).not.toHaveBeenCalled();
+  });
+
+  it('escreverNoLog: manda a mensagem para o nível pedido e engole a falha do próprio log', () => {
+    const info = jest.fn();
+    const erro = jest.fn(() => {
+      throw new Error('disco cheio');
+    });
+
+    escreverNoLog({ info, erro }, 'info', 'a');
+    expect(() => escreverNoLog({ info, erro }, 'erro', 'b')).not.toThrow();
+
+    expect(info).toHaveBeenCalledWith('a');
+    expect(erro).toHaveBeenCalledWith('b');
   });
 });
