@@ -3,7 +3,7 @@ import { Executor, Ocorrencia } from './executor';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
 import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
-import { GcFalso, VmixFalso } from './testes/portas-falsas';
+import { GcFalso, VmixFalso, esvaziar, terminou } from './testes/portas-falsas';
 import { h } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
@@ -38,6 +38,29 @@ function montar(g: GradeDoDia, { iniciais = [] as Fato[], realimentar = true, gc
 }
 
 const noAr = (chamadas: string[]) => chamadas.filter((c) => c.includes(' noAr '));
+const cargasDe = (chamadas: string[], chave: string) => chamadas.filter((c) => c.includes(` carregar ${chave} `));
+
+/**
+ * Relógio virtual para chamadas retidas (`gc.segurar()`): cada chamada leva 1 s. A cada segundo, toda chamada em
+ * curso termina (de trás para frente, para a ordem das ocorrências não depender da ordem em que terminam). Devolve,
+ * segundo a segundo, as chamadas que estavam em curso; o número de entradas é quanto `emAndamento` levou.
+ */
+async function emSegundos(gc: GcFalso, emAndamento: Promise<unknown>): Promise<string[]> {
+  let fim = false;
+  emAndamento.then(() => {
+    fim = true;
+  });
+  const segundos: string[] = [];
+  await esvaziar();
+  while (!fim) {
+    const emCurso = [...gc.retidas];
+    if (emCurso.length === 0) throw new Error('aplicar parado sem chamada em curso');
+    segundos.push(emCurso.map((r) => r.chamada).join(' | '));
+    for (const retida of emCurso.reverse()) retida.resolver();
+    await esvaziar();
+  }
+  return segundos;
+}
 
 describe('Executor', () => {
   it('entrada natural: transição do segmento e posição 0', async () => {
@@ -87,20 +110,23 @@ describe('Executor', () => {
   });
 
   it('falha ao carregar vira um fato só (foco de revisão 4)', async () => {
-    // Sem realimentar: a linha continua pedindo A, então quem não repete é o executor.
+    // Sem realimentar: a linha continua pedindo A, então quem não repete é o executor. A pré-carga não é esperada: a
+    // falha vira fato no tick seguinte, com a hora dele.
     const { vmix, fatos, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
     vmix.falharCarregar('C:/videos/A.mp4');
     await aplicar('09:58');
     await aplicar('09:58:01');
-    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('09:58') }]);
+    await aplicar('09:58:02');
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('09:58:01') }]);
     expect(vmix.chamadas.filter((c) => c.includes(' carregar '))).toEqual(['09:58:00 carregar A:item C:/videos/A.mp4']);
   });
 
   it('reserva que falha ao carregar vira fato com alvo reserva', async () => {
     const { vmix, fatos, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('RB', 40) })]));
     vmix.falharCarregar('C:/videos/RB.mp4');
-    await aplicar('10:03');
-    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'L', alvo: 'reserva', em: h('10:03') }]);
+    await aplicar('10:03'); // pré-carga: a falha vira fato no tick seguinte
+    await aplicar('10:03:01');
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'L', alvo: 'reserva', em: h('10:03:01') }]);
   });
 
   it('contingência que falha vai para a tela de segurança', async () => {
@@ -707,6 +733,229 @@ describe('Executor', () => {
       executor.assumirManual();
       executor.redefinir();
       expect(executor.manual).toBe(true);
+    });
+  });
+
+  describe('chamadas lentas não seguram o corte (pré-cargas e GCs)', () => {
+    it('pré-carga lenta não segura o corte do tick seguinte', async () => {
+      // A 10:00–10:30, C 10:30–10:31, B 10:31–11:01. Às 10:29 a pré-carga de B fica pendurada (no vMix real, um
+      // arquivo que não abre segura `carregar` até ~32 s); às 10:30 vence o fim de A e o corte para C não espera B.
+      const { vmix, aplicar } = montar(grade([gravado('A', 30, '10:00'), gravado('C', 1), gravado('B', 30)]));
+      vmix.segurar('carregar B:item');
+      for (const hora of ['09:58', '10:00', '10:28']) await aplicar(hora);
+      expect(await terminou(aplicar('10:29'))).toBe(true);
+      expect(await terminou(aplicar('10:30'))).toBe(true);
+      expect(noAr(vmix.chamadas)).toEqual([
+        '10:00:00 noAr carregado:A:item corte pos:0',
+        '10:30:00 noAr carregado:C:item corte pos:0',
+      ]);
+      expect(vmix.retidas.map((r) => r.chamada)).toEqual(['carregar B:item C:/videos/B.mp4']);
+
+      // B termina bem depois e fica carregado: o corte das 10:31 não carrega de novo.
+      vmix.retida('carregar B:item').resolver();
+      await esvaziar();
+      await aplicar('10:31');
+      expect(cargasDe(vmix.chamadas, 'B:item')).toEqual(['10:29:00 carregar B:item C:/videos/B.mp4']);
+      expect(noAr(vmix.chamadas).slice(-1)).toEqual(['10:31:00 noAr carregado:B:item corte pos:0']);
+    });
+
+    it('falha de pré-carga vira fato no tick seguinte, uma vez', async () => {
+      // Sem realimentar: a linha continua pedindo A, então quem não repete é o executor.
+      const { vmix, fatos, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
+      vmix.segurar('carregar A:item');
+      const primeiro = aplicar('09:58');
+      expect(await terminou(primeiro)).toBe(true);
+      expect(await primeiro).toEqual({ fatos: [], ocorrencias: [] });
+      vmix.retida('carregar A:item').rejeitar();
+      await esvaziar();
+      expect(fatos).toEqual([]);
+
+      // O fato sai no tick que drena a falha, com a hora dele.
+      expect((await aplicar('09:58:05')).fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('09:58:05') }]);
+      for (const hora of ['09:58:06', '09:59', '10:00']) await aplicar(hora);
+      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('09:58:05') }]);
+      expect(cargasDe(vmix.chamadas, 'A:item')).toEqual(['09:58:00 carregar A:item C:/videos/A.mp4']);
+      expect(noAr(vmix.chamadas)).toEqual([]);
+
+      // A falha que chega no meio de um `aplicar` (aqui, durante o corte para Y) não é disparada de novo nele e vira
+      // fato no seguinte. X 09:30–10:00, Y 10:00–10:01, Z a partir de 10:01 (pré-carga desde 09:59).
+      const meio = montar(grade([gravado('X', 30, '09:30'), gravado('Y', 1), gravado('Z', 30)]));
+      meio.vmix.segurar('carregar Z:item');
+      await meio.aplicar('09:59');
+      meio.vmix.segurar('noAr carregado:Y:item');
+      const corte = meio.aplicar('10:00');
+      expect(await terminou(corte)).toBe(false);
+      meio.vmix.retida('carregar Z:item').rejeitar();
+      await esvaziar();
+      meio.vmix.retida('noAr carregado:Y:item').resolver();
+      expect((await corte).fatos).toEqual([]);
+      expect((await meio.aplicar('10:00:01')).fatos).toEqual([
+        { tipo: 'arquivoFalhou', itemId: 'Z', alvo: 'item', em: h('10:00:01') },
+      ]);
+      expect(cargasDe(meio.vmix.chamadas, 'Z:item')).toEqual(['09:59:00 carregar Z:item C:/videos/Z.mp4']);
+    });
+
+    it('segmento atual em carga: espera a mesma promessa, uma só chamada carregar', async () => {
+      const { vmix, aplicar } = montar(grade([gravado('A', 30, '10:00'), gravado('B', 30)]));
+      vmix.segurar('carregar B:item');
+      await aplicar('10:00');
+      expect(await terminou(aplicar('10:28'))).toBe(true); // dispara a pré-carga de B, sem esperar
+
+      // 10:30: B é o segmento atual e ainda está carregando. O corte precisa do arquivo: espera essa mesma carga.
+      const corte = aplicar('10:30');
+      expect(await terminou(corte)).toBe(false);
+      expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
+      vmix.retida('carregar B:item').resolver();
+      await corte;
+      expect(noAr(vmix.chamadas)).toEqual([
+        '10:00:00 noAr carregado:A:item corte pos:0',
+        '10:30:00 noAr carregado:B:item corte pos:0',
+      ]);
+      expect(cargasDe(vmix.chamadas, 'B:item')).toEqual(['10:28:00 carregar B:item C:/videos/B.mp4']);
+
+      // Se essa carga falha, o fato sai no próprio tick do corte (uma vez), e não há corte para B.
+      const falha = montar(grade([gravado('A', 30, '10:00'), gravado('B', 30)]), { realimentar: false });
+      falha.vmix.segurar('carregar B:item');
+      for (const hora of ['10:00', '10:28']) await falha.aplicar(hora);
+      const corteFalho = falha.aplicar('10:30');
+      expect(await terminou(corteFalho)).toBe(false);
+      falha.vmix.retida('carregar B:item').rejeitar();
+      expect((await corteFalho).fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'B', alvo: 'item', em: h('10:30') }]);
+      await falha.aplicar('10:30:01');
+      expect(falha.fatos).toHaveLength(1);
+      expect(cargasDe(falha.vmix.chamadas, 'B:item')).toEqual(['10:28:00 carregar B:item C:/videos/B.mp4']);
+      expect(noAr(falha.vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
+    });
+
+    it('sobras: chave em andamento não é descarregada', async () => {
+      // A reserva de L (no ar a partir de 10:05) começa a carregar às 10:03; às 10:04 a live chega e a reserva deixa
+      // de ser necessária enquanto ainda carrega.
+      const { vmix, fatos, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('RB', 40) })]));
+      vmix.segurar('carregar L:reserva');
+      expect(await terminou(aplicar('10:03'))).toBe(true);
+      fatos.push(sinal('SRT-1', true, '10:04'));
+      await aplicar('10:04');
+      await aplicar('10:04:01');
+      expect(noAr(vmix.chamadas).slice(-1)).toEqual(['10:04:00 noAr srt:SRT-1 corte pos:0']);
+      expect(vmix.chamadas.filter((c) => c.includes(' descarregar '))).toEqual([]);
+
+      // A carga termina depois e não é mais necessária: o tick seguinte a descarrega pelo caminho normal.
+      vmix.retida('carregar L:reserva').resolver();
+      await esvaziar();
+      await aplicar('10:04:02');
+      await aplicar('10:04:03');
+      expect(vmix.chamadas.filter((c) => c.includes(' descarregar '))).toEqual(['10:04:02 descarregar L:reserva']);
+    });
+
+    it('redefinir ignora carga da época anterior', async () => {
+      // A carga de A, disparada antes de `redefinir`, termina depois dele: A não conta como carregado e o próximo
+      // `aplicar` chama `carregar` de novo (o adaptador adota o input que ficou no vMix).
+      const ok = montar(grade([gravado('A', 30, '10:00')]));
+      ok.vmix.segurar('carregar A:item');
+      expect(await terminou(ok.aplicar('09:58'))).toBe(true);
+      ok.executor.redefinir();
+      ok.vmix.retida('carregar A:item').resolver();
+      await esvaziar();
+      expect(await terminou(ok.aplicar('09:58:01'))).toBe(true);
+      expect(cargasDe(ok.vmix.chamadas, 'A:item')).toEqual([
+        '09:58:00 carregar A:item C:/videos/A.mp4',
+        '09:58:01 carregar A:item C:/videos/A.mp4',
+      ]);
+      ok.vmix.retida('carregar A:item').resolver();
+      await esvaziar();
+      await ok.aplicar('10:00');
+      expect(cargasDe(ok.vmix.chamadas, 'A:item')).toHaveLength(2);
+      expect(noAr(ok.vmix.chamadas).slice(-1)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
+
+      // O equivalente para a falha: nenhum fato; a nova época carrega de novo.
+      const falha = montar(grade([gravado('A', 30, '10:00')]));
+      falha.vmix.segurar('carregar A:item');
+      expect(await terminou(falha.aplicar('09:58'))).toBe(true);
+      falha.executor.redefinir();
+      falha.vmix.retida('carregar A:item').rejeitar();
+      await esvaziar();
+      await falha.aplicar('09:58:01');
+      falha.vmix.retida('carregar A:item').resolver();
+      await esvaziar();
+      await falha.aplicar('10:00');
+      expect(falha.fatos).toEqual([]);
+      expect(noAr(falha.vmix.chamadas).slice(-1)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
+
+      // Também a falha que terminou antes de `redefinir` mas ainda não tinha sido drenada.
+      const antes = montar(grade([gravado('A', 30, '10:00')]));
+      antes.vmix.segurar('carregar A:item');
+      expect(await terminou(antes.aplicar('09:58'))).toBe(true);
+      antes.vmix.retida('carregar A:item').rejeitar();
+      await esvaziar();
+      antes.executor.redefinir();
+      expect(await terminou(antes.aplicar('09:58:01'))).toBe(true);
+      expect(antes.fatos).toEqual([]);
+      expect(cargasDe(antes.vmix.chamadas, 'A:item')).toHaveLength(2);
+
+      // `redefinir` enquanto o corte espera a carga do segmento atual: esse `aplicar` para depois da fase (o que ele
+      // sabia do vMix não vale mais) e o seguinte recarrega e corta, sem fato.
+      const meio = montar(grade([G]));
+      meio.vmix.segurar('carregar G:item');
+      const emAndamento = meio.aplicar('12:10');
+      expect(await terminou(emAndamento)).toBe(false);
+      meio.executor.redefinir();
+      meio.vmix.retida('carregar G:item').rejeitar();
+      expect(await emAndamento).toEqual({ fatos: [], ocorrencias: [] });
+      expect(noAr(meio.vmix.chamadas)).toEqual([]);
+      const seguinte = meio.aplicar('12:10:01');
+      await esvaziar();
+      meio.vmix.retida('carregar G:item').resolver();
+      await seguinte;
+      expect(cargasDe(meio.vmix.chamadas, 'G:item')).toHaveLength(2);
+      expect(noAr(meio.vmix.chamadas)).toEqual(['12:10:01 noAr carregado:G:item corte pos:601000']);
+      expect(meio.fatos).toEqual([]);
+    });
+
+    it('GCs: saídas em paralelo, depois entradas em paralelo', async () => {
+      // s1–s3 ficam 10 s no ar; e1–e3 entram quando eles saem. Cada chamada ao NTV-GC leva 1 s (relógio virtual).
+      const acao = (gcPadraoId: string, deslocamentoMs: number) => ({
+        gcPadraoId,
+        referencia: 'inicio' as const,
+        deslocamentoMs,
+        duracaoMs: 10_000,
+      });
+      const gcs = [acao('s1', 0), acao('s2', 0), acao('s3', 0), acao('e1', 10_000), acao('e2', 10_000), acao('e3', 10_000)];
+      const g = grade([gravado('A', 30, '10:00', { gcs })]);
+      const { gc, ocorrencias, aplicar } = montar(g);
+      await aplicar('10:00');
+      expect(gc.chamadas).toEqual(['10:00:00 gc entrar s1', '10:00:00 gc entrar s2', '10:00:00 gc entrar s3']);
+
+      // 3 saídas e 3 entradas: cerca de 2 s, não 6.
+      gc.segurar();
+      for (const id of ['s2', 's3', 'e1', 'e3']) gc.falharGc(id);
+      expect(await emSegundos(gc, aplicar('10:00:10'))).toEqual([
+        'gc sair s1 | gc sair s2 | gc sair s3',
+        'gc entrar e1 | gc entrar e2 | gc entrar e3',
+      ]);
+      // Ocorrências na ordem dos ids, não na ordem em que as chamadas terminaram (de trás para frente).
+      expect(ocorrencias).toEqual([
+        { tipo: 'gcPreso', gcPadraoId: 's2', em: h('10:00:10') },
+        { tipo: 'gcPreso', gcPadraoId: 's3', em: h('10:00:10') },
+        { tipo: 'gcFalhou', gcPadraoId: 'e1', itemId: 'A', em: h('10:00:10') },
+        { tipo: 'gcFalhou', gcPadraoId: 'e3', itemId: 'A', em: h('10:00:10') },
+      ]);
+
+      // As saídas terminam antes da primeira entrada começar: com uma saída ainda em curso, nenhuma entrada.
+      const outro = montar(g);
+      await outro.aplicar('10:00');
+      outro.gc.segurar();
+      const emAndamento = outro.aplicar('10:00:10');
+      await esvaziar();
+      outro.gc.retida('sair s3').resolver();
+      outro.gc.retida('sair s1').resolver();
+      await esvaziar();
+      expect(outro.gc.retidas.map((r) => r.chamada)).toEqual(['gc sair s2']);
+      outro.gc.retida('sair s2').resolver();
+      await esvaziar();
+      expect(outro.gc.retidas.map((r) => r.chamada)).toEqual(['gc entrar e1', 'gc entrar e2', 'gc entrar e3']);
+      for (const id of ['e1', 'e2', 'e3']) outro.gc.retida(`entrar ${id}`).resolver();
+      await emAndamento;
+      expect(outro.ocorrencias).toEqual([]);
     });
   });
 });

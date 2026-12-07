@@ -15,22 +15,88 @@ function descreverTransicao(transicao: Transicao): string {
   }
 }
 
-/** Base das portas falsas: relógio controlado pelo teste, registro das chamadas e atraso opcional. */
+/** Chamada retida por `segurar`: não termina até o teste chamar `resolver()` ou `rejeitar()`. */
+export interface Retida {
+  /** A chamada como em `chamadas`, sem a hora (ex.: `'carregar B:item C:/videos/B.mp4'`, `'gc sair gc1'`). */
+  readonly chamada: string;
+  /** Termina a chamada como a porta a terminaria (ainda lança se a porta foi mandada falhar nela). */
+  resolver(): void;
+  /** Termina a chamada com erro. */
+  rejeitar(): void;
+}
+
+/**
+ * Deixa rodar tudo o que já pode rodar (promessas resolvidas e o que elas encadeiam), sem tempo real: o
+ * `setImmediate` só roda com a fila de microtarefas vazia. Num teste, marca "o tempo passou" entre dois ticks.
+ */
+export function esvaziar(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/** Se a promessa termina só com o que já pode rodar, sem o teste soltar nenhuma chamada retida. */
+export async function terminou(promessa: Promise<unknown>): Promise<boolean> {
+  let fim = false;
+  const marcar = () => {
+    fim = true;
+  };
+  promessa.then(marcar, marcar);
+  await esvaziar();
+  return fim;
+}
+
+/** Base das portas falsas: relógio controlado pelo teste, registro das chamadas, atraso e chamadas retidas. */
 abstract class PortaFalsa {
   agora: Instante = 0;
   readonly chamadas: string[] = [];
+  /** Chamadas retidas (`segurar`) ainda não terminadas, na ordem em que começaram. */
+  readonly retidas: Retida[] = [];
   private atrasoMs = 0;
+  private readonly prefixosRetidos: string[] = [];
 
   /** Cada chamada passa a demorar `ms` (tempo real) antes de terminar. */
   atraso(ms: number): void {
     this.atrasoMs = ms;
   }
 
-  /** Registra `'HH:MM:SS <chamada>'`, espera o atraso e só então lança, se `falhar`. */
+  /**
+   * Daqui em diante, cada chamada que começa com `prefixo` (`''`: todas; `'carregar X'` não pega `'descarregar X'`)
+   * fica em `retidas`, sem terminar, até o teste chamar `resolver()` ou `rejeitar()` nela: uma demora controlada
+   * pelo teste, sem tempo real.
+   */
+  segurar(prefixo = ''): void {
+    this.prefixosRetidos.push(prefixo);
+  }
+
+  /** A única chamada retida cujo texto contém `trecho`. */
+  retida(trecho: string): Retida {
+    const achadas = this.retidas.filter((r) => r.chamada.includes(trecho));
+    if (achadas.length !== 1) throw new Error(`${achadas.length} chamadas retidas com "${trecho}"`);
+    return achadas[0];
+  }
+
+  /** Registra `'HH:MM:SS <chamada>'`, espera o atraso e a retenção e só então lança, se `falhar`. */
   protected async registrar(chamada: string, falhar: boolean): Promise<void> {
     this.chamadas.push(`${hms(this.agora)} ${chamada}`);
     if (this.atrasoMs > 0) await new Promise((resolve) => setTimeout(resolve, this.atrasoMs));
+    if (this.prefixosRetidos.some((prefixo) => chamada.startsWith(prefixo))) await this.reter(chamada);
     if (falhar) throw new Error(`falha simulada: ${chamada}`);
+  }
+
+  private reter(chamada: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const terminar = (fim: () => void) => () => {
+        const indice = this.retidas.indexOf(retida);
+        if (indice < 0) throw new Error(`chamada retida já terminada: ${chamada}`);
+        this.retidas.splice(indice, 1);
+        fim();
+      };
+      const retida: Retida = {
+        chamada,
+        resolver: terminar(() => resolve()),
+        rejeitar: terminar(() => reject(new Error(`falha simulada: ${chamada}`))),
+      };
+      this.retidas.push(retida);
+    });
   }
 }
 

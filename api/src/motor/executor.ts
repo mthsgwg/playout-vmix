@@ -66,7 +66,8 @@ export function rotulo(fonte: Fonte): string {
 
 /**
  * Aplica nas portas a diferença entre o estado desejado e o que já aplicou. Nunca deixa escapar erro de porta:
- * cada falha vira um fato (arquivo) ou uma ocorrência (o resto), devolvidos em `aplicar`.
+ * cada falha vira um fato (arquivo) ou uma ocorrência (o resto), devolvidos em `aplicar` (a falha de uma pré-carga,
+ * que não é esperada, no `aplicar` seguinte).
  */
 export class Executor {
   private _manual = false;
@@ -88,8 +89,18 @@ export class Executor {
   private arquivoEmFalha: { chave: string; desde: Instante } | null = null;
   /** O que o executor colocou no ar por último com sucesso (inclui contingência e tela de segurança). */
   private noAr: FonteVmix | null = null;
+  /** Chaves carregadas com sucesso nesta época (nunca as em andamento: as duas coleções são disjuntas). */
   private readonly carregadas = new Set<string>();
   private readonly cargasFalhas = new Set<string>();
+  /**
+   * Época do que o executor sabe do vMix: `redefinir` começa outra, e o que uma carga de época anterior concluir é
+   * ignorado (não entra em `carregadas` nem vira fato).
+   */
+  private epoca = 0;
+  /** Cargas desta época disparadas e não terminadas: chave → promessa que termina (nunca rejeita) com a carga. */
+  private readonly emAndamento = new Map<string, Promise<void>>();
+  /** Cargas desta época que falharam e ainda não viraram fato: o próximo `aplicar` as drena no começo. */
+  private readonly falhasADrenar = new Set<string>();
   private readonly gcsNoAr = new Set<string>();
   private readonly gcsFalhos = new Set<string>();
   /** GCs cuja saída falhou → instante da última tentativa (`gcPreso` sai uma vez por sequência de falhas). */
@@ -144,8 +155,14 @@ export class Executor {
    * `entrar` os desejados, e pede só `parar` ou só `iniciar` da gravação (as portas são idempotentes).
    *
    * O que já virou fato (`cargasFalhas`) fica: o arquivo que falhou continua falho, e a linha do tempo já o sabe.
+   * Começa uma nova época: cargas ainda em andamento (ou falhas ainda não drenadas) são esquecidas. O input que uma
+   * delas deixar no vMix é `PO·`: se o motor precisar dele, a nova época o adota (`carregar` é idempotente); se não,
+   * a varredura de órfãos o remove. Um `aplicar` em curso para na próxima fase.
    */
   redefinir(): void {
+    this.epoca++;
+    this.emAndamento.clear();
+    this.falhasADrenar.clear();
     this.aplicada = null;
     this.forcarReentrada = true;
     this.noAr = null;
@@ -165,24 +182,37 @@ export class Executor {
   async aplicar(desejado: EstadoDesejado, agora: Instante): Promise<ResultadoAplicacao> {
     const resultado: ResultadoAplicacao = { fatos: [], ocorrencias: [] };
     if (this._manual) return resultado;
+    const epoca = this.epoca;
+    // Para entre as fases se `assumirManual()` ou `redefinir()` chegou durante um `await` (o vMix pode demorar).
+    const interrompido = () => this._manual || this.epoca !== epoca;
 
-    // O corte vem logo depois do arquivo que ele usa: nenhuma outra chamada (carga, GC) o atrasa. Cada fase é um
-    // `await` (o vMix pode demorar): se `assumirManual()` chegar no meio, as fases seguintes não rodam.
+    // O corte vem logo depois do arquivo que ele usa, e nada mais o atrasa: o tick só espera a carga do segmento
+    // atual; as pré-cargas e os GCs vêm depois, e as pré-cargas nem são esperadas.
+    this.drenarFalhas(agora, resultado);
     await this.carregarArquivoDoSegmento(desejado.segmento, agora, resultado);
-    if (this._manual) return resultado;
+    if (interrompido()) return resultado;
     await this.aplicarFonte(desejado.segmento, desejado.inputsSemSinal, agora, resultado);
-    if (this._manual) return resultado;
-    await this.preCarregar(desejado.preCarregar, agora, resultado);
-    if (this._manual) return resultado;
+    if (interrompido()) return resultado;
+    this.preCarregar(desejado.preCarregar);
     await this.descarregarSobras(desejado.preCarregar);
-    if (this._manual) return resultado;
+    if (interrompido()) return resultado;
     await this.aplicarGcs(desejado, agora, resultado);
-    if (this._manual) return resultado;
+    if (interrompido()) return resultado;
     await this.aplicarGravacao(desejado.gravacaoId, agora, resultado);
     return resultado;
   }
 
-  /** Só o arquivo (gravado ou reserva) do segmento atual, se ainda não carregado nem falho. */
+  /** As pré-cargas que falharam desde o último `aplicar` viram fato agora, uma vez (e nunca são tentadas de novo). */
+  private drenarFalhas(agora: Instante, resultado: ResultadoAplicacao): void {
+    for (const chave of this.falhasADrenar) this.darComoFalho(chave, agora, resultado);
+    this.falhasADrenar.clear();
+  }
+
+  /**
+   * Só o arquivo (gravado ou reserva) do segmento atual, se ainda não carregado nem falho; o corte precisa dele, então
+   * é esperado. Se já está em andamento (disparado como pré-carga), espera essa mesma carga, sem disparar outra. A
+   * falha vira fato neste tick.
+   */
   private async carregarArquivoDoSegmento(
     segmento: Segmento,
     agora: Instante,
@@ -190,20 +220,45 @@ export class Executor {
   ): Promise<void> {
     const fonte = segmento.fonte;
     if (!ehArquivo(fonte)) return;
-    await this.preCarregar([{ chave: chaveDoArquivo(fonte), caminho: fonte.caminho }], agora, resultado);
+    const chave = chaveDoArquivo(fonte);
+    if (this.carregadas.has(chave) || this.cargasFalhas.has(chave)) return;
+    // `falhasADrenar` acabou de ser drenado: o que estiver nele depois do `await` é a falha desta carga.
+    await (this.emAndamento.get(chave) ?? this.disparar(chave, fonte.caminho));
+    if (this.falhasADrenar.delete(chave)) this.darComoFalho(chave, agora, resultado);
   }
 
-  /** Carrega o que falta; uma chave que falhou vira um fato uma vez e nunca é tentada de novo. */
-  private async preCarregar(cargas: readonly Carga[], agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
+  /**
+   * Dispara a carga do que falta, sem esperar: ao terminar, a chave entra em `carregadas` ou, se falhou, vira fato no
+   * começo do próximo `aplicar`. Uma chave em andamento, carregada ou falha não é disparada de novo.
+   */
+  private preCarregar(cargas: readonly Carga[]): void {
     for (const { chave, caminho } of cargas) {
       if (this.carregadas.has(chave) || this.cargasFalhas.has(chave)) continue;
-      try {
-        await this.portas.vmix.carregar(chave, caminho);
-        this.carregadas.add(chave);
-      } catch {
-        this.darComoFalho(chave, agora, resultado);
-      }
+      if (this.emAndamento.has(chave) || this.falhasADrenar.has(chave)) continue;
+      void this.disparar(chave, caminho);
     }
+  }
+
+  /**
+   * Chama `carregar` (já, na ordem das chamadas) e acompanha a carga em `emAndamento` até terminar. A promessa
+   * devolvida nunca rejeita (nem se a porta lançar na hora); o resultado fica em `carregadas` ou `falhasADrenar`, se a
+   * época ainda for a do disparo.
+   */
+  private disparar(chave: string, caminho: string): Promise<void> {
+    const epoca = this.epoca;
+    const carga = (async () => this.portas.vmix.carregar(chave, caminho))().then(
+      () => this.concluirCarga(chave, epoca, true),
+      () => this.concluirCarga(chave, epoca, false),
+    );
+    this.emAndamento.set(chave, carga);
+    return carga;
+  }
+
+  private concluirCarga(chave: string, epoca: number, carregou: boolean): void {
+    if (epoca !== this.epoca) return; // disparada antes de `redefinir`: ignorada
+    this.emAndamento.delete(chave);
+    if (carregou) this.carregadas.add(chave);
+    else this.falhasADrenar.add(chave);
   }
 
   private async aplicarFonte(
@@ -393,7 +448,10 @@ export class Executor {
     if (fonte.tipo !== 'fixo' || fonte.papel !== 'telaSeguranca') this.fixasEmFalha.clear();
   }
 
-  /** Descarrega o que não precisa mais estar carregado e não está no ar (erro ignorado). */
+  /**
+   * Descarrega o que não precisa mais estar carregado e não está no ar (erro ignorado). Só olha `carregadas`, então
+   * nunca uma chave em andamento: se ela terminar e não for mais necessária, um tick seguinte a descarrega.
+   */
   private async descarregarSobras(cargas: readonly Carga[]): Promise<void> {
     const necessarias = new Set(cargas.map((c) => c.chave));
     const chaveNoAr = this.noAr?.tipo === 'carregado' ? this.noAr.chave : null;
@@ -409,12 +467,14 @@ export class Executor {
   }
 
   /**
-   * GCs pela diferença, saídas antes das entradas. Só entram com a fonte própria do item de fato no ar (não
+   * GCs pela diferença: todas as saídas juntas e, terminadas elas, todas as entradas juntas (com o NTV-GC fora, a
+   * fase leva cerca de dois timeouts, não um por GC). Só entram com a fonte própria do item de fato no ar (não
    * sobre a contingência posta no lugar de um arquivo quase no fim, nem com a troca de fonte falhando). Um GC
    * que falhou ao entrar só é tentado de novo depois de sair de `desejado.gcs`; um que falhou ao sair é
    * tentado de novo a cada `retentarGcMs` (não a cada tick, para um NTV-GC fora não segurar todos os ticks).
    * Depois de `redefinir`, um GC "a confirmar" que é desejado recebe `entrar` mesmo contado como no ar (o NTV-GC
-   * pode tê-lo perdido ou nunca o ter recebido); o que não é desejado sai pelo caminho normal.
+   * pode tê-lo perdido ou nunca o ter recebido); o que não é desejado sai pelo caminho normal. As ocorrências saem
+   * na ordem dos GCs (a de sempre), não na ordem em que as chamadas terminam.
    */
   private async aplicarGcs(desejado: EstadoDesejado, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
     const desejados = new Set(desejado.gcs);
@@ -423,35 +483,39 @@ export class Executor {
 
     for (const id of [...this.gcsFalhos]) if (!desejados.has(id)) this.gcsFalhos.delete(id);
 
-    for (const id of [...this.gcsNoAr]) {
+    const saidas = [...this.gcsNoAr].filter((id) => {
       // O GC voltou a ser desejado sem ter saído: segue no ar e a sequência de falhas de saída continua (só um
       // `sair` bem-sucedido a encerra), senão uma nova queda geraria outro `gcPreso` para a mesma falha.
-      if (queridos.has(id)) continue;
+      if (queridos.has(id)) return false;
       const tentativa = this.gcsPresos.get(id);
-      if (tentativa !== undefined && agora - tentativa < this.tempos.retentarGcMs) continue;
-      try {
-        await this.portas.gc.sair(id);
+      return tentativa === undefined || agora - tentativa >= this.tempos.retentarGcMs;
+    });
+    const saiu = await Promise.allSettled(saidas.map(async (id) => this.portas.gc.sair(id)));
+    saidas.forEach((id, i) => {
+      if (saiu[i].status === 'fulfilled') {
         this.gcsNoAr.delete(id);
         this.gcsAConfirmar.delete(id);
         this.gcsPresos.delete(id);
-      } catch {
-        // O GC continua contado como no ar; a saída é tentada de novo depois do intervalo.
-        if (tentativa === undefined) resultado.ocorrencias.push({ tipo: 'gcPreso', gcPadraoId: id, em: agora });
-        this.gcsPresos.set(id, agora);
+        return;
       }
-    }
+      // O GC continua contado como no ar; a saída é tentada de novo depois do intervalo.
+      if (!this.gcsPresos.has(id)) resultado.ocorrencias.push({ tipo: 'gcPreso', gcPadraoId: id, em: agora });
+      this.gcsPresos.set(id, agora);
+    });
 
-    for (const id of queridos) {
-      if ((this.gcsNoAr.has(id) && !this.gcsAConfirmar.has(id)) || this.gcsFalhos.has(id)) continue;
-      try {
-        await this.portas.gc.entrar(id);
+    const entradas = [...queridos].filter(
+      (id) => !((this.gcsNoAr.has(id) && !this.gcsAConfirmar.has(id)) || this.gcsFalhos.has(id)),
+    );
+    const entrou = await Promise.allSettled(entradas.map(async (id) => this.portas.gc.entrar(id)));
+    entradas.forEach((id, i) => {
+      if (entrou[i].status === 'fulfilled') {
         this.gcsNoAr.add(id);
         this.gcsAConfirmar.delete(id);
-      } catch {
-        this.gcsFalhos.add(id);
-        resultado.ocorrencias.push({ tipo: 'gcFalhou', gcPadraoId: id, itemId: desejado.segmento.itemId, em: agora });
+        return;
       }
-    }
+      this.gcsFalhos.add(id);
+      resultado.ocorrencias.push({ tipo: 'gcFalhou', gcPadraoId: id, itemId: desejado.segmento.itemId, em: agora });
+    });
   }
 
   /**

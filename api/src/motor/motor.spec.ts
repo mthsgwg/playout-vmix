@@ -1,7 +1,7 @@
 import { Motor } from './motor';
 import { GradeDoDia } from './tipos';
 import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
-import { AvisosFalsos, GcFalso, VmixFalso } from './testes/portas-falsas';
+import { AvisosFalsos, GcFalso, VmixFalso, esvaziar, terminou } from './testes/portas-falsas';
 import { simular } from './testes/simulador';
 import { h } from './testes/tempo';
 
@@ -77,13 +77,39 @@ describe('Motor', () => {
     expect(motor.fatos()).toEqual([]);
   });
 
+  it('pré-carga lenta não segura o corte do tick seguinte', async () => {
+    // A pré-carga de B (11:00) começa às 10:58 e fica pendurada (no vMix real, até ~32 s). A live cai às 10:58: a
+    // contingência vence às 10:58:15 e entra nesse tick. Se o tick das 10:58 esperasse B, os seguintes seriam pulados
+    // (ticks não se sobrepõem) e a imagem congelada ficaria no ar.
+    const { vmix, motor, tick } = montar(grade([live('L', 'SRT-1', '10:00', '11:00'), gravado('B', 30, '11:00')]));
+    vmix.segurar('carregar B:item');
+    motor.observarSinal('SRT-1', true, h('09:59'));
+    await tick(h('10:00'));
+    expect(await terminou(tick(h('10:58')))).toBe(true);
+    motor.observarSinal('SRT-1', false, h('10:58'));
+    await tick(h('10:58:14'));
+    expect(await terminou(tick(h('10:58:15')))).toBe(true);
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr srt:SRT-1 corte pos:0',
+      '10:58:15 noAr fixo:contingencia corte pos:0',
+    ]);
+
+    // B termina depois e entra às 11:00 sem nova carga.
+    vmix.retida('carregar B:item').resolver();
+    await esvaziar();
+    await tick(h('11:00'));
+    expect(vmix.chamadas.filter((c) => c.includes(' carregar '))).toEqual(['10:58:00 carregar B:item C:/videos/B.mp4']);
+    expect(noAr(vmix.chamadas).slice(-1)).toEqual(['11:00:00 noAr carregado:B:item corte pos:0']);
+  });
+
   it('falha do executor vira fato e o aviso já descreve a linha recalculada', async () => {
     const { vmix, avisos, motor, tick } = montar(
       grade([gravado('A', 30, '10:00'), gravado('B', 20, '10:40'), gravado('C', 20, '11:30')]),
     );
     vmix.falharCarregar('C:/videos/B.mp4');
-    await tick(h('10:38'));
-    expect(motor.fatos()).toEqual([{ tipo: 'arquivoFalhou', itemId: 'B', alvo: 'item', em: h('10:38') }]);
+    await tick(h('10:38')); // pré-carga de B: a falha vira fato no tick seguinte
+    await tick(h('10:38:01'));
+    expect(motor.fatos()).toEqual([{ tipo: 'arquivoFalhou', itemId: 'B', alvo: 'item', em: h('10:38:01') }]);
     // Com a linha anterior à falha, a contingência iria só até 10h40 (B).
     expect(avisos.avisos.map((a) => a.texto)).toEqual([
       '10h38 — arquivo de B falhou → contingência no ar até 11h30 (C)',
@@ -167,7 +193,8 @@ describe('Motor', () => {
       ]),
     );
     vmix.falharCarregar('C:/videos/A.mp4');
-    await tick(h('09:58'));
+    await tick(h('09:58')); // pré-carga de A: a falha vira fato no tick seguinte
+    await tick(h('09:58:01'));
 
     const a = {
       itemId: 'A',
