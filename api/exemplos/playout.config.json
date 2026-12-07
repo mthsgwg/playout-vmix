@@ -1,0 +1,11 @@
+{
+  "vmix": {
+    "url": "http://127.0.0.1:8088",
+    "inputs": { "redeMinas": "2", "contingencia": "CONTINGENCIA", "telaSeguranca": "TELA" },
+    "pastaSnapshots": "C:\\playout\\snapshots"
+  },
+  "ntvGc": { "url": "http://localhost:3100/api" },
+  "telegram": null,
+  "sinalDeVida": null,
+  "tempos": {}
+}

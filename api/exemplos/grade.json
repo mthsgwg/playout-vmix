@@ -1,0 +1,29 @@
+{
+  "data": "2026-12-12",
+  "itens": [
+    {
+      "id": "a",
+      "nome": "Programa A",
+      "inicio": "14:00",
+      "tipo": "gravado",
+      "arquivo": "C:\\videos\\a.mp4",
+      "duracao": "00:28:30",
+      "transicao": "corte",
+      "gravar": false,
+      "gcs": [
+        { "gc": "COLE-AQUI-O-ID-DO-GC", "de": "inicio", "deslocamento": "00:00:05", "duracao": "00:00:08" }
+      ]
+    },
+    {
+      "id": "b",
+      "nome": "Live",
+      "inicio": "emSeguida",
+      "tipo": "live",
+      "input": "19",
+      "limite": "15:00",
+      "transicao": "fade:1000",
+      "reserva": { "arquivo": "C:\\videos\\r.mp4", "duracao": "00:30:00" }
+    }
+  ],
+  "gravacoes": [{ "horario": "14:00", "comando": "iniciar" }]
+}
