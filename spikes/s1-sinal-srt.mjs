@@ -4,9 +4,9 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { agoraIso, args, espera, estadoXml, exigirVmix, fn, inputs, raiz } from './lib/vmix.mjs';
+import { acharInput, agoraIso, args, espera, estadoXml, exigirVmix, fn, inputs, raiz } from './lib/vmix.mjs';
 
-const USO = `uso: node spikes/s1-sinal-srt.mjs --input <título do input SRT> [--ms 250] [--saida s1.csv]
+const USO = `uso: node spikes/s1-sinal-srt.mjs --input <número ou título do input SRT> [--ms 250] [--saida s1.csv]
                 [--snapshots ./snapshots] [--ignorar position,meterF1,meterF2]
   --ignorar: atributos que mudam o tempo todo e não devem poluir o console (continuam no CSV).`;
 
@@ -24,10 +24,13 @@ mkdirSync(pasta, { recursive: true });
 const xml0 = await exigirVmix();
 const todos = inputs(xml0);
 console.log(`vMix ${raiz(xml0, 'version')} — edição ${raiz(xml0, 'edition')} — ${todos.length} inputs`);
-if (!todos.some((i) => i.title === a.input)) {
-  console.error(`Input "${a.input}" não encontrado. Títulos: ${todos.map((i) => `"${i.title}"`).join(', ')}`);
+const alvo = acharInput(todos, a.input);
+if (!alvo) {
+  console.error(`Input "${a.input}" não encontrado. Use o número ou o título:\n${todos.map((i) => `  ${i.number}  "${i.title}"`).join('\n')}`);
   process.exit(1);
 }
+const chave = alvo.key;
+console.log(`Input ${alvo.number} "${alvo.title}" (tipo ${alvo.type}, key ${chave})`);
 
 writeFileSync(saida, 'instante;atributos\n');
 console.log(`Gravando em ${saida} a cada ${ms} ms; snapshots em ${pasta}. Ctrl+C para parar.`);
@@ -41,7 +44,7 @@ async function ler() {
   try {
     const xml = await estadoXml();
     const t = agoraIso();
-    const inp = inputs(xml).find((i) => i.title === a.input);
+    const inp = inputs(xml).find((i) => i.key === chave);
     if (!inp) {
       console.log(`${t} INPUT SUMIU do XML`);
       return;
@@ -73,7 +76,7 @@ let hashAnterior = null;
 async function snapshot() {
   const arq = join(pasta, `snap-${String(n++).padStart(5, '0')}.jpg`);
   try {
-    await fn('SnapshotInput', { Input: a.input, Value: arq });
+    await fn('SnapshotInput', { Input: chave, Value: arq });
     await espera(600);
     if (!existsSync(arq)) {
       console.log(`${agoraIso()} snapshot não foi gerado (${arq})`);

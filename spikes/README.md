@@ -9,7 +9,7 @@ teste.** Alguns cortam o programa, param o vMix ou gravam.
 - Node 18 ou mais novo (o mesmo instalado para o NTV-GC). Os scripts não têm dependências.
 - vMix com o **Web Controller ligado** (Configurações → Web Controller), porta 8088.
 - Outro endereço: `set VMIX_URL=http://127.0.0.1:8088` antes de rodar.
-- Um preset de teste com pelo menos: um input **SRT** (por exemplo "SRT-1"), um vídeo qualquer
+- Um preset de teste com pelo menos: um input **SRT**, um vídeo qualquer
   e a saída externa (SDI) configurada.
 
 Abra um terminal (PowerShell) na pasta do repositório.
@@ -17,8 +17,11 @@ Abra um terminal (PowerShell) na pasta do repositório.
 ## S1 + S4 — sinal do SRT e edição do vMix
 
 ```
-node spikes/s1-sinal-srt.mjs --input "SRT-1" --saida s1.csv --snapshots .\snapshots
+node spikes/s1-sinal-srt.mjs --input 19 --saida s1.csv --snapshots .\snapshots
 ```
+
+- `--input` aceita o **número** do input no vMix (o que aparece no canto do input, por exemplo 19)
+  ou o título. Se não achar, o script lista todos os inputs com número e título.
 
 - Ao iniciar, o script mostra a **versão e a edição** do vMix (S4).
 - A cada 250 ms ele grava todos os atributos do input no `s1.csv` e mostra no console **só o que

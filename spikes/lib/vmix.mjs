@@ -30,6 +30,15 @@ export function inputs(xml) {
   return lista;
 }
 
+const normal = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** Acha um input pelo número, pela key ou pelo título (ignora espaços repetidos e maiúsculas). */
+export function acharInput(lista, ref) {
+  const r = String(ref);
+  return lista.find((i) => i.number === r || i.key === r || i.title === r)
+    ?? lista.find((i) => normal(i.title) === normal(r));
+}
+
 /** Conteúdo de uma tag de primeiro nível (<external>, <recording>, <edition>, <version>, <active>...). */
 export function raiz(xml, tag) {
   const m = xml.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`));
