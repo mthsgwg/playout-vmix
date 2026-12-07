@@ -461,4 +461,72 @@ describe('Executor', () => {
     expect(noAr(vmix.chamadas)).toEqual(['12:44:40 noAr fixo:contingencia corte pos:0']);
     expect(gc.chamadas).toEqual([]);
   });
+
+  it('GC que volta a ser desejado sem ter saído não gera segundo gcPreso', async () => {
+    const gcL = [{ gcPadraoId: 'gcL', referencia: 'inicio' as const, deslocamentoMs: 0, duracaoMs: 3_600_000 }];
+    const { gc, fatos, ocorrencias, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00', { gcs: gcL })]), {
+      iniciais: [sinal('SRT-1', true, '09:59')],
+    });
+    await aplicar('10:00');
+    gc.falharGc('gcL'); // a saída falha daqui em diante
+
+    // A live cai: contingência no lugar, o GC deixa de ser desejado e a saída falha.
+    fatos.push(sinal('SRT-1', false, '10:10'));
+    await aplicar('10:10:04');
+    expect(ocorrencias).toEqual([{ tipo: 'gcPreso', gcPadraoId: 'gcL', em: h('10:10:04') }]);
+
+    // A live volta (o GC é desejado de novo, sem nunca ter saído) e cai outra vez: a mesma sequência de falhas.
+    fatos.push(sinal('SRT-1', true, '10:10:20'));
+    await aplicar('10:10:20');
+    fatos.push(sinal('SRT-1', false, '10:11'));
+    await aplicar('10:11:04');
+    expect(gc.chamadas).toEqual(['10:00:00 gc entrar gcL', '10:10:04 gc sair gcL', '10:11:04 gc sair gcL']);
+    expect(ocorrencias.filter((o) => o.tipo === 'gcPreso')).toHaveLength(1);
+  });
+
+  it('reserva continua no ar quando o corte para a live que chegou falha', async () => {
+    const { vmix, fatos, ocorrencias, aplicar } = montar(
+      grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('RB', 40) })]),
+    );
+    await aplicar('10:03'); // contingência de espera; a reserva entra às 10:05
+    await aplicar('10:05');
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:03:00 noAr fixo:contingencia corte pos:0',
+      '10:05:00 noAr carregado:L:reserva corte pos:0',
+    ]);
+
+    // O sinal chega, mas o vMix não aceita a live: a reserva fica no ar (nada de contingência por cima), e a live
+    // é tentada de novo a cada tick.
+    vmix.falharNoAr('srt:SRT-1');
+    fatos.push(sinal('SRT-1', true, '10:10'));
+    await aplicar('10:10');
+    await aplicar('10:10:01');
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:03:00 noAr fixo:contingencia corte pos:0',
+      '10:05:00 noAr carregado:L:reserva corte pos:0',
+      '10:10:00 noAr srt:SRT-1 corte pos:0',
+      '10:10:01 noAr srt:SRT-1 corte pos:0',
+    ]);
+    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', em: h('10:10') }]);
+  });
+
+  it('assumirManual durante aplicar para as fases seguintes', async () => {
+    // Às 10:29 o tick teria: carregar A, cortar para A, pré-carregar B, entrar o GC e iniciar a gravação.
+    const gcA = [{ gcPadraoId: 'gcA', referencia: 'inicio' as const, deslocamentoMs: 0, duracaoMs: 40 * 60_000 }];
+    const { vmix, gc, executor, aplicar } = montar(
+      grade([gravado('A', 30, '10:00', { gravar: true, gcs: gcA }), gravado('B', 30)]),
+    );
+    vmix.atraso(50);
+    const emAndamento = aplicar('10:29');
+    // Entre o começo do corte (50 ms) e o seu fim (100 ms).
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    executor.assumirManual();
+    await emAndamento;
+
+    expect(vmix.chamadas).toEqual([
+      '10:29:00 carregar A:item C:/videos/A.mp4',
+      '10:29:00 noAr carregado:A:item corte pos:1740000',
+    ]);
+    expect(gc.chamadas).toEqual([]);
+  });
 });

@@ -117,12 +117,18 @@ export class Executor {
     const resultado: ResultadoAplicacao = { fatos: [], ocorrencias: [] };
     if (this._manual) return resultado;
 
-    // O corte vem logo depois do arquivo que ele usa: nenhuma outra chamada (carga, GC) o atrasa.
+    // O corte vem logo depois do arquivo que ele usa: nenhuma outra chamada (carga, GC) o atrasa. Cada fase é um
+    // `await` (o vMix pode demorar): se `assumirManual()` chegar no meio, as fases seguintes não rodam.
     await this.carregarArquivoDoSegmento(desejado.segmento, agora, resultado);
+    if (this._manual) return resultado;
     await this.aplicarFonte(desejado.segmento, agora, resultado);
+    if (this._manual) return resultado;
     await this.preCarregar(desejado.preCarregar, agora, resultado);
+    if (this._manual) return resultado;
     await this.descarregarSobras(desejado.preCarregar);
+    if (this._manual) return resultado;
     await this.aplicarGcs(desejado, agora, resultado);
+    if (this._manual) return resultado;
     await this.aplicarGravacao(desejado.gravacaoId, agora, resultado);
     return resultado;
   }
@@ -185,18 +191,30 @@ export class Executor {
           this.livesEmFalha.add(fonte.input);
           resultado.ocorrencias.push({ tipo: 'liveFalhou', input: fonte.input, em: agora });
         }
-        if (!this.camadaDeSegurancaNoAr()) await this.colocarFixo('contingencia', CORTE, agora, resultado);
+        // A reserva da própria live já no ar é melhor que a contingência: segue até a live entrar.
+        if (!this.camadaDeSegurancaNoAr() && !this.reservaDaLiveNoAr(fonte.itemId)) {
+          await this.colocarFixo('contingencia', CORTE, agora, resultado);
+        }
       }
       return;
     }
 
+    const chave = chaveDoArquivo(fonte);
+
     // Retomada (não natural) de um arquivo quase no fim: contingência no lugar até o próximo segmento.
     if (!natural && segmento.fim - agora < this.tempos.retomarMinimoRestanteMs) {
-      if (await this.colocarFixo('contingencia', CORTE, agora, resultado)) this.marcarAplicada(pedido);
+      const contingenciaNoAr = await this.colocarFixo('contingencia', CORTE, agora, resultado);
+      if (this.arquivoEmFalha?.chave === chave) {
+        // O corte para este arquivo já vinha falhando: a contingência não esconde a falha, o arquivo vira fato (a
+        // linha encerra o item e o registro mostra "falhou"). Sem isto, `marcarAplicada` zeraria a sequência.
+        this.arquivoEmFalha = null;
+        this.darComoFalho(chave, agora, resultado);
+      } else if (contingenciaNoAr) {
+        this.marcarAplicada(pedido);
+      }
       return;
     }
 
-    const chave = chaveDoArquivo(fonte);
     // Nova tentativa depois de um corte que falhou: sempre corte, na posição do relógio.
     const retentando = this.arquivoEmFalha?.chave === chave;
     try {
@@ -236,6 +254,11 @@ export class Executor {
   /** Contingência ou tela de segurança já no ar (posta pelo executor). */
   private camadaDeSegurancaNoAr(): boolean {
     return this.noAr?.tipo === 'fixo' && this.noAr.papel !== 'redeMinas';
+  }
+
+  /** A reserva (arquivo carregado) deste item de live é o que está no ar. */
+  private reservaDaLiveNoAr(itemId: string): boolean {
+    return this.noAr?.tipo === 'carregado' && this.noAr.chave === chaveCarga(itemId, 'reserva');
   }
 
   private telaNoAr(): boolean {
@@ -320,10 +343,9 @@ export class Executor {
     for (const id of [...this.gcsFalhos]) if (!desejados.has(id)) this.gcsFalhos.delete(id);
 
     for (const id of [...this.gcsNoAr]) {
-      if (queridos.has(id)) {
-        this.gcsPresos.delete(id);
-        continue;
-      }
+      // O GC voltou a ser desejado sem ter saído: segue no ar e a sequência de falhas de saída continua (só um
+      // `sair` bem-sucedido a encerra), senão uma nova queda geraria outro `gcPreso` para a mesma falha.
+      if (queridos.has(id)) continue;
       const tentativa = this.gcsPresos.get(id);
       if (tentativa !== undefined && agora - tentativa < this.tempos.retentarGcMs) continue;
       try {

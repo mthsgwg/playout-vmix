@@ -132,6 +132,18 @@ describe('Motor', () => {
     expect(motor.manual).toBe(false);
   });
 
+  it('gravado curto cujo corte sempre falha vira arquivoFalhou e registro "falhou"', async () => {
+    // 35 s: o corte falha desde as 12:00:00 e, antes de completar os 10 s de tentativas, a retomada fica a menos de
+    // 30 s do fim e a contingência assume. O arquivo ainda precisa virar fato (e não "ok" no registro).
+    const g = gravado('g', 0, '12:00', { arquivo: { caminho: 'C:/videos/g.mp4', duracaoMs: 35_000 } });
+    const { vmix, motor, tick } = montar(grade([g]));
+    vmix.falharNoAr('carregado:g:item');
+    for (let t = h('11:58'); t <= h('12:01'); t += 1000) await tick(t);
+
+    expect(motor.fatos()).toEqual([expect.objectContaining({ tipo: 'arquivoFalhou', itemId: 'g', alvo: 'item' })]);
+    expect(motor.registro(h('12:01'))[0].desfecho).toBe('falhou');
+  });
+
   it('registro: real da linha, previsto do plano nominal, só janelas já terminadas', async () => {
     const { vmix, motor, tick } = montar(
       grade([
