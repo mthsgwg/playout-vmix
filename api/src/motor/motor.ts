@@ -8,6 +8,9 @@ import { LinhaRegistro, registro as montarRegistro } from './registro';
 import { Fato, GradeDoDia, Instante, Linha, TEMPOS_PADRAO, Tempos } from './tipos';
 import { validarGrade } from './validar-grade';
 
+/** Depois do fim da grade, quanto esperar a Rede Minas entrar antes de dar o motor por encerrado de qualquer jeito. */
+const FIM_SEM_REDE_MINAS_MS = 30 * 60_000;
+
 export interface PortaAvisos {
   enviar(aviso: Aviso): Promise<void>;
 }
@@ -41,7 +44,8 @@ export class Motor {
       throw new Error(`grade inválida: ${[...new Set(problemas.map((p) => p.tipo))].join(', ')}`);
     }
     this.nominal = planoNominal(grade, tempos);
-    this.executor = new Executor(portas, tempos);
+    const gcsDaGrade = [...new Set(grade.itens.flatMap((item) => item.gcs.map((gc) => gc.gcPadraoId)))];
+    this.executor = new Executor(portas, tempos, gcsDaGrade);
     this.avisador = new Avisador(grade, tempos);
   }
 
@@ -81,6 +85,25 @@ export class Motor {
 
   retomar(): void {
     this.executor.retomar();
+  }
+
+  /**
+   * O estado do vMix passou a ser desconhecido (o runtime chama quando o serviço inicia no meio de uma grade, ou
+   * quando o vMix volta de uma queda): o próximo tick refaz o que o plano pede, sem mudar o manual.
+   */
+  estadoDesconhecido(): void {
+    this.executor.redefinir();
+  }
+
+  /**
+   * A grade terminou e o ar já está seguro: passou o fim da linha atual (que segue os fatos, então uma live que
+   * acabou mais cedo encerra antes) e a Rede Minas é a fonte aplicada. Se ela não conseguiu entrar, o motor
+   * desiste `FIM_SEM_REDE_MINAS_MS` depois do fim para o runtime não ficar tentando para sempre.
+   */
+  encerrado(agora: Instante): boolean {
+    const fimDaGrade = Math.max(...this.linha().janelas.map((janela) => janela.fim));
+    if (agora < fimDaGrade) return false;
+    return this.executor.fonteAplicada === 'fixo:redeMinas' || agora >= fimDaGrade + FIM_SEM_REDE_MINAS_MS;
   }
 
   /** Linha do tempo com os fatos até aqui; recalculada só quando há fato novo. */

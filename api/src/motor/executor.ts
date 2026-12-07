@@ -18,6 +18,8 @@ export interface ResultadoAplicacao {
 const TOLERANCIA_NATURAL_MS = 2_000;
 const CORTE: Transicao = { tipo: 'corte' };
 const TELA: FonteVmix = { tipo: 'fixo', papel: 'telaSeguranca' };
+/** Valor de `gravacao` quando não se sabe se o vMix está gravando (depois de `redefinir`). */
+const GRAVACAO_DESCONHECIDA = Symbol('gravacaoDesconhecida');
 
 type FonteArquivo = Extract<Fonte, { tipo: 'gravado' | 'reserva' }>;
 type PapelFixo = 'redeMinas' | 'contingencia';
@@ -67,8 +69,8 @@ export class Executor {
   private _manual = false;
   /** Rótulo da fonte da grade dada como aplicada (não é tentada de novo enquanto for a desejada). */
   private aplicada: string | null = null;
-  /** Pedido por `retomar()`: a próxima fonte vai ao ar mesmo que seja a Rede Minas antes da grade; dura até uma
-   * fonte ser aplicada. */
+  /** Pedido por `redefinir()` (e `retomar()`): a próxima fonte vai ao ar mesmo que seja a Rede Minas antes da grade;
+   * dura até uma fonte ser aplicada. */
   private forcarReentrada = false;
   /** Inputs SRT numa sequência de falhas de `colocarNoAr` (a ocorrência sai uma vez por sequência). */
   private readonly livesEmFalha = new Set<string>();
@@ -86,12 +88,16 @@ export class Executor {
   private readonly gcsFalhos = new Set<string>();
   /** GCs cuja saída falhou → instante da última tentativa (`gcPreso` sai uma vez por sequência de falhas). */
   private readonly gcsPresos = new Map<string, Instante>();
+  /** GCs que `redefinir` deu como possivelmente no ar e que ainda não foram confirmados (saída ou entrada). */
+  private readonly gcsAConfirmar = new Set<string>();
   /** Gravação dada como em curso (`gravacaoId` do estado desejado aplicado); `null` = parada. */
-  private gravacao: string | null = null;
+  private gravacao: string | null | typeof GRAVACAO_DESCONHECIDA = null;
 
+  /** `gcsDaGrade`: todo GC que a grade pode pôr no ar; depois de `redefinir` qualquer um deles pode estar no ar. */
   constructor(
     private readonly portas: Portas,
     private readonly tempos: Tempos,
+    private readonly gcsDaGrade: readonly string[] = [],
   ) {}
 
   get manual(): boolean {
@@ -103,14 +109,43 @@ export class Executor {
     this._manual = true;
   }
 
+  /** Rótulo (`rotulo(fonte)`) da fonte da grade dada como aplicada; `null` se nenhuma ainda (ou depois de `redefinir`). */
+  get fonteAplicada(): string | null {
+    return this.aplicada;
+  }
+
   /**
-   * Volta a seguir o relógio: esquece a fonte aplicada e força a reentrada, de modo que o próximo `aplicar`
-   * coloque no ar o que o plano pede agora, inclusive a Rede Minas fora da grade.
+   * Volta a seguir o relógio: sai do manual e esquece o que sabia do vMix (`redefinir`), de modo que o próximo
+   * `aplicar` coloque no ar o que o plano pede agora, inclusive a Rede Minas fora da grade.
    */
   retomar(): void {
     this._manual = false;
+    this.redefinir();
+  }
+
+  /**
+   * O estado do vMix passou a ser desconhecido (serviço reiniciado no meio de uma grade, vMix reaberto, volta do
+   * manual): esquece tudo o que sabia dele, sem mudar o manual. O próximo `aplicar` recarrega e coloca no ar a
+   * fonte do plano (corte, na posição do relógio), tira todo GC da grade que não é desejado e confirma com
+   * `entrar` os desejados, e pede só `parar` ou só `iniciar` da gravação (as portas são idempotentes).
+   *
+   * O que já virou fato (`cargasFalhas`) fica: o arquivo que falhou continua falho, e a linha do tempo já o sabe.
+   */
+  redefinir(): void {
     this.aplicada = null;
     this.forcarReentrada = true;
+    this.noAr = null;
+    this.carregadas.clear();
+    this.gcsFalhos.clear();
+    this.gcsPresos.clear();
+    this.livesEmFalha.clear();
+    this.fixasEmFalha.clear();
+    this.arquivoEmFalha = null;
+    this.fixaTentadaEm = -Infinity;
+    for (const id of this.gcsDaGrade) this.gcsNoAr.add(id);
+    this.gcsAConfirmar.clear();
+    for (const id of this.gcsNoAr) this.gcsAConfirmar.add(id);
+    this.gravacao = GRAVACAO_DESCONHECIDA;
   }
 
   async aplicar(desejado: EstadoDesejado, agora: Instante): Promise<ResultadoAplicacao> {
@@ -334,6 +369,8 @@ export class Executor {
    * sobre a contingência posta no lugar de um arquivo quase no fim, nem com a troca de fonte falhando). Um GC
    * que falhou ao entrar só é tentado de novo depois de sair de `desejado.gcs`; um que falhou ao sair é
    * tentado de novo a cada `retentarGcMs` (não a cada tick, para um NTV-GC fora não segurar todos os ticks).
+   * Depois de `redefinir`, um GC "a confirmar" que é desejado recebe `entrar` mesmo contado como no ar (o NTV-GC
+   * pode tê-lo perdido ou nunca o ter recebido); o que não é desejado sai pelo caminho normal.
    */
   private async aplicarGcs(desejado: EstadoDesejado, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
     const desejados = new Set(desejado.gcs);
@@ -351,6 +388,7 @@ export class Executor {
       try {
         await this.portas.gc.sair(id);
         this.gcsNoAr.delete(id);
+        this.gcsAConfirmar.delete(id);
         this.gcsPresos.delete(id);
       } catch {
         // O GC continua contado como no ar; a saída é tentada de novo depois do intervalo.
@@ -360,10 +398,11 @@ export class Executor {
     }
 
     for (const id of queridos) {
-      if (this.gcsNoAr.has(id) || this.gcsFalhos.has(id)) continue;
+      if ((this.gcsNoAr.has(id) && !this.gcsAConfirmar.has(id)) || this.gcsFalhos.has(id)) continue;
       try {
         await this.portas.gc.entrar(id);
         this.gcsNoAr.add(id);
+        this.gcsAConfirmar.delete(id);
       } catch {
         this.gcsFalhos.add(id);
         resultado.ocorrencias.push({ tipo: 'gcFalhou', gcPadraoId: id, itemId: desejado.segmento.itemId, em: agora });
@@ -374,16 +413,25 @@ export class Executor {
   /**
    * Gravação pela diferença de id: para a atual (se houver) e inicia a pedida (se houver), então dois itens
    * seguidos com `gravar` dão duas gravações. Cada passo só muda o estado aplicado se der certo; o que faltar
-   * é tentado no próximo tick.
+   * é tentado no próximo tick. Com a gravação desconhecida (depois de `redefinir`), um só comando leva ao estado
+   * pedido: `parar` se nada deve gravar, `iniciar` se algo deve (nunca parar antes de iniciar, para não cortar uma
+   * gravação em curso do mesmo item); ambos são idempotentes nas portas.
    */
   private async aplicarGravacao(
     desejada: string | null,
     agora: Instante,
     resultado: ResultadoAplicacao,
   ): Promise<void> {
-    if (desejada === this.gravacao) return;
+    const atual = this.gravacao;
+    if (desejada === atual) return;
     try {
-      if (this.gravacao !== null) {
+      if (atual === GRAVACAO_DESCONHECIDA) {
+        if (desejada === null) await this.portas.vmix.pararGravacao();
+        else await this.portas.vmix.iniciarGravacao();
+        this.gravacao = desejada;
+        return;
+      }
+      if (atual !== null) {
         await this.portas.vmix.pararGravacao();
         this.gravacao = null;
       }

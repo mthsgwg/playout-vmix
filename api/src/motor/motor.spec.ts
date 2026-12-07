@@ -1,6 +1,6 @@
 import { Motor } from './motor';
 import { GradeDoDia } from './tipos';
-import { gravado, grade, live, sinal } from './testes/fabricas';
+import { gravado, grade, live, programaG, sinal } from './testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso } from './testes/portas-falsas';
 import { h } from './testes/tempo';
 
@@ -120,6 +120,7 @@ describe('Motor', () => {
     expect(vmix.chamadas).toEqual([
       '10:05:00 carregar A:item C:/videos/A.mp4',
       '10:05:00 noAr carregado:A:item corte pos:300000',
+      '10:05:00 gravacao parar', // retomar esquece o vMix: a gravação passa a ser desconhecida
     ]);
   });
 
@@ -175,5 +176,47 @@ describe('Motor', () => {
     expect(motor.registro(h('09:59'))).toEqual([]);
     expect(motor.registro(h('10:59'))).toEqual([a]);
     expect(motor.registro(h('11:00'))).toEqual([a, l]);
+  });
+  it('estadoDesconhecido: esquece o vMix e os GCs da grade passam a contar como no ar', async () => {
+    const { gc, motor, tick } = montar(grade([programaG()]));
+    await tick(h('12:00:06'));
+    expect(gc.chamadas).toEqual(['12:00:06 gc entrar gc1']);
+
+    motor.estadoDesconhecido();
+    await tick(h('12:00:07'));
+    expect(gc.chamadas.slice(1)).toEqual(['12:00:07 gc sair gc2', '12:00:07 gc entrar gc1']);
+  });
+
+  it('encerrado: falso antes do fim; verdadeiro com a Rede Minas aplicada; verdadeiro 30 min depois mesmo sem aplicar', async () => {
+    const { motor, tick } = montar(grade([gravado('A', 30, '10:00')]));
+    await tick(h('10:00'));
+    expect(motor.encerrado(h('10:29:59'))).toBe(false);
+    // O fim chegou, mas a Rede Minas ainda não foi aplicada (nenhum tick depois do fim).
+    expect(motor.encerrado(h('10:30'))).toBe(false);
+    await tick(h('10:30'));
+    expect(motor.encerrado(h('10:30'))).toBe(true);
+
+    // Rede Minas e tela de segurança falham: nada de seguro foi aplicado; só 30 min depois do fim vale desistir.
+    const sem = montar(grade([gravado('A', 30, '10:00')]));
+    sem.vmix.falharNoAr('fixo:redeMinas');
+    sem.vmix.falharNoAr('fixo:telaSeguranca');
+    await sem.tick(h('10:00'));
+    await sem.tick(h('10:30'));
+    expect(sem.motor.encerrado(h('10:30'))).toBe(false);
+    expect(sem.motor.encerrado(h('10:59:59'))).toBe(false);
+    expect(sem.motor.encerrado(h('11:00'))).toBe(true);
+  });
+
+  it('encerrado acompanha os fatos: o fim é o da linha atual (live encerrada antes do limite)', async () => {
+    const { motor, tick } = montar(grade([live('L', 'SRT-1', '10:00', '12:00')]));
+    motor.observarSinal('SRT-1', true, h('09:59'));
+    await tick(h('10:00'));
+    expect(motor.encerrado(h('10:20'))).toBe(false); // o limite é 12:00
+
+    // O sinal cai às 10:10 e não volta em 60 s: a live encerra às 10:11 e a Rede Minas assume.
+    motor.observarSinal('SRT-1', false, h('10:10'));
+    await tick(h('10:11'));
+    expect(motor.encerrado(h('10:10:59'))).toBe(false);
+    expect(motor.encerrado(h('10:11'))).toBe(true);
   });
 });

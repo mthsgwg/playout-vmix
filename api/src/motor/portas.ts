@@ -6,11 +6,18 @@ export type FonteVmix =
   | { tipo: 'srt'; input: string }
   | { tipo: 'fixo'; papel: 'redeMinas' | 'contingencia' | 'telaSeguranca' };
 
+/**
+ * O motor repete comandos sem saber o que o vMix já fez (depois de `redefinir`, de uma falha, de um serviço
+ * reiniciado no meio da grade): `carregar`, `iniciarGravacao` e `pararGravacao` precisam ser idempotentes.
+ */
 export interface PortaVmix {
+  /** Idempotente: se o arquivo já está carregado (input do mesmo caminho), adota o input em vez de criar outro. */
   carregar(chave: string, caminho: string): Promise<void>;
   descarregar(chave: string): Promise<void>;
   colocarNoAr(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void>;
+  /** Idempotente: não faz nada se o vMix já está gravando. */
   iniciarGravacao(): Promise<void>;
+  /** Idempotente: não faz nada se o vMix já está parado. */
   pararGravacao(): Promise<void>;
 }
 

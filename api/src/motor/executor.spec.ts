@@ -14,12 +14,13 @@ const G = programaG();
  * Executor novo com portas falsas. `aplicar(hora)` faz o que o Motor faz a cada tick: acerta o relógio das
  * portas, projeta a linha com os fatos até aqui, calcula o estado desejado e aplica. `fatos` junta os
  * iniciais e os devolvidos; com `realimentar: false` a linha só vê os iniciais (prova uma garantia do próprio
- * executor, sem a ajuda da linha recalculada).
+ * executor, sem a ajuda da linha recalculada). `gcsDaGrade` são os GCs que a grade pode pôr no ar (o `Motor`
+ * os tira dos itens): só importa depois de `redefinir`.
  */
-function montar(g: GradeDoDia, { iniciais = [] as Fato[], realimentar = true } = {}) {
+function montar(g: GradeDoDia, { iniciais = [] as Fato[], realimentar = true, gcsDaGrade = [] as string[] } = {}) {
   const vmix = new VmixFalso();
   const gc = new GcFalso();
-  const executor = new Executor({ vmix, gc }, T);
+  const executor = new Executor({ vmix, gc }, T, gcsDaGrade);
   const fatos: Fato[] = [...iniciais];
   const ocorrencias: Ocorrencia[] = [];
   const aplicar = async (hora: string) => {
@@ -295,7 +296,8 @@ describe('Executor', () => {
     executor.retomar();
     expect(executor.manual).toBe(false);
     await aplicar('10:06');
-    expect(vmix.chamadas.slice(antes)).toEqual(['10:06:00 noAr carregado:A:item corte pos:360000']);
+    // Retomar esquece o vMix: recarrega o arquivo e confirma a gravação parada, mas o que importa é o corte.
+    expect(noAr(vmix.chamadas.slice(antes))).toEqual(['10:06:00 noAr carregado:A:item corte pos:360000']);
   });
 
   it('retomar depois do fim da grade corta para a Rede Minas', async () => {
@@ -528,5 +530,132 @@ describe('Executor', () => {
       '10:29:00 noAr carregado:A:item corte pos:1740000',
     ]);
     expect(gc.chamadas).toEqual([]);
+  });
+  describe('redefinir (estado do vMix desconhecido)', () => {
+    const GCS = ['gc1', 'gc2'];
+
+    it('redefinir: sai todo GC da grade não desejado e entra o desejado', async () => {
+      const { gc, executor, aplicar } = montar(grade([G]), { gcsDaGrade: GCS });
+      await aplicar('12:00:06'); // gc1 desejado (início +5 s, por 8 s); a fonte própria entra no ar
+      expect(gc.chamadas).toEqual(['12:00:06 gc entrar gc1']);
+
+      executor.redefinir();
+      await aplicar('12:00:07');
+      // gc2 pode estar no ar (não se sabe): sai. gc1 é desejado: é confirmado com `entrar`, mesmo contado como no ar.
+      expect(gc.chamadas.slice(1)).toEqual(['12:00:07 gc sair gc2', '12:00:07 gc entrar gc1']);
+
+      // Resolvido: o tick seguinte não repete nada.
+      await aplicar('12:00:08');
+      expect(gc.chamadas).toHaveLength(3);
+    });
+
+    it('redefinir: GC da grade que não sai segue o caminho normal (gcPreso uma vez, nova tentativa a cada 5 s)', async () => {
+      const { gc, ocorrencias, executor, aplicar } = montar(grade([G]), { gcsDaGrade: GCS });
+      gc.falharGc('gc2');
+      executor.redefinir();
+      for (const hora of ['12:00:07', '12:00:08', '12:00:12']) await aplicar(hora);
+      expect(gc.chamadas).toEqual([
+        '12:00:07 gc sair gc2',
+        '12:00:07 gc entrar gc1',
+        '12:00:12 gc sair gc2',
+      ]);
+      expect(ocorrencias).toEqual([{ tipo: 'gcPreso', gcPadraoId: 'gc2', em: h('12:00:07') }]);
+    });
+
+    it('redefinir: gravação desconhecida', async () => {
+      // Desejada nenhuma: só `parar` (o vMix pode estar gravando), uma vez.
+      const sem = montar(grade([gravado('D', 40, '09:30')]));
+      await sem.aplicar('09:35');
+      sem.executor.redefinir();
+      await sem.aplicar('09:36');
+      await sem.aplicar('09:37');
+      expect(sem.vmix.chamadas.filter((c) => c.includes('gravacao'))).toEqual(['09:36:00 gravacao parar']);
+
+      // Desejada 'G': só `iniciar`, sem parar antes (a ação é idempotente no adaptador).
+      const com = montar(grade([gravado('G', 45, '12:00', { gravar: true })]));
+      await com.aplicar('12:01');
+      com.executor.redefinir();
+      await com.aplicar('12:02');
+      await com.aplicar('12:03');
+      expect(com.vmix.chamadas.filter((c) => c.includes('gravacao'))).toEqual([
+        '12:01:00 gravacao iniciar',
+        '12:02:00 gravacao iniciar',
+      ]);
+
+      // Se o pedido falha, a gravação segue desconhecida e o mesmo pedido é repetido no tick seguinte.
+      const falha = montar(grade([gravado('D', 40, '09:30')]));
+      await falha.aplicar('09:35');
+      falha.executor.redefinir();
+      falha.vmix.falharGravacao();
+      await falha.aplicar('09:36');
+      await falha.aplicar('09:36:01');
+      expect(falha.vmix.chamadas.filter((c) => c.includes('gravacao'))).toEqual([
+        '09:36:00 gravacao parar',
+        '09:36:01 gravacao parar',
+      ]);
+      expect(falha.ocorrencias).toHaveLength(2);
+    });
+
+    it('redefinir no meio de um gravado: recarrega e corta na posição do relógio', async () => {
+      const { vmix, executor, aplicar } = montar(grade([G]), { gcsDaGrade: GCS });
+      await aplicar('12:10');
+      const antes = vmix.chamadas.length;
+
+      // Sem `redefinir` o tick seguinte não faria nada (G já é a fonte aplicada).
+      executor.redefinir();
+      await aplicar('12:20');
+      expect(vmix.chamadas.slice(antes).filter((c) => !c.includes('gravacao'))).toEqual([
+        '12:20:00 carregar G:item C:/videos/G.mp4',
+        '12:20:00 noAr carregado:G:item corte pos:1200000',
+      ]);
+    });
+
+    it('redefinir esquece as sequências de falha: ocorrência nova para a mesma falha', async () => {
+      const { vmix, ocorrencias, executor, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+        iniciais: [sinal('SRT-1', true, '09:59')],
+      });
+      vmix.falharNoAr('srt:SRT-1');
+      await aplicar('10:00');
+      await aplicar('10:00:01');
+      expect(ocorrencias.filter((o) => o.tipo === 'liveFalhou')).toHaveLength(1);
+
+      executor.redefinir();
+      await aplicar('10:00:02');
+      expect(ocorrencias.filter((o) => o.tipo === 'liveFalhou')).toHaveLength(2);
+    });
+
+    it('retomar zera as novas tentativas', async () => {
+      const { vmix, fatos, executor, aplicar } = montar(grade([G]));
+      vmix.falharNoAr('carregado:G:item');
+      await aplicar('12:00'); // o corte falha: a sequência de novas tentativas começa às 12:00:00
+      executor.assumirManual(); // antes dos 10 s
+      await aplicar('12:00:05');
+      expect(fatos).toEqual([]);
+
+      // Sem zerar, herdaria o `desde` de 12:00:00 e desistiria na hora.
+      executor.retomar();
+      await aplicar('12:06');
+      await aplicar('12:06:05');
+      await aplicar('12:06:09');
+      expect(fatos).toEqual([]);
+      await aplicar('12:06:10');
+      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'G', alvo: 'item', em: h('12:06:10') }]);
+    });
+
+    it('fonteAplicada: rótulo da fonte dada como aplicada; null depois de redefinir', async () => {
+      const { executor, aplicar } = montar(grade([G]));
+      expect(executor.fonteAplicada).toBeNull();
+      await aplicar('12:00');
+      expect(executor.fonteAplicada).toBe('carregado:G:item');
+      executor.redefinir();
+      expect(executor.fonteAplicada).toBeNull();
+    });
+
+    it('redefinir não muda o manual', () => {
+      const { executor } = montar(grade([G]));
+      executor.assumirManual();
+      executor.redefinir();
+      expect(executor.manual).toBe(true);
+    });
   });
 });
