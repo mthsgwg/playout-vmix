@@ -164,7 +164,7 @@ export class Executor {
     // `await` (o vMix pode demorar): se `assumirManual()` chegar no meio, as fases seguintes não rodam.
     await this.carregarArquivoDoSegmento(desejado.segmento, agora, resultado);
     if (this._manual) return resultado;
-    await this.aplicarFonte(desejado.segmento, agora, resultado);
+    await this.aplicarFonte(desejado.segmento, desejado.inputsSemSinal, agora, resultado);
     if (this._manual) return resultado;
     await this.preCarregar(desejado.preCarregar, agora, resultado);
     if (this._manual) return resultado;
@@ -200,7 +200,12 @@ export class Executor {
     }
   }
 
-  private async aplicarFonte(segmento: Segmento, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
+  private async aplicarFonte(
+    segmento: Segmento,
+    inputsSemSinal: ReadonlySet<string>,
+    agora: Instante,
+    resultado: ResultadoAplicacao,
+  ): Promise<void> {
     const fonte = segmento.fonte;
     const pedido = rotulo(fonte);
     if (pedido === this.aplicada && !this.retentarFixa(fonte, agora)) return;
@@ -222,6 +227,16 @@ export class Executor {
     }
 
     if (fonte.tipo === 'live') {
+      // Uma tela congelada nunca vai ao ar: a live já aplicada fica nos 15 s de imagem parada (retornou acima), mas
+      // não se corta para uma que não está no ar. Fica a camada que estiver no ar (a reserva da própria live, a
+      // contingência ou a tela); sem nenhuma, a contingência. Não é falha do vMix (sem `liveFalhou`); a live segue
+      // não aplicada e é tentada de novo no próximo tick, então entra quando o sinal voltar.
+      if (inputsSemSinal.has(fonte.input)) {
+        if (!this.camadaDeSegurancaNoAr() && !this.reservaDaLiveNoAr(fonte.itemId)) {
+          await this.colocarFixo('contingencia', CORTE, agora, resultado);
+        }
+        return;
+      }
       try {
         await this.colocar({ tipo: 'srt', input: fonte.input }, transicao, 0);
         this.marcarAplicada(pedido);

@@ -11,8 +11,8 @@ const T = TEMPOS_PADRAO;
 const G = programaG();
 
 /**
- * Executor novo com portas falsas. `aplicar(hora)` faz o que o Motor faz a cada tick: acerta o relógio das
- * portas, projeta a linha com os fatos até aqui, calcula o estado desejado e aplica. `fatos` junta os
+ * Executor novo com portas falsas. `aplicar(hora, inputsSemSinal?)` faz o que o Motor faz a cada tick: acerta o
+ * relógio das portas, projeta a linha com os fatos até aqui, calcula o estado desejado e aplica. `fatos` junta os
  * iniciais e os devolvidos; com `realimentar: false` a linha só vê os iniciais (prova uma garantia do próprio
  * executor, sem a ajuda da linha recalculada). `gcsDaGrade` são os GCs que a grade pode pôr no ar (o `Motor`
  * os tira dos itens): só importa depois de `redefinir`.
@@ -23,12 +23,13 @@ function montar(g: GradeDoDia, { iniciais = [] as Fato[], realimentar = true, gc
   const executor = new Executor({ vmix, gc }, T, gcsDaGrade);
   const fatos: Fato[] = [...iniciais];
   const ocorrencias: Ocorrencia[] = [];
-  const aplicar = async (hora: string) => {
+  const aplicar = async (hora: string, inputsSemSinal: string[] = []) => {
     const agora = h(hora);
     vmix.agora = agora;
     gc.agora = agora;
     const linha = linhaDoTempo(g, realimentar ? fatos : iniciais, T);
-    const resultado = await executor.aplicar(estadoDesejado(g, linha, agora, T), agora);
+    const desejado = estadoDesejado(g, linha, agora, T, new Set(inputsSemSinal));
+    const resultado = await executor.aplicar(desejado, agora);
     fatos.push(...resultado.fatos);
     ocorrencias.push(...resultado.ocorrencias);
     return resultado;
@@ -484,6 +485,36 @@ describe('Executor', () => {
     await aplicar('10:11:15');
     expect(gc.chamadas).toEqual(['10:00:00 gc entrar gcL', '10:10:15 gc sair gcL', '10:11:15 gc sair gcL']);
     expect(ocorrencias.filter((o) => o.tipo === 'gcPreso')).toHaveLength(1);
+  });
+
+  it('live sem sinal fora do ar: não corta para ela nem gera liveFalhou; a camada no ar fica até o sinal voltar', async () => {
+    const { vmix, fatos, ocorrencias, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+      iniciais: [sinal('SRT-1', true, '09:59')],
+    });
+    vmix.falharNoAr('srt:SRT-1');
+    await aplicar('10:00'); // o corte falha: contingência por baixo
+    // O sinal some às 10:10 e o vMix volta: a linha ainda pede a live (15 s de imagem parada), mas ela não entra.
+    vmix.normalizarNoAr('srt:SRT-1');
+    fatos.push(sinal('SRT-1', false, '10:10'));
+    await aplicar('10:10:05', ['SRT-1']);
+    await aplicar('10:10:06', ['SRT-1']);
+    expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr srt:SRT-1 corte pos:0', '10:00:00 noAr fixo:contingencia corte pos:0']);
+    expect(ocorrencias).toEqual([{ tipo: 'liveFalhou', input: 'SRT-1', em: h('10:00') }]);
+
+    // O sinal volta: a live, que não foi dada como aplicada, entra no tick seguinte.
+    fatos.push(sinal('SRT-1', true, '10:10:10'));
+    await aplicar('10:10:10');
+    expect(noAr(vmix.chamadas).slice(2)).toEqual(['10:10:10 noAr srt:SRT-1 corte pos:0']);
+  });
+
+  it('live sem sinal com nada posto no ar (serviço reiniciado nos 15 s): contingência, não a live', async () => {
+    const { vmix, ocorrencias, aplicar } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+      iniciais: [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:10')],
+    });
+    await aplicar('10:10:05', ['SRT-1']);
+    await aplicar('10:10:06', ['SRT-1']);
+    expect(noAr(vmix.chamadas)).toEqual(['10:10:05 noAr fixo:contingencia corte pos:0']);
+    expect(ocorrencias).toEqual([]);
   });
 
   it('reserva continua no ar quando o corte para a live que chegou falha', async () => {

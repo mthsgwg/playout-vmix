@@ -16,6 +16,12 @@ export interface EstadoDesejado {
   /** `gravacaoId !== null`. */
   gravando: boolean;
   preCarregar: Carga[];
+  /**
+   * Inputs SRT sem sinal agora (último sinal observado ausente). O executor nunca corta para uma live cujo input
+   * está aqui: a linha ainda pede a live nos 15 s de imagem parada depois de uma queda, e esse tempo só vale para
+   * a live que já está no ar (§6.5).
+   */
+  inputsSemSinal: ReadonlySet<string>;
 }
 
 export function chaveCarga(itemId: string, alvo: 'item' | 'reserva'): string {
@@ -91,8 +97,17 @@ function gravacaoEm(grade: GradeDoDia, linha: Linha, agora: Instante): string | 
   return ultimaAcao(grade.acoesGravacao, agora)?.comando === 'iniciar' ? 'solta' : null;
 }
 
-/** O que deve estar no ar, gravando e carregado em `agora`, dada a linha do tempo já projetada. */
-export function estadoDesejado(grade: GradeDoDia, linha: Linha, agora: Instante, tempos: Tempos): EstadoDesejado {
+/**
+ * O que deve estar no ar, gravando e carregado em `agora`, dada a linha do tempo já projetada. `inputsSemSinal`
+ * (quem chama sabe o último sinal de cada input) vai para o executor como está.
+ */
+export function estadoDesejado(
+  grade: GradeDoDia,
+  linha: Linha,
+  agora: Instante,
+  tempos: Tempos,
+  inputsSemSinal: ReadonlySet<string> = new Set(),
+): EstadoDesejado {
   const segmento = segmentoEm(linha, agora);
   const gravacaoId = gravacaoEm(grade, linha, agora);
   return {
@@ -101,5 +116,6 @@ export function estadoDesejado(grade: GradeDoDia, linha: Linha, agora: Instante,
     gravacaoId,
     gravando: gravacaoId !== null,
     preCarregar: cargasEm(linha, agora, tempos),
+    inputsSemSinal,
   };
 }

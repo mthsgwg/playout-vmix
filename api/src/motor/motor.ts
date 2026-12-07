@@ -27,6 +27,8 @@ export class Motor {
   private readonly _fatos: Fato[] = [];
   /** Último sinal registrado de cada input SRT (para não registrar repetição). */
   private readonly ultimoSinal = new Map<string, boolean>();
+  /** Inputs SRT das lives da grade. */
+  private readonly inputsSrt: readonly string[];
   /** Linha do tempo com os fatos atuais; `null` depois que um fato novo a invalidou. */
   private linhaEmCache: Linha | null = null;
   private readonly nominal: Linha;
@@ -44,6 +46,7 @@ export class Motor {
       throw new Error(`grade inválida: ${[...new Set(problemas.map((p) => p.tipo))].join(', ')}`);
     }
     this.nominal = planoNominal(grade, tempos);
+    this.inputsSrt = [...new Set(grade.itens.flatMap((item) => (item.tipo === 'live' ? [item.inputSrt] : [])))];
     const gcsDaGrade = [...new Set(grade.itens.flatMap((item) => item.gcs.map((gc) => gc.gcPadraoId)))];
     this.executor = new Executor(portas, tempos, gcsDaGrade);
     this.avisador = new Avisador(grade, tempos);
@@ -65,7 +68,7 @@ export class Motor {
     if (this.tickEmAndamento) return;
     this.tickEmAndamento = true;
     try {
-      const desejado = estadoDesejado(this.grade, this.linha(), agora, this.tempos);
+      const desejado = estadoDesejado(this.grade, this.linha(), agora, this.tempos, this.inputsSemSinal());
       const { fatos, ocorrencias } = await this.executor.aplicar(desejado, agora);
       this.acrescentar(fatos);
       for (const aviso of this.avisador.avaliar(this.linha(), this._fatos, agora, ocorrencias)) this.enviar(aviso);
@@ -120,6 +123,11 @@ export class Motor {
 
   registro(agora: Instante): LinhaRegistro[] {
     return montarRegistro(this.grade, this.linha(), this.nominal, agora);
+  }
+
+  /** Inputs SRT da grade cujo último sinal observado não é presente (nunca observado conta como sem sinal). */
+  private inputsSemSinal(): Set<string> {
+    return new Set(this.inputsSrt.filter((input) => this.ultimoSinal.get(input) !== true));
   }
 
   private acrescentar(fatos: readonly Fato[]): void {

@@ -45,6 +45,13 @@ describe('estadoDesejado', () => {
     expect(em(g, '10:02:25', [sinal('SRT-1', true, '10:01'), sinal('SRT-1', false, '10:02:10')]).gcs).toEqual([]);
   });
 
+  it('inputsSemSinal: o que o chamador informou; vazio por padrão', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    const linha = linhaDoTempo(g, [], T);
+    expect(estadoDesejado(g, linha, h('10:30'), T).inputsSemSinal).toEqual(new Set());
+    expect(estadoDesejado(g, linha, h('10:30'), T, new Set(['SRT-1'])).inputsSemSinal).toEqual(new Set(['SRT-1']));
+  });
+
   it('GC fora do item nunca aparece', () => {
     const g = grade([
       gravado('A', 45, '12:00', {

@@ -1,7 +1,8 @@
 import { Motor } from './motor';
 import { GradeDoDia } from './tipos';
-import { gravado, grade, live, programaG, sinal } from './testes/fabricas';
+import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso } from './testes/portas-falsas';
+import { simular } from './testes/simulador';
 import { h } from './testes/tempo';
 
 function portas() {
@@ -246,5 +247,92 @@ describe('Motor', () => {
     await tick(h('10:11'));
     expect(motor.encerrado(h('10:10:59'))).toBe(false);
     expect(motor.encerrado(h('10:11'))).toBe(true);
+  });
+});
+
+describe('Motor — nunca corta para uma live sem sinal (§6.5: uma tela congelada nunca vai ao ar)', () => {
+  /** Chamadas `noAr` a partir de `hora` ('HH:MM:SS' no começo de cada chamada). */
+  const noArDesde = (chamadas: string[], hora: string) => noAr(chamadas).filter((c) => c >= hora);
+
+  it('corte para a live falhou e o sinal some: o vMix que volta nos 15 s não põe a imagem congelada no ar', async () => {
+    const { vmix, gc, motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    vmix.falharNoArEntre('srt:SRT-1', h('10:00'), h('10:10:05'));
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('09:59'),
+      ate: h('10:10:30'),
+      passoMs: 1000,
+      sinais: [
+        ['SRT-1', true, '09:59'],
+        ['SRT-1', false, '10:10'],
+      ],
+    });
+    expect(noAr(vmix.chamadas).slice(0, 2)).toEqual([
+      '10:00:00 noAr srt:SRT-1 corte pos:0',
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+    ]);
+    // Sem sinal desde 10:10: nenhuma tentativa de live; a contingência que já estava no ar fica.
+    expect(noArDesde(vmix.chamadas, '10:10')).toEqual(['10:10:15 noAr fixo:contingencia corte pos:0']);
+  });
+
+  it('com a reserva no ar por baixo de um corte para a live que falhou: a reserva fica até a contingência', async () => {
+    const { vmix, gc, motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('R', 40) })]));
+    vmix.falharNoArEntre('srt:SRT-1', h('10:10'), h('10:20:05'));
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('09:59'),
+      ate: h('10:20:30'),
+      passoMs: 1000,
+      sinais: [
+        ['SRT-1', true, '10:10'],
+        ['SRT-1', false, '10:20'],
+      ],
+    });
+    expect(noAr(vmix.chamadas).slice(0, 3)).toEqual([
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+      '10:05:00 noAr carregado:L:reserva corte pos:0',
+      '10:10:00 noAr srt:SRT-1 corte pos:0',
+    ]);
+    expect(noArDesde(vmix.chamadas, '10:20')).toEqual(['10:20:15 noAr fixo:contingencia corte pos:0']);
+  });
+
+  it('live no ar que perde o sinal: nenhum comando nos 15 s, contingência depois', async () => {
+    const { vmix, gc, motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('09:59'),
+      ate: h('10:10:30'),
+      passoMs: 1000,
+      sinais: [
+        ['SRT-1', true, '09:59'],
+        ['SRT-1', false, '10:10'],
+      ],
+    });
+    expect(vmix.chamadas.filter((c) => c >= '10:00:01')).toEqual(['10:10:15 noAr fixo:contingencia corte pos:0']);
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr srt:SRT-1 corte pos:0',
+      '10:10:15 noAr fixo:contingencia corte pos:0',
+    ]);
+  });
+
+  it('a live sem sinal é tentada de novo a cada tick: o sinal volta e ela entra', async () => {
+    const { vmix, gc, motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    vmix.falharNoArEntre('srt:SRT-1', h('10:00'), h('10:10:05'));
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('09:59'),
+      ate: h('10:10:30'),
+      passoMs: 1000,
+      sinais: [
+        ['SRT-1', true, '09:59'],
+        ['SRT-1', false, '10:10'],
+        ['SRT-1', true, '10:10:10'],
+      ],
+    });
+    expect(noArDesde(vmix.chamadas, '10:10')).toEqual(['10:10:10 noAr srt:SRT-1 corte pos:0']);
   });
 });
