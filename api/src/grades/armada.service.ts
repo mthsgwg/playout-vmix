@@ -1,0 +1,262 @@
+import { isDeepStrictEqual } from 'node:util';
+import { Inject, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
+import {
+  conferirEdicao,
+  conflitos,
+  diaMes,
+  EdicaoRecusada,
+  GradeDoDia,
+  hora,
+  Instante,
+  ProblemaEdicao,
+  validarGrade,
+} from '../motor';
+import { PlayoutService } from '../no-ar/playout.service';
+import { ConfigPlayout } from '../runtime/config';
+import { descreverProblema } from '../runtime/textos-da-grade';
+import { CONFIG, DEPENDENCIAS, DependenciasServico } from '../servico/dependencias';
+import { falhar, motivoDe } from '../servico/erros';
+import { TipoEvento } from '../servico/evento.entity';
+import { EventosService } from '../servico/eventos.service';
+import { GradeEntidade } from './grade.entity';
+import { doBanco, semGrade } from './grades.service';
+import { instante, textoDaData } from './horarios';
+import { paraGradeDoMotor } from './para-o-motor';
+import { congelar, ContextoDeResolucao, reescolherPastas, vemDePasta } from './resolucao';
+import { textoDoConflito, textoDoProblemaDeEdicao } from './textos';
+import { Congelado, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
+
+const JA_ARMADA = 'a grade já está armada';
+const naoArmada = (data: string): string => `a grade de ${textoDaData(data)} não está armada`;
+const quantosItens = (n: number): string => (n === 1 ? '1 item' : `${n} itens`);
+
+/** Armar com a grade já no ar faria o motor nascer no meio dela e assumir o vMix: 409. */
+function recusarSeJaComecou(data: string, itens: ItemModelo[], agora: Instante): void {
+  const primeiro = itens[0].inicio;
+  // O primeiro item sem horário fixo é recusado adiante, pelo `validarGrade`.
+  if (primeiro.tipo !== 'fixo') return;
+  const inicio = instante(data, primeiro.horario);
+  if (agora < inicio) return;
+  falhar(
+    409,
+    `a grade de ${diaMes(data)} já começou às ${hora(inicio)}; armar agora assumiria o vMix no meio dela. Tire os ` +
+      'itens que já passaram e arme de novo',
+  );
+}
+
+/** O item como o banco o devolve (`simple-json`): só o que o JSON guarda. */
+const comoJson = (valor: unknown): unknown => JSON.parse(JSON.stringify(valor));
+
+/** O congelado guardado, se o item novo tem o mesmo id e os mesmos campos (fora o `congelado`); senão `null`. */
+function congeladoQueServe(novo: ItemModelo, guardados: ReadonlyMap<string, ItemDia>): Congelado | null {
+  const guardado = guardados.get(novo.id);
+  if (guardado === undefined || guardado.congelado === null) return null;
+  const { congelado, ...doModelo } = guardado;
+  return isDeepStrictEqual(comoJson(novo), comoJson(doModelo)) ? congelado : null;
+}
+
+/**
+ * A grade armada: armar (congelar episódios, durações e o input das lives), desarmar e editar, inclusive a que está no
+ * ar, dentro das regras de edição do motor. Cada mudança vai ao banco num comando condicionado ao estado lido (armada
+ * ou não), grava um evento e avisa o runtime (`PlayoutService.recarregar`).
+ */
+@Injectable()
+export class ArmadaService {
+  constructor(
+    @InjectRepository(GradeEntidade) private readonly repositorio: Repository<GradeEntidade>,
+    @Inject(DEPENDENCIAS) private readonly dependencias: DependenciasServico,
+    @Inject(CONFIG) private readonly config: ConfigPlayout,
+    private readonly playout: PlayoutService,
+    private readonly eventos: EventosService,
+  ) {}
+
+  /**
+   * Congela todos os itens (o vMix é lido uma vez, só se a grade tem live) e arma, num comando só. Recusa: sem grade
+   * 404; armada 409; sem itens 400; já começou 409; vMix fora ou item que não congela 422 (com todos os itens que
+   * falharam); grade que o motor não aceita 400. Devolve a grade e os conflitos do plano, em texto (avisam, não
+   * recusam).
+   */
+  async armar(data: string): Promise<{ grade: GradeSalva; conflitos: string[] }> {
+    const linha = await this.linhaDaData(data);
+    if (linha.armada) falhar(409, JA_ARMADA);
+    if (linha.itens.length === 0) falhar(400, 'a grade não tem itens para armar');
+    recusarSeJaComecou(data, linha.itens, this.agora());
+
+    const estado = linha.itens.some((item) => item.tipo === 'live') ? await this.lerVmix() : null;
+    const itens = await this.congelarItens(linha.itens, (item) => congelar(item, this.contexto(estado)));
+
+    // O ffprobe pode ter levado segundos: a grade pode ter começado nesse meio-tempo.
+    const agora = this.agora();
+    recusarSeJaComecou(data, linha.itens, agora);
+    const grade: GradeSalva = { data, armada: true, armadaEm: agora, itens, gravacoes: linha.gravacoes };
+    const doMotor = this.gradeValida(grade);
+    const textos = conflitos(doMotor, this.config.tempos).map((c) => textoDoConflito(c, doMotor));
+
+    // Condicionado a "não armada" e ao rascunho que foi lido: nem dois armar, nem um armar por cima de uma edição do
+    // rascunho que chegou durante o ffprobe.
+    const { affected } = await this.repositorio.update(
+      { data, armada: false, atualizadoEm: linha.atualizadoEm },
+      { armada: true, armadaEm: agora, itens, atualizadoEm: agora },
+    );
+    if (affected === 0) await this.recusarArmarQueMudou(data);
+    await this.registrar(data, agora, 'armar', `grade de ${textoDaData(data)} armada (${quantosItens(itens.length)})`);
+    await this.playout.recarregar(data);
+    return { grade, conflitos: textos };
+  }
+
+  /** Volta a grade a rascunho, sem nada congelado. Não armada 409; no ar 409 (lá o caminho é "Assumir manual"). */
+  async desarmar(data: string): Promise<GradeSalva> {
+    const linha = await this.linhaDaData(data);
+    if (!linha.armada) falhar(409, naoArmada(data));
+    if (this.playout.dataEmAndamento === data) falhar(409, 'a grade está no ar; use Assumir manual');
+
+    const agora = this.agora();
+    const itens = linha.itens.map((item) => ({ ...item, congelado: null }));
+    const { affected } = await this.repositorio.update(
+      { data, armada: true },
+      { armada: false, armadaEm: null, itens, atualizadoEm: agora },
+    );
+    if (affected === 0) await this.recusarNaoArmada(data);
+    await this.registrar(data, agora, 'desarmar', `grade de ${textoDaData(data)} desarmada`);
+    await this.playout.recarregar(data);
+    return { data, armada: false, armadaEm: null, itens, gravacoes: linha.gravacoes };
+  }
+
+  /**
+   * O PUT da grade armada, com os itens já conferidos (`problemasDosItens`). O item com o mesmo id e os mesmos campos
+   * do guardado fica com o congelado dele, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora.
+   */
+  async editar(atual: GradeSalva, itens: ItemModelo[], gravacoes: GravacaoModelo[]): Promise<GradeSalva> {
+    const guardados = new Map(atual.itens.map((item) => [item.id, item]));
+    const lerOVmix = itens.some((item) => item.tipo === 'live' && congeladoQueServe(item, guardados) === null);
+    const estado = lerOVmix ? await this.lerVmix() : null;
+    const novos = await this.congelarItens(
+      itens,
+      async (item) => congeladoQueServe(item, guardados) ?? congelar(item, this.contexto(estado)),
+    );
+    return this.aplicarEdicao(atual, { ...atual, itens: novos, gravacoes });
+  }
+
+  /**
+   * Escolhe de novo o episódio das origens `pasta` do item (a do gravado, a reserva da live) e segue o caminho da
+   * edição. Não armada 409; item que não existe 404; item sem pasta 400.
+   */
+  async reescolher(data: string, itemId: string): Promise<GradeSalva> {
+    const atual = doBanco(await this.linhaDaData(data));
+    if (!atual.armada) falhar(409, naoArmada(data));
+    const alvo = atual.itens.find((item) => item.id === itemId);
+    if (alvo === undefined) falhar(404, `a grade de ${textoDaData(data)} não tem o item "${itemId}"`);
+    if (!vemDePasta(alvo)) falhar(400, 'o item não vem de uma pasta');
+
+    const [novo] = await this.congelarItens([alvo], (item) => reescolherPastas(item, this.contexto(null)));
+    return this.aplicarEdicao(atual, { ...atual, itens: atual.itens.map((item) => (item === alvo ? novo : item)) });
+  }
+
+  /**
+   * O caminho comum da edição da grade armada, com tudo congelado: `validarGrade` (400); `conferirEdicao` com os fatos
+   * mais novos da data (409); a troca no motor em andamento (`EdicaoRecusada` 409; outro erro é 500, e nada é salvo);
+   * e então salva, grava o evento `edicao` e avisa o runtime.
+   */
+  private async aplicarEdicao(atual: GradeSalva, nova: GradeSalva): Promise<GradeSalva> {
+    const { data } = nova;
+    const gradeNova = this.gradeValida(nova);
+    // As duas pelo mesmo `paraGradeDoMotor`: o motor compara itens com `isDeepStrictEqual`.
+    const gradeAntiga = paraGradeDoMotor(atual);
+    const recusar = (problemas: ProblemaEdicao[]): never =>
+      falhar(409, problemas.map((p) => textoDoProblemaDeEdicao(p, gradeAntiga, gradeNova)));
+
+    // Da conferência à troca, sem `await`: as duas veem o mesmo relógio, os mesmos fatos e o mesmo motor.
+    const agora = this.agora();
+    const problemas = conferirEdicao(gradeAntiga, gradeNova, this.playout.fatosDe(data), this.config.tempos, agora);
+    if (problemas.length > 0) recusar(problemas);
+    if (this.playout.dataEmAndamento === data) {
+      try {
+        this.playout.trocarGrade(gradeNova, agora);
+      } catch (erro) {
+        if (erro instanceof EdicaoRecusada) recusar(erro.problemas);
+        throw erro;
+      }
+    }
+
+    const { affected } = await this.repositorio.update(
+      { data, armada: true },
+      { itens: nova.itens, gravacoes: nova.gravacoes, atualizadoEm: agora },
+    );
+    if (affected === 0) await this.recusarNaoArmada(data);
+    await this.registrar(data, agora, 'edicao', `grade de ${diaMes(data)} editada`);
+    await this.playout.recarregar(data);
+    return nova;
+  }
+
+  /**
+   * Congela item por item, juntando os erros: algum erro, 422 com uma linha `"<nome>": <motivo>` por item. Um de cada
+   * vez: o ffprobe roda na máquina do vMix, que pode estar no ar.
+   */
+  private async congelarItens<T extends ItemModelo>(
+    itens: T[],
+    congelarItem: (item: T) => Promise<Congelado>,
+  ): Promise<ItemDia[]> {
+    const prontos: ItemDia[] = [];
+    const erros: string[] = [];
+    for (const item of itens) {
+      try {
+        prontos.push({ ...item, congelado: await congelarItem(item) });
+      } catch (erro) {
+        erros.push(`"${item.nome}": ${motivoDe(erro)}`);
+      }
+    }
+    if (erros.length > 0) falhar(422, erros);
+    return prontos;
+  }
+
+  /** O estado do vMix, só leitura; fora do ar, 422. */
+  private async lerVmix(): Promise<EstadoVmix> {
+    try {
+      return await this.dependencias.vmixEstado();
+    } catch (erro) {
+      return falhar(422, `vMix não respondeu (${motivoDe(erro)}); as lives precisam do vMix para achar o input`);
+    }
+  }
+
+  /** A grade do motor, se ele a aceita; senão 400 com o que o `validarGrade` achou. */
+  private gradeValida(grade: GradeSalva): GradeDoDia {
+    const doMotor = paraGradeDoMotor(grade);
+    const problemas = [...new Set(validarGrade(doMotor).map(descreverProblema))];
+    if (problemas.length > 0) falhar(400, problemas);
+    return doMotor;
+  }
+
+  private contexto(estado: EstadoVmix | null): ContextoDeResolucao {
+    return { arquivos: this.dependencias.arquivos, midia: this.dependencias.midia, estado };
+  }
+
+  private agora(): Instante {
+    return this.dependencias.relogio();
+  }
+
+  private async linhaDaData(data: string): Promise<GradeEntidade> {
+    const linha = await this.repositorio.findOneBy({ data });
+    if (linha === null) falhar(404, semGrade(data));
+    return linha;
+  }
+
+  /** O armar não mexeu em nada: a grade sumiu (404), foi armada por outro pedido (409) ou o rascunho mudou (409). */
+  private async recusarArmarQueMudou(data: string): Promise<never> {
+    const linha = await this.linhaDaData(data);
+    if (linha.armada) falhar(409, JA_ARMADA);
+    return falhar(409, `a grade de ${textoDaData(data)} mudou enquanto era armada; confira e arme de novo`);
+  }
+
+  /** Um comando condicionado a "armada" não mexeu em nada: a grade sumiu (404) ou foi desarmada (409). */
+  private async recusarNaoArmada(data: string): Promise<never> {
+    await this.linhaDaData(data);
+    return falhar(409, naoArmada(data));
+  }
+
+  private registrar(data: string, em: Instante, tipo: TipoEvento, texto: string): Promise<void> {
+    return this.eventos.registrar({ data, em, tipo, texto: `${hora(em)} — ${texto}` });
+  }
+}

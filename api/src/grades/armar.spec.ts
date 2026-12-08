@@ -1,0 +1,737 @@
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { EstadoVmix, InputVmix } from '../adaptadores/vmix/estado-vmix';
+import { InfoArquivo, SistemaDeArquivos } from '../midia/arquivos';
+import { LeitorDeMidia } from '../midia/leitor-de-midia';
+import { EdicaoRecusada, Instante } from '../motor';
+import { h } from '../motor/testes/tempo';
+import { PlayoutService } from '../no-ar/playout.service';
+import { Evento } from '../servico/evento.entity';
+import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
+import { criarRuntimeDeTeste, RuntimeDeTeste } from '../servico/testes/runtime-de-teste';
+import { GradeEntidade } from './grade.entity';
+import { GradeSalva, ItemDia } from './tipos';
+
+const SABADO = '2026-12-12';
+/** Um horário do sábado. */
+const t = (hora: string): Instante => h(`${SABADO} ${hora}`);
+const QUINTA = '2026-12-10T12:00:00-03:00';
+const noSabado = (hora: string): string => `${SABADO}T${hora}-03:00`;
+const RECENTE = Date.parse('2026-12-10T10:00:00-03:00');
+const ANTES = Date.parse('2026-12-03T10:00:00-03:00');
+const MIN = 60_000;
+
+const pasta = (caminho: string) => ({ tipo: 'pasta', caminho });
+const arquivo = (caminho: string) => ({ tipo: 'arquivo', caminho });
+const inicioEm = (horario: string | null) => (horario === null ? { tipo: 'emSeguida' } : { tipo: 'fixo', horario });
+
+/** Os itens como a tela os manda. */
+const gravado = (id: string, nome: string, horario: string | null, origem: object) => ({
+  id,
+  nome,
+  tipo: 'gravado',
+  inicio: inicioEm(horario),
+  origem,
+});
+const live = (id: string, nome: string, horario: string, limite: string, input: string, reserva: object | null) => ({
+  id,
+  nome,
+  tipo: 'live',
+  inicio: inicioEm(horario),
+  input,
+  limite,
+  reserva,
+});
+
+const arq = (caminho: string, modificadoEm = RECENTE, tamanho = 1000): InfoArquivo => ({
+  caminho,
+  modificadoEm,
+  tamanho,
+});
+
+const inputVmix = (number: number, key: string, title: string, type: string): InputVmix => ({
+  key,
+  number,
+  title,
+  type,
+  state: 'Running',
+  posicaoMs: 0,
+  duracaoMs: 0,
+  meterF1: 0,
+  meterF2: 0,
+});
+
+/** O vMix do preset: fora de ordem de número, com um input `PO·` que o playout carregou. */
+const ESTADO: EstadoVmix = {
+  versao: '29.0.0.0',
+  edicao: '4K',
+  inputs: [
+    inputVmix(4, 'KEY-SRT', 'SRT Missa', 'SRT'),
+    inputVmix(1, 'KEY-RM', 'Rede Minas', 'Capture'),
+    inputVmix(3, 'KEY-PO', 'PO·G:jornal·0123abcd', 'Video'),
+    inputVmix(2, 'KEY-CONT', 'Contingência', 'VideoList'),
+    inputVmix(5, 'KEY-SRT2', 'SRT Culto', 'SRT'),
+  ],
+  ativo: 1,
+  externo: true,
+  gravando: false,
+};
+
+interface Servico {
+  teste: AppDeTeste;
+  playout: PlayoutService;
+  rt: RuntimeDeTeste;
+  grades: Repository<GradeEntidade>;
+  eventos: Repository<Evento>;
+  /** Acerta o relógio das portas falsas e dá um ciclo do runtime. */
+  ciclo(agora: Instante): Promise<void>;
+}
+
+describe('armar, desarmar e editar a grade armada', () => {
+  /** O disco falso: as pastas por caminho e os arquivos soltos que `info` acha. */
+  let pastas: Record<string, InfoArquivo[]>;
+  let soltos: InfoArquivo[];
+  /** A duração que o ffprobe falso lê de cada caminho (padrão 30 min), ou o erro dele. */
+  let duracoes: Record<string, number | Error>;
+  const arquivos: SistemaDeArquivos = {
+    info: jest.fn(async (caminho: string) => {
+      const achado = soltos.find((a) => a.caminho === caminho);
+      if (!achado) throw new Error(`o arquivo "${caminho}" não existe`);
+      return achado;
+    }),
+    listar: jest.fn(async (caminho: string) => {
+      const lista = pastas[caminho];
+      if (!lista) throw new Error(`a pasta "${caminho}" não existe`);
+      return lista;
+    }),
+    espacoLivre: jest.fn(async () => 0),
+  };
+  const midia = { duracaoMs: jest.fn<Promise<number>, [string]>() } satisfies LeitorDeMidia;
+  const vmixEstado = jest.fn<Promise<EstadoVmix>, []>();
+  const abertos: AppDeTeste[] = [];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    pastas = {};
+    soltos = [];
+    duracoes = {};
+    midia.duracaoMs.mockImplementation(async (caminho) => {
+      const lida = duracoes[caminho] ?? 30 * MIN;
+      if (lida instanceof Error) throw lida;
+      return lida;
+    });
+    vmixEstado.mockResolvedValue(ESTADO);
+  });
+
+  afterEach(async () => {
+    for (const aberto of abertos.splice(0)) await aberto.fechar();
+  });
+
+  async function subir(agora = QUINTA): Promise<Servico> {
+    const rt = criarRuntimeDeTeste();
+    const teste = await criarAppDeTeste({
+      agora,
+      dependencias: { arquivos, midia, vmixEstado, criarRuntime: rt.criarRuntime, avisos: rt.avisos },
+    });
+    abertos.push(teste);
+    const playout = teste.app.get(PlayoutService);
+    return {
+      teste,
+      playout,
+      rt,
+      grades: teste.app.get(getRepositoryToken(GradeEntidade)),
+      eventos: teste.app.get(getRepositoryToken(Evento)),
+      async ciclo(instante) {
+        rt.vmix.agora = instante;
+        rt.gc.agora = instante;
+        await playout.runtime.ciclo(instante);
+      },
+    };
+  }
+
+  /** O rascunho do sábado, pelo caminho da tela: o modelo do sábado e a grade gerada dele. */
+  async function rascunho(servico: Servico, itens: object[], gravacoes: object[] = []): Promise<GradeSalva> {
+    expect((await servico.teste.http.put('/api/modelos/6').send({ itens, gravacoes })).status).toBe(200);
+    const gerar = await servico.teste.http.post(`/api/grades/${SABADO}/gerar`);
+    expect(gerar.status).toBe(200);
+    return gerar.body as GradeSalva;
+  }
+
+  async function armada(servico: Servico, itens: object[], gravacoes: object[] = []): Promise<GradeSalva> {
+    await rascunho(servico, itens, gravacoes);
+    const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+    expect(res.status).toBe(200);
+    return res.body.grade as GradeSalva;
+  }
+
+  const guardada = async (servico: Servico) => servico.grades.findOneByOrFail({ data: SABADO });
+  const textosDosEventos = async (servico: Servico) =>
+    (await servico.eventos.find({ order: { id: 'ASC' } })).map((e) => `${e.tipo}: ${e.texto}`);
+  /** O PUT da grade com os itens e gravações que a tela tem (o corpo do GET, com o `congelado` que ela devolve). */
+  const editar = (servico: Servico, grade: { itens: object[]; gravacoes: object[] }) =>
+    servico.teste.http.put(`/api/grades/${SABADO}`).send({ itens: grade.itens, gravacoes: grade.gravacoes });
+
+  describe('POST /api/grades/:data/armar', () => {
+    it('armar congela o episódio da pasta, a duração do ffprobe e a key do input da live', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4', ANTES), arq('D:\\Jornal\\ep-2.mp4', RECENTE, 2000)];
+      soltos = [arq('D:\\reserva.mp4', RECENTE, 500)];
+      duracoes = { 'D:\\Jornal\\ep-2.mp4': 25 * MIN, 'D:\\reserva.mp4': 20 * MIN };
+      await rascunho(servico, [
+        gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal')),
+        live('missa', 'Missa', '10:00', '11:30', 'srt  missa', arquivo('D:\\reserva.mp4')),
+      ]);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(200);
+      expect(res.body.conflitos).toEqual([]);
+      const { grade } = res.body;
+      expect(grade).toMatchObject({ data: SABADO, armada: true, armadaEm: Date.parse(QUINTA) });
+      expect(grade.itens.map((i: ItemDia) => i.congelado)).toEqual([
+        {
+          tipo: 'gravado',
+          arquivo: { caminho: 'D:\\Jornal\\ep-2.mp4', modificadoEm: RECENTE, tamanho: 2000, duracaoMs: 25 * MIN },
+        },
+        {
+          tipo: 'live',
+          inputKey: 'KEY-SRT',
+          reserva: { caminho: 'D:\\reserva.mp4', modificadoEm: RECENTE, tamanho: 500, duracaoMs: 20 * MIN },
+        },
+      ]);
+      expect(vmixEstado).toHaveBeenCalledTimes(1);
+      expect((await servico.teste.http.get(`/api/grades/${SABADO}`)).body.grade).toEqual(grade);
+      expect(await textosDosEventos(servico)).toEqual(['armar: 12h00 — grade de sábado 12/12 armada (2 itens)']);
+
+      // O runtime já tem a grade: 10 min antes do primeiro item, o motor dela nasce, com a key da live.
+      await servico.ciclo(t('05:50'));
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+      expect(servico.playout.runtime.motor?.grade.itens[1]).toMatchObject({ tipo: 'live', inputSrt: 'KEY-SRT' });
+    });
+
+    it('armar com dois arquivos que não abrem: 422 com os dois itens', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\jornal.mp4'), arq('D:\\show.mp4')];
+      duracoes = {
+        'D:\\abertura.mp4': new Error('o arquivo "D:\\abertura.mp4" não abriu: moov atom not found'),
+        'D:\\show.mp4': new Error('o arquivo "D:\\show.mp4" não abriu: Invalid data found when processing input'),
+      };
+      await rascunho(servico, [
+        gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4')),
+        gravado('jornal', 'Jornal', null, arquivo('D:\\jornal.mp4')),
+        gravado('show', 'Show', null, arquivo('D:\\show.mp4')),
+      ]);
+      const antes = await guardada(servico);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(422);
+      expect(res.body).toEqual({
+        statusCode: 422,
+        message: [
+          '"Abertura": o arquivo "D:\\abertura.mp4" não abriu: moov atom not found',
+          '"Show": o arquivo "D:\\show.mp4" não abriu: Invalid data found when processing input',
+        ],
+      });
+      expect(midia.duracaoMs).toHaveBeenCalledTimes(3);
+      expect(await guardada(servico)).toEqual(antes);
+      expect(await textosDosEventos(servico)).toEqual([]);
+    });
+
+    it('armar com a pasta vazia e o arquivo que sumiu: 422 com o motivo de cada um', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\leia-me.txt')];
+      await rascunho(servico, [
+        gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal')),
+        gravado('show', 'Show', null, arquivo('D:\\show.mp4')),
+      ]);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(422);
+      expect(res.body.message).toEqual([
+        '"Jornal": a pasta "D:\\Jornal" não tem nenhum vídeo',
+        '"Show": o arquivo "D:\\show.mp4" não existe',
+      ]);
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+    });
+
+    it('armar sem live não lê o vMix', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4')];
+      await rascunho(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(200);
+      expect(vmixEstado).toHaveBeenCalledTimes(0);
+      expect(await textosDosEventos(servico)).toEqual(['armar: 12h00 — grade de sábado 12/12 armada (1 item)']);
+    });
+
+    it('armar com live e vMix fora: 422', async () => {
+      const servico = await subir();
+      vmixEstado.mockRejectedValue(new Error('vMix estado: sem resposta em 2000 ms'));
+      await rascunho(servico, [live('missa', 'Missa', '10:00', '11:30', 'SRT Missa', null)]);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(422);
+      expect(res.body).toEqual({
+        statusCode: 422,
+        message: [
+          'vMix não respondeu (vMix estado: sem resposta em 2000 ms); as lives precisam do vMix para achar o input',
+        ],
+      });
+      expect(vmixEstado).toHaveBeenCalledTimes(1);
+      expect((await guardada(servico)).armada).toBe(false);
+    });
+
+    it('armar com o input da live que não existe, ou que é um PO·: 422 com o item', async () => {
+      const servico = await subir();
+      await rascunho(servico, [
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Outra', null),
+        live('culto', 'Culto', '11:00', '12:00', '3', null),
+      ]);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(422);
+      expect(res.body.message).toEqual([
+        '"Missa": não achei o input "SRT Outra" no vMix',
+        '"Culto": o input 3 "PO·G:jornal·0123abcd" tem título começando por "PO·", que é só dos inputs que o ' +
+          'playout cria e apaga; renomeie-o no vMix',
+      ]);
+      expect(vmixEstado).toHaveBeenCalledTimes(1);
+    });
+
+    it('armar grade que já começou: 409', async () => {
+      const servico = await subir(noSabado('06:00:00'));
+      soltos = [arq('D:\\abertura.mp4')];
+      await rascunho(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        statusCode: 409,
+        message: [
+          'a grade de 12/12 já começou às 06h00; armar agora assumiria o vMix no meio dela. Tire os itens que já ' +
+            'passaram e arme de novo',
+        ],
+      });
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect((await guardada(servico)).armada).toBe(false);
+    });
+
+    it('armar quando a grade começa durante o ffprobe: 409, e ela fica sem armar', async () => {
+      const servico = await subir(noSabado('05:59:58'));
+      soltos = [arq('D:\\abertura.mp4')];
+      await rascunho(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
+      midia.duracaoMs.mockImplementationOnce(async () => {
+        servico.teste.relogio.avancar(5_000);
+        return 30 * MIN;
+      });
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(409);
+      expect(res.body.message[0]).toMatch(/^a grade de 12\/12 já começou às 06h00/);
+      expect((await guardada(servico)).armada).toBe(false);
+    });
+
+    it('sem grade: 404; já armada: 409; sem itens: 400', async () => {
+      const servico = await subir();
+      const semGrade = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(semGrade.status).toBe(404);
+      expect(semGrade.body).toEqual({ statusCode: 404, message: ['não há grade de sábado 12/12'] });
+
+      soltos = [arq('D:\\abertura.mp4')];
+      await armada(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
+      const deNovo = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(deNovo.status).toBe(409);
+      expect(deNovo.body).toEqual({ statusCode: 409, message: ['a grade já está armada'] });
+
+      await servico.grades.update({ data: SABADO }, { armada: false, armadaEm: null, itens: [] });
+      const vazia = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(vazia.status).toBe(400);
+      expect(vazia.body).toEqual({ statusCode: 400, message: ['a grade não tem itens para armar'] });
+    });
+
+    it(':data inválida: 400', async () => {
+      const servico = await subir();
+      const res = await servico.teste.http.post('/api/grades/2026-02-30/armar');
+      expect(res.status).toBe(400);
+      expect(res.body.message[0]).toMatch(/^data: data inválida "2026-02-30"/);
+    });
+
+    it('armado por outro pedido durante o ffprobe: 409, e o que o outro armou fica', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4')];
+      await rascunho(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
+      midia.duracaoMs.mockImplementationOnce(async () => {
+        await servico.grades.update({ data: SABADO }, { armada: true, armadaEm: 1 });
+        return 30 * MIN;
+      });
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual(['a grade já está armada']);
+      expect(await guardada(servico)).toMatchObject({ armada: true, armadaEm: 1 });
+      expect(await textosDosEventos(servico)).toEqual([]);
+    });
+
+    it('rascunho editado durante o ffprobe: 409, e a edição não se perde', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4')];
+      await rascunho(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
+      const editado = { itens: [gravado('abertura', 'Abertura nova', '07:00', arquivo('D:\\abertura.mp4'))] };
+      midia.duracaoMs.mockImplementationOnce(async () => {
+        servico.teste.relogio.avancar(1_000);
+        expect((await servico.teste.http.put(`/api/grades/${SABADO}`).send(editado)).status).toBe(200);
+        return 30 * MIN;
+      });
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual(['a grade de sábado 12/12 mudou enquanto era armada; confira e arme de novo']);
+      expect(await guardada(servico)).toMatchObject({ armada: false, itens: [{ nome: 'Abertura nova' }] });
+    });
+
+    it('armar devolve os conflitos em texto', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\a.mp4'), arq('D:\\b.mp4')];
+      duracoes = { 'D:\\a.mp4': 36 * MIN, 'D:\\b.mp4': 30 * MIN };
+      await rascunho(
+        servico,
+        [gravado('a', 'A', '13:00', arquivo('D:\\a.mp4')), gravado('b', 'B', '13:30', arquivo('D:\\b.mp4'))],
+        [{ horario: '12:55', comando: 'iniciar' }],
+      );
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      expect(res.status).toBe(200);
+      expect(res.body.conflitos).toEqual([
+        '"A" passa das 13h30 em 6 min',
+        'gravação das 12h55: iniciada e nunca parada',
+      ]);
+      expect((await guardada(servico)).armada).toBe(true);
+    });
+  });
+
+  describe('POST /api/grades/:data/desarmar', () => {
+    it('desarmar a grade no ar: 409', async () => {
+      const servico = await subir(noSabado('09:50:00'));
+      soltos = [arq('D:\\abertura.mp4')];
+      await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      await servico.ciclo(t('09:50'));
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ statusCode: 409, message: ['a grade está no ar; use Assumir manual'] });
+      expect((await guardada(servico)).armada).toBe(true);
+    });
+
+    it('desarmar volta ao rascunho sem congelado, com evento, e o runtime não a usa mais', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4')];
+      const grade = await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      servico.teste.relogio.avancar(60_000);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      expect(res.status).toBe(200);
+      const rascunhoDeVolta = {
+        ...grade,
+        armada: false,
+        armadaEm: null,
+        itens: grade.itens.map((i) => ({ ...i, congelado: null })),
+      };
+      expect(res.body).toEqual(rascunhoDeVolta);
+      expect((await servico.teste.http.get(`/api/grades/${SABADO}`)).body.grade).toEqual(rascunhoDeVolta);
+      expect(await textosDosEventos(servico)).toEqual([
+        'armar: 12h00 — grade de sábado 12/12 armada (1 item)',
+        'desarmar: 12h01 — grade de sábado 12/12 desarmada',
+      ]);
+
+      await servico.ciclo(t('09:55'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      expect(servico.rt.vmix.chamadas).toEqual([]);
+
+      const deNovo = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      expect(deNovo.status).toBe(409);
+      expect(deNovo.body).toEqual({ statusCode: 409, message: ['a grade de sábado 12/12 não está armada'] });
+    });
+  });
+
+  describe('PUT /api/grades/:data com a grade armada', () => {
+    /** Abertura às 10:00 e o Jornal em seguida, armados; o serviço no sábado às 09:50, com o motor criado. */
+    async function noAr(): Promise<{ servico: Servico; grade: GradeSalva }> {
+      const servico = await subir(noSabado('09:50:00'));
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\jornal-1.mp4'), arq('D:\\jornal-2.mp4', RECENTE, 4242)];
+      duracoes = { 'D:\\jornal-2.mp4': 20 * MIN };
+      const grade = await armada(servico, [
+        gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4')),
+        gravado('jornal', 'Jornal', null, arquivo('D:\\jornal-1.mp4')),
+      ]);
+      await servico.ciclo(t('09:50'));
+      await servico.ciclo(t('10:00'));
+      servico.teste.relogio.avancar(15 * MIN);
+      jest.clearAllMocks();
+      return { servico, grade };
+    }
+
+    it('editar a armada: item futuro troca de arquivo e o motor em andamento recebe a grade nova', async () => {
+      const { servico, grade } = await noAr();
+      const res = await editar(servico, {
+        ...grade,
+        itens: [grade.itens[0], { ...grade.itens[1], origem: arquivo('D:\\jornal-2.mp4') }],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.armada).toBe(true);
+      expect(res.body.armadaEm).toBe(grade.armadaEm);
+      expect(res.body.itens[0]).toEqual(grade.itens[0]);
+      expect(res.body.itens[1].congelado).toEqual({
+        tipo: 'gravado',
+        arquivo: { caminho: 'D:\\jornal-2.mp4', modificadoEm: RECENTE, tamanho: 4242, duracaoMs: 20 * MIN },
+      });
+      // Só o item que mudou foi ao disco e ao ffprobe.
+      expect(midia.duracaoMs.mock.calls).toEqual([['D:\\jornal-2.mp4']]);
+
+      expect(servico.playout.runtime.motor?.grade.itens[1]).toMatchObject({
+        id: 'jornal',
+        arquivo: { caminho: 'D:\\jornal-2.mp4', duracaoMs: 20 * MIN },
+      });
+      expect((await servico.teste.http.get(`/api/grades/${SABADO}`)).body.grade).toEqual(res.body);
+      expect((await textosDosEventos(servico)).at(-1)).toBe('edicao: 10h05 — grade de 12/12 editada');
+    });
+
+    it('editar a armada: item que já começou dá 409 com o nome', async () => {
+      const { servico, grade } = await noAr();
+      const antes = await guardada(servico);
+      const res = await editar(servico, {
+        ...grade,
+        itens: [{ ...grade.itens[0], origem: arquivo('D:\\jornal-2.mp4') }, grade.itens[1]],
+      });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ statusCode: 409, message: ['"Abertura" já começou e não pode mudar'] });
+      expect(await guardada(servico)).toEqual(antes);
+      expect(servico.playout.runtime.motor?.grade.itens[0]).toMatchObject({ arquivo: { caminho: 'D:\\abertura.mp4' } });
+      expect((await textosDosEventos(servico)).at(-1)).toMatch(/^armar:/);
+    });
+
+    it('editar a armada: item futuro que passaria a começar no passado dá 409', async () => {
+      const { servico, grade } = await noAr();
+      const res = await editar(servico, {
+        ...grade,
+        itens: [grade.itens[0], { ...grade.itens[1], inicio: { tipo: 'fixo', horario: '10:03' } }],
+      });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual(['"Jornal" começaria às 10h03, que já passou']);
+    });
+
+    it('editar a armada: os itens são conferidos antes de tudo (400), sem ffprobe nem vMix', async () => {
+      const { servico, grade } = await noAr();
+      const res = await editar(servico, {
+        ...grade,
+        itens: [{ ...grade.itens[1], inicio: { tipo: 'emSeguida' } }, live('l', 'L', '11:00', '12:00', 'X', null)],
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.message[0]).toContain('o primeiro item da grade precisa ter horário fixo');
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect(vmixEstado).not.toHaveBeenCalled();
+    });
+
+    it('editar a armada: a conferência usa os fatos do motor (a live caiu e o Jornal já começou)', async () => {
+      const servico = await subir(noSabado('09:50:00'));
+      soltos = [arq('D:\\jornal-1.mp4'), arq('D:\\jornal-2.mp4')];
+      const grade = await armada(servico, [
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', null),
+        gravado('jornal', 'Jornal', null, arquivo('D:\\jornal-1.mp4')),
+      ]);
+      await servico.ciclo(t('09:50'));
+      servico.rt.sinais.definir('KEY-SRT', true);
+      await servico.playout.runtime.lerSinais(t('10:00'));
+      await servico.ciclo(t('10:00'));
+      // A live cai de vez às 10:20 e não volta: o Jornal entra antes do limite das 11:00.
+      servico.rt.sinais.definir('KEY-SRT', false);
+      await servico.playout.runtime.lerSinais(t('10:20'));
+      await servico.ciclo(t('10:25'));
+      servico.teste.relogio.avancar(40 * MIN);
+      const trocar = jest.spyOn(servico.playout, 'trocarGrade');
+
+      const res = await editar(servico, {
+        ...grade,
+        itens: [grade.itens[0], { ...grade.itens[1], origem: arquivo('D:\\jornal-2.mp4') }],
+      });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual(['"Jornal" já começou e não pode mudar']);
+      // Recusada pela conferência do serviço, antes de chegar ao motor.
+      expect(trocar).not.toHaveBeenCalled();
+    });
+
+    it('editar a armada: o motor recusa (EdicaoRecusada) e responde 409 com os mesmos textos, sem salvar', async () => {
+      const { servico, grade } = await noAr();
+      const antes = await guardada(servico);
+      jest.spyOn(servico.playout, 'trocarGrade').mockImplementation(() => {
+        throw new EdicaoRecusada([{ tipo: 'comecariaNoPassado', itemId: 'jornal', inicio: t('10:04') }]);
+      });
+      const res = await editar(servico, {
+        ...grade,
+        itens: [grade.itens[0], { ...grade.itens[1], origem: arquivo('D:\\jornal-2.mp4') }],
+      });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual(['"Jornal" começaria às 10h04, que já passou']);
+      expect(await guardada(servico)).toEqual(antes);
+    });
+
+    it('editar a armada: outro erro do motor é 500 e nada é salvo', async () => {
+      const { servico, grade } = await noAr();
+      const antes = await guardada(servico);
+      jest.spyOn(servico.playout, 'trocarGrade').mockImplementation(() => {
+        throw new Error('nenhuma grade de 2026-12-12 em andamento');
+      });
+      const res = await editar(servico, {
+        ...grade,
+        itens: [grade.itens[0], { ...grade.itens[1], origem: arquivo('D:\\jornal-2.mp4') }],
+      });
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ statusCode: 500, message: ['erro interno do serviço'] });
+      expect(await guardada(servico)).toEqual(antes);
+    });
+
+    it('edição sem mudança no item mantém o congelado', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4')];
+      soltos = [arq('D:\\show.mp4')];
+      const grade = await armada(servico, [
+        gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal')),
+        gravado('show', 'Show', null, arquivo('D:\\show.mp4')),
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', null),
+      ]);
+      // Um episódio mais novo chega depois de armar: o Jornal, que não mudou, segue com o congelado.
+      pastas['D:\\Jornal'].push(arq('D:\\Jornal\\ep-2.mp4', RECENTE + 1));
+      jest.clearAllMocks();
+
+      const res = await editar(servico, {
+        ...grade,
+        itens: [grade.itens[0], { ...grade.itens[1], nome: 'Show da semana' }, grade.itens[2]],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[0].congelado).toEqual(grade.itens[0].congelado);
+      expect(res.body.itens[2].congelado).toEqual(grade.itens[2].congelado);
+      expect(res.body.itens[1]).toMatchObject({ nome: 'Show da semana', congelado: grade.itens[1].congelado });
+      expect(midia.duracaoMs.mock.calls).toEqual([['D:\\show.mp4']]);
+      expect(arquivos.listar).not.toHaveBeenCalled();
+      expect(vmixEstado).not.toHaveBeenCalled();
+
+      // Sem mudança nenhuma: nada vai ao disco, ao ffprobe nem ao vMix.
+      jest.clearAllMocks();
+      const igual = await editar(servico, res.body);
+      expect(igual.status).toBe(200);
+      expect(igual.body).toEqual(res.body);
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect(arquivos.info).not.toHaveBeenCalled();
+      expect(arquivos.listar).not.toHaveBeenCalled();
+      expect(vmixEstado).not.toHaveBeenCalled();
+    });
+
+    it('editar a armada que é desarmada durante o ffprobe: 409, e ela continua desarmada', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\outra.mp4')];
+      const grade = await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      midia.duracaoMs.mockImplementationOnce(async () => {
+        expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`)).status).toBe(200);
+        return 30 * MIN;
+      });
+      const res = await editar(servico, { ...grade, itens: [{ ...grade.itens[0], origem: arquivo('D:\\outra.mp4') }] });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual(['a grade de sábado 12/12 não está armada']);
+      expect(await guardada(servico)).toMatchObject({
+        armada: false,
+        itens: [{ origem: { caminho: 'D:\\abertura.mp4' }, congelado: null }],
+      });
+    });
+
+    it('editar a armada: a live que muda de input lê o vMix de novo', async () => {
+      const servico = await subir();
+      const grade = await armada(servico, [live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', null)]);
+      jest.clearAllMocks();
+      const res = await editar(servico, { ...grade, itens: [{ ...grade.itens[0], input: 'SRT Culto' }] });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[0].congelado).toEqual({ tipo: 'live', inputKey: 'KEY-SRT2', reserva: null });
+      expect(vmixEstado).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('POST /api/grades/:data/itens/:id/reescolher', () => {
+    it('reescolher pega o episódio mais novo da pasta', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4', ANTES)];
+      pastas['D:\\Reprise'] = [arq('D:\\Reprise\\r-1.mp4', ANTES)];
+      const grade = await armada(servico, [
+        gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal')),
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', pasta('D:\\Reprise')),
+      ]);
+      pastas['D:\\Jornal'].push(arq('D:\\Jornal\\ep-2.mp4', RECENTE, 9999));
+      pastas['D:\\Reprise'].push(arq('D:\\Reprise\\r-2.mp4', RECENTE, 8888));
+      duracoes = { 'D:\\Jornal\\ep-2.mp4': 28 * MIN, 'D:\\Reprise\\r-2.mp4': 40 * MIN };
+      jest.clearAllMocks();
+      servico.teste.relogio.avancar(2 * MIN);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`);
+      expect(res.status).toBe(200);
+      expect(res.body.itens[0].congelado).toEqual({
+        tipo: 'gravado',
+        arquivo: { caminho: 'D:\\Jornal\\ep-2.mp4', modificadoEm: RECENTE, tamanho: 9999, duracaoMs: 28 * MIN },
+      });
+      expect(res.body.itens[1]).toEqual(grade.itens[1]);
+      expect((await servico.teste.http.get(`/api/grades/${SABADO}`)).body.grade).toEqual(res.body);
+      expect((await textosDosEventos(servico)).at(-1)).toBe('edicao: 12h02 — grade de 12/12 editada');
+
+      // A live: só a reserva da pasta muda; a key do input fica, sem ler o vMix.
+      const daLive = await servico.teste.http.post(`/api/grades/${SABADO}/itens/missa/reescolher`);
+      expect(daLive.status).toBe(200);
+      expect(daLive.body.itens[1].congelado).toEqual({
+        tipo: 'live',
+        inputKey: 'KEY-SRT',
+        reserva: { caminho: 'D:\\Reprise\\r-2.mp4', modificadoEm: RECENTE, tamanho: 8888, duracaoMs: 40 * MIN },
+      });
+      expect(vmixEstado).not.toHaveBeenCalled();
+    });
+
+    it('reescolher: item sem pasta 400; item que não existe 404; grade não armada 409; pasta vazia 422', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4')];
+      soltos = [arq('D:\\show.mp4')];
+      await armada(servico, [
+        gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal')),
+        gravado('show', 'Show', null, arquivo('D:\\show.mp4')),
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', arquivo('D:\\show.mp4')),
+      ]);
+      const reescolher = (id: string) => servico.teste.http.post(`/api/grades/${SABADO}/itens/${id}/reescolher`);
+
+      for (const id of ['show', 'missa']) {
+        const res = await reescolher(id);
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ statusCode: 400, message: ['o item não vem de uma pasta'] });
+      }
+      const semItem = await reescolher('nada');
+      expect(semItem.status).toBe(404);
+      expect(semItem.body).toEqual({ statusCode: 404, message: ['a grade de sábado 12/12 não tem o item "nada"'] });
+
+      pastas['D:\\Jornal'] = [];
+      const vazia = await reescolher('jornal');
+      expect(vazia.status).toBe(422);
+      expect(vazia.body.message).toEqual(['"Jornal": a pasta "D:\\Jornal" não tem nenhum vídeo']);
+
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`)).status).toBe(200);
+      const desarmada = await reescolher('jornal');
+      expect(desarmada.status).toBe(409);
+      expect(desarmada.body.message).toEqual(['a grade de sábado 12/12 não está armada']);
+    });
+  });
+
+  describe('GET /api/vmix/inputs', () => {
+    it('GET /api/vmix/inputs: lista sem os PO·; vMix fora dá 422', async () => {
+      const servico = await subir();
+      const res = await servico.teste.http.get('/api/vmix/inputs');
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual([
+        { numero: 1, key: 'KEY-RM', titulo: 'Rede Minas', tipo: 'Capture' },
+        { numero: 2, key: 'KEY-CONT', titulo: 'Contingência', tipo: 'VideoList' },
+        { numero: 4, key: 'KEY-SRT', titulo: 'SRT Missa', tipo: 'SRT' },
+        { numero: 5, key: 'KEY-SRT2', titulo: 'SRT Culto', tipo: 'SRT' },
+      ]);
+
+      vmixEstado.mockRejectedValue(new Error('vMix estado: ECONNREFUSED (connect ECONNREFUSED 127.0.0.1:8088)'));
+      const fora = await servico.teste.http.get('/api/vmix/inputs');
+      expect(fora.status).toBe(422);
+      expect(fora.body).toEqual({
+        statusCode: 422,
+        message: ['vMix não respondeu (vMix estado: ECONNREFUSED (connect ECONNREFUSED 127.0.0.1:8088))'],
+      });
+    });
+  });
+});

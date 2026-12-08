@@ -22,13 +22,15 @@ export interface ResumoDaGrade {
 
 type PreviaDeUmArquivo = NonNullable<Previa['reserva']>;
 
-const semGrade = (data: string): string => `não há grade de ${textoDaData(data)}`;
+/** O 404 da data sem grade. */
+export const semGrade = (data: string): string => `não há grade de ${textoDaData(data)}`;
 
 /** O 409 de quem tenta mexer na grade armada; `acao` completa "desarme para ...". */
 const armadaPara = (data: string, acao: string): string =>
   `a grade de ${textoDaData(data)} está armada: desarme para ${acao}`;
 
-const doBanco = (linha: GradeEntidade): GradeSalva => ({
+/** A grade como a API a mostra (sem `atualizadoEm`). */
+export const doBanco = (linha: GradeEntidade): GradeSalva => ({
   data: linha.data,
   armada: linha.armada,
   armadaEm: linha.armadaEm,
@@ -115,7 +117,10 @@ export class GradesService {
     return grade;
   }
 
-  /** Troca os itens e as gravações do rascunho (nunca da grade armada), sem nada congelado. */
+  /**
+   * Troca os itens e as gravações do rascunho, sem nada congelado. Nunca os da grade armada (a edição dela é a do
+   * `ArmadaService`): armada entre a leitura do PUT e esta gravação, 409.
+   */
   async salvarRascunho(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[]): Promise<GradeSalva> {
     const grade: GradeSalva = {
       data,
@@ -124,7 +129,8 @@ export class GradesService {
       itens: itens.map((item) => ({ ...item, congelado: null })),
       gravacoes,
     };
-    await this.trocarSeNaoArmada(grade, 'desarme a grade para editar');
+    const armadaAgora = `a grade de ${textoDaData(data)} acabou de ser armada; abra de novo e refaça a edição`;
+    await this.trocarSeNaoArmada(grade, armadaAgora);
     return grade;
   }
 

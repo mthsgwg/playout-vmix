@@ -28,6 +28,11 @@ export function lerOuFalhar<T>(ler: () => T): T {
   }
 }
 
+/** A mensagem de um erro numa linha só (a de uma biblioteca pode vir em várias), para `falhar` e para o log. */
+export function motivoDe(erro: unknown): string {
+  return (erro instanceof Error ? erro.message : String(erro)).replace(/\s+/g, ' ').trim();
+}
+
 const ERRO_INTERNO = 'erro interno do serviço';
 
 /** O que o Nest e o Express dizem em inglês, trocado por um texto em português que não repete o que o cliente mandou. */

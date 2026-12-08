@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
 import { falhar, lerOuFalhar } from '../servico/erros';
+import { ArmadaService } from './armada.service';
 import { GradesService, ResumoDaGrade } from './grades.service';
 import { lerData, somarDias } from './horarios';
 import { lerCorpoDeGerar, lerCorpoDeItens } from './leitura';
@@ -11,7 +12,10 @@ const lerDataDaRota = (texto: string): string => lerOuFalhar(() => lerData(texto
 
 @Controller('grades')
 export class GradesController {
-  constructor(private readonly grades: GradesService) {}
+  constructor(
+    private readonly grades: GradesService,
+    private readonly armada: ArmadaService,
+  ) {}
 
   @Get()
   listar(@Query('de') de: unknown, @Query('ate') ate: unknown): Promise<ResumoDaGrade[]> {
@@ -36,13 +40,36 @@ export class GradesController {
     return this.grades.gerar(data, substituir);
   }
 
+  /** O rascunho troca tudo; a grade armada só muda o que ainda não começou (`ArmadaService.editar`). */
   @Put(':data')
-  salvarRascunho(@Param('data') texto: string, @Body() corpo: unknown): Promise<GradeSalva> {
+  async salvar(@Param('data') texto: string, @Body() corpo: unknown): Promise<GradeSalva> {
     const data = lerDataDaRota(texto);
     const { itens, gravacoes } = lerOuFalhar(() => lerCorpoDeItens(corpo));
+    // Antes de tudo: a conferência da edição armada (`conferirEdicao`) supõe uma grade válida.
     const problemas = problemasDosItens(itens, gravacoes);
     if (problemas.length > 0) falhar(400, problemas);
-    return this.grades.salvarRascunho(data, itens, gravacoes);
+    const atual = await this.grades.daData(data);
+    return atual.armada
+      ? this.armada.editar(atual, itens, gravacoes)
+      : this.grades.salvarRascunho(data, itens, gravacoes);
+  }
+
+  @Post(':data/armar')
+  @HttpCode(200)
+  armar(@Param('data') texto: string): Promise<{ grade: GradeSalva; conflitos: string[] }> {
+    return this.armada.armar(lerDataDaRota(texto));
+  }
+
+  @Post(':data/desarmar')
+  @HttpCode(200)
+  desarmar(@Param('data') texto: string): Promise<GradeSalva> {
+    return this.armada.desarmar(lerDataDaRota(texto));
+  }
+
+  @Post(':data/itens/:id/reescolher')
+  @HttpCode(200)
+  reescolher(@Param('data') texto: string, @Param('id') id: string): Promise<GradeSalva> {
+    return this.armada.reescolher(lerDataDaRota(texto), id);
   }
 
   @Delete(':data')

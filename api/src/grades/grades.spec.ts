@@ -4,6 +4,7 @@ import { InfoArquivo, SistemaDeArquivos } from '../midia/arquivos';
 import { LeitorDeMidia } from '../midia/leitor-de-midia';
 import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
 import { GradeEntidade } from './grade.entity';
+import { GradesService } from './grades.service';
 import { gerarGrade, ItemDia, ModeloDoDia } from './tipos';
 
 const jornal = (extra: object = {}) => ({
@@ -602,12 +603,19 @@ describe('grades (a grade de cada data)', () => {
       expect(await repositorio.count()).toBe(0);
     });
 
-    it('grade armada: 409 "desarme a grade para editar", e nada muda', async () => {
+    it('rascunho armado entre a leitura e a gravação do PUT: 409, e nada muda', async () => {
       await gravarArmada(SABADO, [jornalCongelado()]);
       const antes = await repositorio.findOneByOrFail({ data: SABADO });
+      // O PUT leu o rascunho antes de ele ser armado (a edição da armada é de armar.spec.ts).
+      const grades = teste.app.get(GradesService);
+      const lida = await grades.daData(SABADO);
+      jest.spyOn(grades, 'daData').mockResolvedValueOnce({ ...lida, armada: false, armadaEm: null });
       const res = await teste.http.put(`/api/grades/${SABADO}`).send(corpoValido());
       expect(res.status).toBe(409);
-      expect(res.body).toEqual({ statusCode: 409, message: ['desarme a grade para editar'] });
+      expect(res.body).toEqual({
+        statusCode: 409,
+        message: ['a grade de sábado 12/12 acabou de ser armada; abra de novo e refaça a edição'],
+      });
       expect(await repositorio.findOneByOrFail({ data: SABADO })).toEqual(antes);
     });
 

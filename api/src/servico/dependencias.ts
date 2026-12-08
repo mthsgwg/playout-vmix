@@ -1,4 +1,5 @@
 import { Registrador } from '../adaptadores/registrador';
+import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
 import { ArquivosDoDisco, SistemaDeArquivos } from '../midia/arquivos';
 import { LeitorDeMidia, LeitorFfprobe } from '../midia/leitor-de-midia';
 import { Instante, PortaAvisos } from '../motor';
@@ -28,6 +29,11 @@ export interface DependenciasServico {
   arquivos: SistemaDeArquivos;
   /** Por onde os avisos saem: a mesma fila do runtime e da conferência. */
   avisos: PortaAvisos;
+  /**
+   * O estado do vMix (`GET /api/`), só leitura: fora de uma grade em andamento, é o único acesso do serviço ao vMix
+   * (armar uma grade com live, listar os inputs para a tela, a conferência).
+   */
+  vmixEstado: () => Promise<EstadoVmix>;
   /** O runtime ligado aos adaptadores, ainda parado. */
   criarRuntime(fonte: FonteDeGrades, ganchos: GanchosRuntime): Runtime;
   /** Liga a fila do Telegram (sem Telegram, não faz nada). */
@@ -49,6 +55,7 @@ export function criarDependencias(config: ConfigPlayout, log: Registrador): Depe
     midia: new LeitorFfprobe({ ffprobe: config.midia.ffprobe, timeoutMs: 15_000 }),
     arquivos: new ArquivosDoDisco(),
     avisos: adaptadores.avisos,
+    vmixEstado: () => adaptadores.cliente.estado(),
     criarRuntime: (fonte, ganchos) => montarRuntime(config, adaptadores, fonte, ganchos, log),
     ligar: () => adaptadores.telegram?.iniciar(),
     desligar: () => adaptadores.telegram?.parar(),

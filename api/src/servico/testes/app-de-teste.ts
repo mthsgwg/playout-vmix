@@ -27,7 +27,15 @@ export interface AppDeTeste {
 
 const CONFIG_BASE = { vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } } };
 
-/** O serviço inteiro em memória: SQLite `:memory:`, relógio controlado, log mudo, sem laços (runtime e agenda). */
+/** O `vmixEstado` de quem não passou um: falha como um vMix fora, e nenhum teste chega ao vMix de verdade. */
+const semVmix = async (): Promise<never> => {
+  throw new Error('vMix falso: este teste não definiu vmixEstado');
+};
+
+/**
+ * O serviço inteiro em memória: SQLite `:memory:`, relógio controlado, log mudo, sem laços (runtime e agenda) e sem
+ * vMix (o `vmixEstado` padrão falha).
+ */
 export async function criarAppDeTeste(opcoes: OpcoesAppDeTeste = {}): Promise<AppDeTeste> {
   const relogio = {
     agora: Date.parse(opcoes.agora ?? '2026-12-10T12:00:00-03:00'),
@@ -39,7 +47,7 @@ export async function criarAppDeTeste(opcoes: OpcoesAppDeTeste = {}): Promise<Ap
     config: { ...lerConfig(CONFIG_BASE), ...opcoes.config },
     banco: opcoes.banco ?? ':memory:',
     lacos: false,
-    dependencias: { relogio: () => relogio.agora, log: registradorMudo, ...opcoes.dependencias },
+    dependencias: { relogio: () => relogio.agora, log: registradorMudo, vmixEstado: semVmix, ...opcoes.dependencias },
   });
   return { app, http: request(app.getHttpServer()), relogio, fechar: () => app.close() };
 }

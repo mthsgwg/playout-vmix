@@ -5,22 +5,18 @@ import { escreverNoLog } from '../adaptadores/registrador';
 import { GradeEntidade } from '../grades/grade.entity';
 import { dataDe, horarioDe, somarDias } from '../grades/horarios';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
-import { GradeDoDia, Instante, Motor, SementesMotor } from '../motor';
+import { Fato, GradeDoDia, Instante, Motor, SementesMotor } from '../motor';
 import { ConfigPlayout } from '../runtime/config';
 import { GanchosRuntime } from '../runtime/montagem';
 import { Runtime } from '../runtime/runtime';
 import { CONFIG, DEPENDENCIAS, DependenciasServico, LACOS } from '../servico/dependencias';
-import { falhar } from '../servico/erros';
+import { falhar, motivoDe } from '../servico/erros';
 import { TipoEvento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
 import { FatoSalvo } from './fato.entity';
 import { GradesNoAr } from './grades-no-ar';
 
 const VAZIAS: SementesMotor = { fatos: [], avisosEmitidos: [], manual: false };
-
-/** O motivo de um erro numa linha só (a mensagem do banco pode vir em várias). */
-const motivoDe = (erro: unknown): string =>
-  (erro instanceof Error ? erro.message : String(erro)).replace(/\s+/g, ' ').trim();
 
 /** '10h05': a hora de Brasília com que os textos dos eventos começam. */
 function horaDoEvento(agora: Instante): string {
@@ -100,6 +96,16 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   }
 
   /**
+   * Os fatos da data, os mais novos que há: os do motor, se a grade dela está em andamento; senão, os da memória do
+   * runtime (que podem estar à frente do banco, com gravações na fila). Data que o serviço não conhece: nenhum.
+   */
+  fatosDe(data: string): readonly Fato[] {
+    const { motor, dataEmAndamento } = this.runtime;
+    if (motor !== null && dataEmAndamento === data) return motor.fatos();
+    return this.gradesNoAr.sementes(data)?.fatos ?? [];
+  }
+
+  /**
    * Relê a grade da data depois de uma mudança nela (armar, desarmar, editar): a armada vai para a memória do runtime
    * com as sementes do banco; a que não está armada (ou não existe) sai. Não mexe num motor que já está rodando (a
    * edição em andamento é `trocarGrade`).
@@ -169,8 +175,8 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
 
   /**
    * O que foi guardado da data: os fatos, na ordem; as chaves dos avisos já emitidos; e o manual, se o último evento
-   * `manual`/`retomar` gravado (pelo `id`: o `em` vem do relógio da máquina, que pode voltar) é `manual`. Espera antes a
-   * fila de gravações, para ler tudo o que já está na memória.
+   * `manual`/`retomar` gravado (pelo `id`: o `em` vem do relógio da máquina, que pode voltar) é `manual`. Espera
+   * antes a fila de gravações, para ler tudo o que já está na memória.
    */
   private async sementesDoBanco(data: string): Promise<SementesMotor> {
     await this.esperarGravacoes();
