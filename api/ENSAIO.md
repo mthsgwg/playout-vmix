@@ -123,7 +123,7 @@ encurtar alguns, em milissegundos:
 | --- | --- | --- |
 | `quedaParaContingenciaMs` | `15000` | Sem sinal por esse tempo: a contingência entra. |
 | `reservaAposMs` | `300000` | Paciência do início da live (5 min); depois dela, entra a reserva. |
-| `liveEstavelMs` | `10000` | Sinal contínuo para a live contar como começada (10 s). Com a reserva no ar, a live só entra depois disso; com a contingência no ar, entra na hora, mas uma queda antes disso é pisco (volta a esperar). |
+| `liveEstavelMs` | `10000` | Sinal contínuo para a live contar como começada (10 s). Com a reserva no ar, a live só entra depois disso, ou antes, se a reserva acabar ou falhar; com a contingência no ar, entra na hora, mas uma queda antes disso é pisco (volta a esperar). |
 | `avisoSemSinalMs` | `120000` | Sem sinal por esse tempo: aviso "sem sinal há 2 min". |
 | `esperaVoltaMs` | `60000` | Depois da queda, até quando a volta do sinal ainda recoloca a live. |
 
@@ -368,7 +368,9 @@ interessa. Mande as anotações junto com o texto do log.
    2. **Reserva:** às 14:20 (fim da paciência) entra a reserva.
    3. **Sinal:** ligue o envio durante a reserva. Deve cortar para a live cerca de **10 s** depois (anote quanto
       levou). Antes, para conferir o pisco, ligue o envio por 2 ou 3 s e desligue: a reserva deve seguir no ar, sem
-      corte e sem voltar ao começo.
+      corte e sem voltar ao começo. Um envio desligado **perto dos 10 s** (a 1 ou 2 s deles, o tempo que o playout
+      leva para perceber a queda) ainda pode cortar para a live: a imagem parada fica no ar por 1 ou 2 s e a reserva
+      volta, no ponto em que estaria. É o esperado; anote se aconteceu e quanto tempo a imagem parada ficou.
    4. **Queda depois das 14:20:** pare o envio. A imagem fica parada e sem som por cerca de 15 s (é o combinado) e
       então entra a contingência. Anote quanto tempo levou.
    5. **Volta ou fim:** ligue o envio de novo **antes de 60 s** desde a queda: a live deve voltar ao ar. Ou deixe
