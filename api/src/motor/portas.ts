@@ -29,7 +29,9 @@ export class VmixSemResposta extends Error {
 export interface PortaVmix {
   /**
    * Idempotente: se o arquivo já está carregado (input do mesmo caminho), adota o input em vez de criar outro.
-   * `VmixSemResposta` quando a espera terminou sem o vMix responder (não se sabe se o arquivo abriu).
+   * `VmixSemResposta` quando a **última** tentativa dentro da espera da carga ficou sem resposta (não se sabe se o
+   * arquivo abriu), mesmo que o vMix tenha respondido a tentativas anteriores; erro comum quando a última tentativa teve
+   * resposta e o arquivo não pode tocar.
    */
   carregar(chave: string, caminho: string): Promise<void>;
   descarregar(chave: string): Promise<void>;

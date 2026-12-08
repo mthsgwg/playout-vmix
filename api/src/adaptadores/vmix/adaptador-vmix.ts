@@ -114,6 +114,12 @@ export class AdaptadorVmix implements PortaVmix {
     this.log = opcoes.log ?? registradorMudo;
   }
 
+  /**
+   * Carrega o arquivo num input `PO·<chave>·<hash8>`, ou adota o que já existe. Rejeita com `VmixSemResposta` quando a
+   * **última** tentativa dentro de `esperaCargaMs` (ler o estado, ver o input novo, ver o arquivo abrir) ficou sem
+   * resposta, mesmo que o vMix tenha respondido às anteriores; com erro comum quando a última teve resposta e o arquivo
+   * não pode tocar (ou não se sabe qual input novo é o dele).
+   */
   carregar(chave: string, caminho: string): Promise<void> {
     return this.serializar(() => this.carregarAgora(chave, caminho));
   }
@@ -207,9 +213,9 @@ export class AdaptadorVmix implements PortaVmix {
 
   /**
    * Rejeita com `VmixSemResposta` quando uma espera (a primeira leitura, o input aparecer, o arquivo abrir) terminou com
-   * o vMix sem responder: o motor tenta de novo. Arquivo que não abre, input que não aparece e dúvida sobre de quem é o
-   * input novo, com o vMix respondendo, são erros comuns. Depois de um `AddInput` sem resposta, a carga seguinte do
-   * mesmo caminho adota o input que ele criou, se achar um só, em vez de mandar outro.
+   * a última tentativa sem resposta do vMix: o motor tenta de novo. Arquivo que não abre, input que não aparece e dúvida
+   * sobre de quem é o input novo, com o vMix respondendo, são erros comuns. Depois de um `AddInput` sem resposta, a
+   * carga seguinte do mesmo caminho adota o input que ele criou, se achar um só, em vez de mandar outro.
    */
   private async carregarAgora(chave: string, caminho: string): Promise<void> {
     const titulo = tituloCarga(chave, caminho);

@@ -221,7 +221,6 @@ Começo do log, quando está tudo certo:
 
 A hora de cada linha tem milissegundos (`13:50:00.112`): é com ela que você mede o atraso de um corte (veja o item 2 de
 [O que conferir e anotar](#o-que-conferir-e-anotar)).
-```
 
 Confira essas linhas: se o número e o título do input de cada papel estão certos, e se a grade é do dia e do horário
 que você quer. Se aparecer `Erro: ...`, o ensaio **não** começou; veja [Se der erro na partida](#se-der-erro-na-partida).
