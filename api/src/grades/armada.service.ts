@@ -50,12 +50,23 @@ function recusarSeJaComecou(data: string, itens: ItemModelo[], agora: Instante):
 /** O item como o banco o devolve (`simple-json`): só o que o JSON guarda. */
 const comoJson = (valor: unknown): unknown => JSON.parse(JSON.stringify(valor));
 
-/** O congelado guardado, se o item novo tem o mesmo id e os mesmos campos (fora o `congelado`); senão `null`. */
+/** O que o `congelar` lê do item: a origem do gravado; o input e a reserva da live. */
+const oQueCongelaLe = (item: ItemModelo): unknown =>
+  comoJson(
+    item.tipo === 'gravado'
+      ? { tipo: item.tipo, origem: item.origem }
+      : { tipo: item.tipo, input: item.input, reserva: item.reserva },
+  );
+
+/**
+ * O congelado guardado, se o item novo tem o mesmo id, o mesmo tipo e o mesmo que o `congelar` lê (a origem do
+ * gravado; o input e a reserva da live); senão `null`. Nome, início, limite e o resto mudam sem congelar de novo: o
+ * episódio mais novo de uma pasta só entra pelo reescolher.
+ */
 function congeladoQueServe(novo: ItemModelo, guardados: ReadonlyMap<string, ItemDia>): Congelado | null {
   const guardado = guardados.get(novo.id);
   if (guardado === undefined || guardado.congelado === null) return null;
-  const { congelado, ...doModelo } = guardado;
-  return isDeepStrictEqual(comoJson(novo), comoJson(doModelo)) ? congelado : null;
+  return isDeepStrictEqual(oQueCongelaLe(novo), oQueCongelaLe(guardado)) ? guardado.congelado : null;
 }
 
 /**
@@ -98,9 +109,10 @@ export class ArmadaService {
   }
 
   /**
-   * O PUT da grade armada, com os itens já conferidos (`problemasDosItens`). O item com o mesmo id e os mesmos campos
-   * do guardado fica com o congelado dele, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora.
-   * Desarmada antes da vez desta edição: 409.
+   * O PUT da grade armada, com os itens já conferidos (`problemasDosItens`). O item com o mesmo id e a mesma origem
+   * (a live: o mesmo input e a mesma reserva) do guardado fica com o congelado dele, mesmo com outro nome, início ou
+   * limite, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora. Desarmada antes da vez desta
+   * edição: 409.
    */
   editar(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[]): Promise<GradeSalva> {
     return this.umaPorVez(data, () => this.editarJa(data, itens, gravacoes));
@@ -162,11 +174,12 @@ export class ArmadaService {
     const atual = doBanco(await this.linhaDaData(data));
     if (!atual.armada) falhar(409, naoArmada(data));
     const guardados = new Map(atual.itens.map((item) => [item.id, item]));
-    const lerOVmix = itens.some((item) => item.tipo === 'live' && congeladoQueServe(item, guardados) === null);
+    const servem = new Map(itens.map((item) => [item, congeladoQueServe(item, guardados)]));
+    const lerOVmix = itens.some((item) => item.tipo === 'live' && servem.get(item) === null);
     const estado = lerOVmix ? await this.lerVmix() : null;
     const novos = await this.congelarItens(
       itens,
-      async (item) => congeladoQueServe(item, guardados) ?? congelar(item, this.contexto(estado)),
+      async (item) => servem.get(item) ?? congelar(item, this.contexto(estado)),
     );
     return this.aplicarEdicao(atual, { ...atual, itens: novos, gravacoes });
   }

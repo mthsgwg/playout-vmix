@@ -592,7 +592,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(await guardada(servico)).toEqual(antes);
     });
 
-    it('edição sem mudança no item mantém o congelado', async () => {
+    it('editar a armada: nome e horário novos mantêm o episódio, sem ir ao disco nem ao ffprobe', async () => {
       const servico = await subir();
       pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4')];
       soltos = [arq('D:\\show.mp4')];
@@ -601,23 +601,33 @@ describe('armar, desarmar e editar a grade armada', () => {
         gravado('show', 'Show', null, arquivo('D:\\show.mp4')),
         live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', null),
       ]);
-      // Um episódio mais novo chega depois de armar: o Jornal, que não mudou, segue com o congelado.
+      // Um episódio mais novo chega depois de armar: o Jornal muda de nome e de horário, mas a origem é a mesma, e ele
+      // segue com o episódio que foi armado (o episódio novo só entra pelo reescolher).
       pastas['D:\\Jornal'].push(arq('D:\\Jornal\\ep-2.mp4', RECENTE + 1));
       jest.clearAllMocks();
 
       const res = await editar(servico, {
         ...grade,
-        itens: [grade.itens[0], { ...grade.itens[1], nome: 'Show da semana' }, grade.itens[2]],
+        itens: [
+          { ...grade.itens[0], nome: 'Jornal da manhã', inicio: { tipo: 'fixo', horario: '07:00' } },
+          { ...grade.itens[1], nome: 'Show da semana' },
+          grade.itens[2],
+        ],
       });
       expect(res.status).toBe(200);
-      expect(res.body.itens[0].congelado).toEqual(grade.itens[0].congelado);
-      expect(res.body.itens[2].congelado).toEqual(grade.itens[2].congelado);
+      expect(res.body.itens[0]).toMatchObject({
+        nome: 'Jornal da manhã',
+        inicio: { tipo: 'fixo', horario: '07:00:00' },
+        congelado: grade.itens[0].congelado,
+      });
       expect(res.body.itens[1]).toMatchObject({ nome: 'Show da semana', congelado: grade.itens[1].congelado });
-      expect(midia.duracaoMs.mock.calls).toEqual([['D:\\show.mp4']]);
+      expect(res.body.itens[2].congelado).toEqual(grade.itens[2].congelado);
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect(arquivos.info).not.toHaveBeenCalled();
       expect(arquivos.listar).not.toHaveBeenCalled();
       expect(vmixEstado).not.toHaveBeenCalled();
 
-      // Sem mudança nenhuma: nada vai ao disco, ao ffprobe nem ao vMix.
+      // Sem mudança nenhuma: o mesmo.
       jest.clearAllMocks();
       const igual = await editar(servico, res.body);
       expect(igual.status).toBe(200);
@@ -626,6 +636,47 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(arquivos.info).not.toHaveBeenCalled();
       expect(arquivos.listar).not.toHaveBeenCalled();
       expect(vmixEstado).not.toHaveBeenCalled();
+    });
+
+    it('editar a armada: a live que só muda limite e nome fica com o input e a reserva, sem o vMix', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\reserva.mp4', RECENTE, 500)];
+      const grade = await armada(servico, [
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', arquivo('D:\\reserva.mp4')),
+      ]);
+      jest.clearAllMocks();
+      vmixEstado.mockRejectedValue(new Error('o vMix não responde'));
+
+      const res = await editar(servico, {
+        ...grade,
+        itens: [{ ...grade.itens[0], nome: 'Missa de sábado', limite: '11:30' }],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[0]).toMatchObject({ nome: 'Missa de sábado', limite: '11:30:00' });
+      expect(res.body.itens[0].congelado).toEqual(grade.itens[0].congelado);
+      expect(res.body.itens[0].congelado).toMatchObject({
+        inputKey: 'KEY-SRT',
+        reserva: { caminho: 'D:\\reserva.mp4' },
+      });
+      expect(vmixEstado).not.toHaveBeenCalled();
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+    });
+
+    it('editar a armada: a pasta que muda congela de novo (disco e ffprobe)', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4')];
+      pastas['D:\\Jornal 2'] = [arq('D:\\Jornal 2\\ep-9.mp4', RECENTE, 900)];
+      const grade = await armada(servico, [gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal'))]);
+      jest.clearAllMocks();
+
+      const res = await editar(servico, { ...grade, itens: [{ ...grade.itens[0], origem: pasta('D:\\Jornal 2') }] });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[0].congelado).toEqual({
+        tipo: 'gravado',
+        arquivo: { caminho: 'D:\\Jornal 2\\ep-9.mp4', modificadoEm: RECENTE, tamanho: 900, duracaoMs: 30 * MIN },
+      });
+      expect(arquivos.listar).toHaveBeenCalledWith('D:\\Jornal 2');
+      expect(midia.duracaoMs.mock.calls).toEqual([['D:\\Jornal 2\\ep-9.mp4']]);
     });
 
     it('editar a armada que é desarmada por fora durante o ffprobe: 409, e o runtime volta ao banco', async () => {
@@ -676,6 +727,28 @@ describe('armar, desarmar e editar a grade armada', () => {
       const res = await editar(servico, { ...grade, itens: [{ ...grade.itens[0], input: 'SRT Culto' }] });
       expect(res.status).toBe(200);
       expect(res.body.itens[0].congelado).toEqual({ tipo: 'live', inputKey: 'KEY-SRT2', reserva: null });
+      expect(vmixEstado).toHaveBeenCalledTimes(1);
+    });
+
+    it('editar a armada: a live que muda de reserva congela de novo', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\reserva.mp4'), arq('D:\\reserva-2.mp4', RECENTE, 700)];
+      duracoes = { 'D:\\reserva-2.mp4': 15 * MIN };
+      const grade = await armada(servico, [
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', arquivo('D:\\reserva.mp4')),
+      ]);
+      jest.clearAllMocks();
+      const res = await editar(servico, {
+        ...grade,
+        itens: [{ ...grade.itens[0], reserva: arquivo('D:\\reserva-2.mp4') }],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[0].congelado).toEqual({
+        tipo: 'live',
+        inputKey: 'KEY-SRT',
+        reserva: { caminho: 'D:\\reserva-2.mp4', modificadoEm: RECENTE, tamanho: 700, duracaoMs: 15 * MIN },
+      });
+      expect(midia.duracaoMs.mock.calls).toEqual([['D:\\reserva-2.mp4']]);
       expect(vmixEstado).toHaveBeenCalledTimes(1);
     });
   });
