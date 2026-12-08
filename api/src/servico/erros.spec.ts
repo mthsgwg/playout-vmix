@@ -1,6 +1,6 @@
 import { ArgumentsHost, BadRequestException, HttpException, NotFoundException } from '@nestjs/common';
 import { Registrador } from '../adaptadores/registrador';
-import { falhar, FiltroDeErros } from './erros';
+import { corpoNaoEJson, falhar, FalhaDoServico, FiltroDeErros } from './erros';
 
 /** Um registrador que guarda as linhas, para conferir o que foi (e o que não foi) para o log. */
 function registradorDeTeste(): Registrador & { linhas: string[] } {
@@ -71,7 +71,7 @@ describe('FiltroDeErros', () => {
     });
     expect(chamar(filtro, new BadRequestException('Unexpected token } in JSON at position 5')).corpo).toEqual({
       statusCode: 400,
-      message: ['requisição inválida (confira se o corpo é um JSON válido)'],
+      message: ['requisição inválida'],
     });
     expect(chamar(filtro, new HttpException('Teapot', 418)).corpo).toEqual({
       statusCode: 418,
@@ -85,6 +85,37 @@ describe('FiltroDeErros', () => {
     expect(chamar(filtro, grande)).toEqual({
       status: 413,
       corpo: { statusCode: 413, message: ['corpo da requisição grande demais'] },
+    });
+  });
+
+  it('erro do roteador (%-escape malformado na URL): 400 mesmo sem "expose", e nada vai para o log', () => {
+    const log = registradorDeTeste();
+    // O que o Express 5 lança para `/api/modelos/%E0%A4%A`: URIError com status 400, sem `expose`.
+    const uri = Object.assign(new URIError("Failed to decode param '%E0%A4%A'"), { status: 400, statusCode: 400 });
+    const resposta = chamar(new FiltroDeErros(log), uri);
+    expect(resposta).toEqual({ status: 400, corpo: { statusCode: 400, message: ['requisição inválida'] } });
+    expect(JSON.stringify(resposta)).not.toContain('%E0');
+    expect(log.linhas).toEqual([]);
+  });
+
+  it.each([
+    ['status 5xx', { status: 503 }],
+    ['status 3xx', { status: 302 }],
+    ['status que não é número', { status: '404' }],
+    ['só statusCode 5xx', { statusCode: 500 }],
+    ['sem status', {}],
+  ])('erro com %s não é do cliente: 500 e vai para o log', (_nome, campos) => {
+    const log = registradorDeTeste();
+    const resposta = chamar(new FiltroDeErros(log), Object.assign(new Error('falhou'), campos));
+    expect(resposta).toEqual({ status: 500, corpo: { statusCode: 500, message: ['erro interno do serviço'] } });
+    expect(log.linhas).toHaveLength(1);
+  });
+
+  it('erro com statusCode 4xx (sem status) vale como esse status', () => {
+    const erro = Object.assign(new Error('x'), { statusCode: 404 });
+    expect(chamar(new FiltroDeErros(registradorDeTeste()), erro)).toEqual({
+      status: 404,
+      corpo: { statusCode: 404, message: ['rota não encontrada'] },
     });
   });
 
@@ -127,5 +158,43 @@ describe('FiltroDeErros', () => {
       },
     };
     expect(chamar(new FiltroDeErros(log), new Error('x')).status).toBe(500);
+  });
+});
+
+describe('corpoNaoEJson', () => {
+  /** O que o `next` do Express recebe. */
+  function passar(erro: unknown): unknown[] {
+    const recebidos: unknown[] = [];
+    corpoNaoEJson(erro, {}, {}, (e) => recebidos.push(e));
+    return recebidos;
+  }
+
+  it('a falha de JSON do body-parser vira o 400 com a dica do JSON', () => {
+    const jsonTorto = Object.assign(new SyntaxError('Unexpected end of JSON input'), {
+      status: 400,
+      statusCode: 400,
+      expose: true,
+      type: 'entity.parse.failed',
+    });
+    const [erro, ...resto] = passar(jsonTorto);
+    expect(resto).toEqual([]);
+    expect(erro).toBeInstanceOf(FalhaDoServico);
+    expect((erro as FalhaDoServico).getStatus()).toBe(400);
+    expect((erro as FalhaDoServico).getResponse()).toEqual({
+      statusCode: 400,
+      message: ['requisição inválida (confira se o corpo é um JSON válido)'],
+    });
+  });
+
+  it('outro erro do body-parser segue como veio (a conexão cortada no meio do corpo não é problema de JSON)', () => {
+    const abortada = Object.assign(new Error('request aborted'), {
+      status: 400,
+      statusCode: 400,
+      expose: true,
+      type: 'request.aborted',
+    });
+    expect(passar(abortada)).toEqual([abortada]);
+    expect(passar(new Error('x'))).toHaveLength(1);
+    expect(passar(undefined)).toEqual([undefined]);
   });
 });

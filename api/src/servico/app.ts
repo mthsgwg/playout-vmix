@@ -1,11 +1,12 @@
 import { DynamicModule, INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { registradorConsole } from '../adaptadores/registrador';
 import { ConfigPlayout } from '../runtime/config';
 import { ENTIDADES } from './banco';
 import { CONFIG, criarDependencias, DEPENDENCIAS, DependenciasServico } from './dependencias';
-import { FiltroDeErros } from './erros';
+import { corpoNaoEJson, FiltroDeErros } from './erros';
 import { EventosService } from './eventos.service';
 import { SaudeController } from './saude.controller';
 
@@ -64,7 +65,14 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
 
   // Sem o logger do Nest: o serviço escreve pelo `Registrador`, e na partida que falha quem chamou conta o motivo.
   // `abortOnError: false`: sem ele o Nest dá `process.abort()` em vez de rejeitar a promessa.
-  const app = await NestFactory.create(AppModule.registrar(opcoes, dependencias), { logger: false, abortOnError: false });
+  // `bodyParser: false`: o parser de JSON entra à mão, para o `corpoNaoEJson` vir logo depois dele (a API só fala JSON).
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.registrar(opcoes, dependencias), {
+    logger: false,
+    abortOnError: false,
+    bodyParser: false,
+  });
+  app.useBodyParser('json');
+  app.use(corpoNaoEJson);
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new FiltroDeErros(dependencias.log, segredosDe(opcoes.config)));
   await app.init();

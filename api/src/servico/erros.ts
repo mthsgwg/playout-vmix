@@ -20,13 +20,15 @@ const ERRO_INTERNO = 'erro interno do serviço';
 
 /** O que o Nest e o Express dizem em inglês, trocado por um texto em português que não repete o que o cliente mandou. */
 const TEXTO_POR_STATUS: Record<number, string> = {
-  400: 'requisição inválida (confira se o corpo é um JSON válido)',
+  400: 'requisição inválida',
   404: 'rota não encontrada',
   405: 'método não permitido',
   413: 'corpo da requisição grande demais',
   415: 'tipo de conteúdo não aceito',
 };
 const TEXTO_PADRAO = 'requisição não atendida';
+/** O único 400 em que a dica de JSON faz sentido: o corpo da requisição não é um JSON. */
+const TEXTO_JSON_INVALIDO = 'requisição inválida (confira se o corpo é um JSON válido)';
 
 /** Só o que o filtro usa do `Response` e do `Request` do Express (o serviço não depende dos tipos dele). */
 interface RespostaHttp {
@@ -39,26 +41,42 @@ interface RequisicaoHttp {
   url?: string;
 }
 
-/** O status 4xx de um erro que o cliente causou e que não é nosso: o de uma `HttpException` ou o do body-parser. */
+/**
+ * O status 4xx de um erro que o cliente causou e que não é nosso: o de uma `HttpException` ou o de um erro do Express
+ * (body-parser: JSON grande demais, charset errado; roteador: `%` malformado num parâmetro da URL). Esses seguem a
+ * convenção do `http-errors`: `status`/`statusCode` numérico, 4xx, e nem todos trazem `expose`.
+ */
 function statusDoCliente(erro: unknown): number | null {
   if (erro instanceof HttpException) {
     const status = erro.getStatus();
     return status >= 400 && status < 500 ? status : null;
   }
   if (typeof erro === 'object' && erro !== null) {
-    // Erros do body-parser (JSON grande demais, charset errado): seguem a convenção do `http-errors`.
-    const { status, statusCode, expose } = erro as { status?: unknown; statusCode?: unknown; expose?: unknown };
+    const { status, statusCode } = erro as { status?: unknown; statusCode?: unknown };
     const codigo = status ?? statusCode;
-    if (expose === true && typeof codigo === 'number' && codigo >= 400 && codigo < 500) return codigo;
+    if (typeof codigo === 'number' && codigo >= 400 && codigo < 500) return codigo;
   }
   return null;
+}
+
+/**
+ * Middleware de erro do Express, logo depois do parser de JSON (`criarApp`). O Nest troca o `SyntaxError` do body-parser
+ * por uma `BadRequestException` com a mensagem em inglês e sem o `type`, e daí o filtro não distingue mais um corpo que
+ * não é JSON de outro 400 (um `%` malformado na URL, por exemplo). Aqui o `type` ainda existe: só esse erro ganha a dica
+ * do JSON; qualquer outro segue adiante como veio.
+ */
+export function corpoNaoEJson(erro: unknown, _req: unknown, _res: unknown, proximo: (erro?: unknown) => void): void {
+  const tipo = typeof erro === 'object' && erro !== null ? (erro as { type?: unknown }).type : undefined;
+  const naoEJson = tipo === 'entity.parse.failed';
+  proximo(naoEJson ? new FalhaDoServico(400, [TEXTO_JSON_INVALIDO]) : erro);
 }
 
 /**
  * Filtro global: **toda** resposta de erro sai como `{ statusCode, message: string[] }`.
  *
  * - `falhar(...)`: como foi escrito.
- * - Erro do cliente que não é nosso (404 de rota, JSON torto, corpo grande): texto padrão em português.
+ * - Erro do cliente que não é nosso (404 de rota, JSON torto, corpo grande, `%` malformado na URL): texto padrão em
+ *   português, sem repetir o que o cliente mandou.
  * - Qualquer outra coisa: 500 `erro interno do serviço`, sem detalhe na resposta. A linha no log leva o método, o
  *   caminho (sem a query) e a mensagem do erro, sem a pilha, e com `segredos` (token, URL do sinal de vida...)
  *   trocados por `***`.
