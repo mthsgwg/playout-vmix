@@ -137,6 +137,17 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   }
 
   /**
+   * Os fatos da data para o registro: de uma data que o runtime guarda (a em andamento ou uma armada na memória) vêm os
+   * dele (`fatosDe`), que podem estar à frente do banco; de uma mais antiga, que ele já esqueceu, vêm do banco, na ordem
+   * em que o motor os produziu.
+   */
+  async fatosDaData(data: string): Promise<readonly Fato[]> {
+    if (this.runtime.dataEmAndamento === data || this.gradesNoAr.sementes(data) !== null) return this.fatosDe(data);
+    const linhas = await this.fatos.find({ where: { data }, order: { id: 'ASC' } });
+    return linhas.map((linha) => linha.fato);
+  }
+
+  /**
    * Relê a grade da data depois de uma mudança nela (armar, desarmar, editar): a armada vai para a memória do runtime
    * com as sementes do banco; a que não está armada (ou não existe) sai. Não mexe num motor que já está rodando (a
    * edição em andamento é `trocarGrade`).

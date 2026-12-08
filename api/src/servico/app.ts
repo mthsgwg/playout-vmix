@@ -10,6 +10,8 @@ import { ModelosController } from '../grades/modelos.controller';
 import { ModelosService } from '../grades/modelos.service';
 import { NoArController } from '../no-ar/no-ar.controller';
 import { PlayoutService } from '../no-ar/playout.service';
+import { RegistroController } from '../registro/registro.controller';
+import { RegistroService } from '../registro/registro.service';
 import { ConfigPlayout } from '../runtime/config';
 import { ENTIDADES } from './banco';
 import { CONFIG, criarDependencias, DEPENDENCIAS, DependenciasServico, LACOS } from './dependencias';
@@ -32,8 +34,15 @@ export interface OpcoesApp {
 }
 
 // Onde as tarefas seguintes registram o que criam: a entidade em `ENTIDADES` (banco.ts), o resto nestas duas listas.
-const CONTROLADORES = [SaudeController, ModelosController, GradesController, NoArController, VmixController];
-const SERVICOS = [EventosService, ModelosService, GradesService, PlayoutService, ArmadaService];
+const CONTROLADORES = [
+  SaudeController,
+  ModelosController,
+  GradesController,
+  NoArController,
+  VmixController,
+  RegistroController,
+];
+const SERVICOS = [EventosService, ModelosService, GradesService, PlayoutService, ArmadaService, RegistroService];
 
 @Module({})
 export class AppModule {
