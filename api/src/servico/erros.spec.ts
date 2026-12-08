@@ -108,35 +108,35 @@ describe('FiltroDeErros', () => {
     });
   });
 
-  it('erro do roteador (%-escape malformado na URL): 400 mesmo sem "expose", e nada vai para o log', () => {
-    const log = registradorDeTeste();
-    // O que o Express 5 lança para `/api/modelos/%E0%A4%A`: URIError com status 400, sem `expose`.
-    const uri = Object.assign(new URIError("Failed to decode param '%E0%A4%A'"), { status: 400, statusCode: 400 });
-    const resposta = chamar(new FiltroDeErros(log), uri);
-    expect(resposta).toEqual({ status: 400, corpo: { statusCode: 400, message: ['requisição inválida'] } });
-    expect(JSON.stringify(resposta)).not.toContain('%E0');
-    expect(log.linhas).toEqual([]);
-  });
-
   it.each([
-    ['status 5xx', { status: 503 }],
-    ['status 3xx', { status: 302 }],
-    ['status que não é número', { status: '404' }],
-    ['só statusCode 5xx', { statusCode: 500 }],
-    ['sem status', {}],
-  ])('erro com %s não é do cliente: 500 e vai para o log', (_nome, campos) => {
+    ['status 5xx', { status: 503, expose: true }],
+    ['status 3xx', { status: 302, expose: true }],
+    ['status que não é número', { status: '404', expose: true }],
+    ['só statusCode 5xx', { statusCode: 500, expose: true }],
+    ['sem status', { expose: true }],
+  ])('erro exposto com %s não é do cliente: 500 e vai para o log', (_nome, campos) => {
     const log = registradorDeTeste();
     const resposta = chamar(new FiltroDeErros(log), Object.assign(new Error('falhou'), campos));
     expect(resposta).toEqual({ status: 500, corpo: { statusCode: 500, message: ['erro interno do serviço'] } });
     expect(log.linhas).toHaveLength(1);
   });
 
-  it('erro com statusCode 4xx (sem status) vale como esse status', () => {
-    const erro = Object.assign(new Error('x'), { statusCode: 404 });
+  it('erro exposto com só statusCode 4xx vale como esse status', () => {
+    const erro = Object.assign(new Error('x'), { statusCode: 404, expose: true });
     expect(chamar(new FiltroDeErros(registradorDeTeste()), erro)).toEqual({
       status: 404,
       corpo: { statusCode: 404, message: ['rota não encontrada'] },
     });
+  });
+
+  it('erro de biblioteca com status 4xx e sem expose (um AxiosError do vMix) é 500, com uma linha no log', () => {
+    const log = registradorDeTeste();
+    const resposta = chamar(
+      new FiltroDeErros(log),
+      Object.assign(new Error('Request failed with status code 404'), { status: 404 }),
+    );
+    expect(resposta).toEqual({ status: 500, corpo: { statusCode: 500, message: ['erro interno do serviço'] } });
+    expect(log.linhas).toEqual(['erro: Erro interno em GET /api/x: Error: Request failed with status code 404']);
   });
 
   it('erro que não é HTTP: 500 genérico, e o log não leva pilha nem segredo', () => {

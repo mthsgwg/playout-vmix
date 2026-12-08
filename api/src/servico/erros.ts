@@ -54,9 +54,10 @@ interface RequisicaoHttp {
 }
 
 /**
- * O status 4xx de um erro que o cliente causou e que não é nosso: o de uma `HttpException` ou o de um erro do Express
- * (body-parser: JSON grande demais, charset errado; roteador: `%` malformado num parâmetro da URL). Esses seguem a
- * convenção do `http-errors`: `status`/`statusCode` numérico, 4xx, e nem todos trazem `expose`.
+ * O status 4xx de um erro que o cliente causou e que não é nosso: o de uma `HttpException` ou o do body-parser (JSON
+ * grande demais, charset errado), que segue a convenção do `http-errors`: `status`/`statusCode` 4xx com `expose`. Sem
+ * `expose`, o 4xx é de outra origem (um `AxiosError` do vMix, por exemplo): vira 500 e vai para o log. O `URIError` do
+ * roteador (`%` malformado num parâmetro da URL) já chega aqui como `BadRequestException`: o Nest o troca antes.
  */
 function statusDoCliente(erro: unknown): number | null {
   if (erro instanceof HttpException) {
@@ -64,9 +65,9 @@ function statusDoCliente(erro: unknown): number | null {
     return status >= 400 && status < 500 ? status : null;
   }
   if (typeof erro === 'object' && erro !== null) {
-    const { status, statusCode } = erro as { status?: unknown; statusCode?: unknown };
+    const { status, statusCode, expose } = erro as { status?: unknown; statusCode?: unknown; expose?: unknown };
     const codigo = status ?? statusCode;
-    if (typeof codigo === 'number' && codigo >= 400 && codigo < 500) return codigo;
+    if (expose === true && typeof codigo === 'number' && codigo >= 400 && codigo < 500) return codigo;
   }
   return null;
 }

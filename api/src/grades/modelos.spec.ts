@@ -344,6 +344,7 @@ describe('modelos (grade modelo por dia da semana)', () => {
     });
 
     it('% malformado na URL: 400 com message em lista, e nada no log', async () => {
+      // O Express lança um URIError (status 400, sem `expose`); o Nest o troca por BadRequestException antes do filtro.
       const res = await teste.http.get('/api/modelos/%E0%A4%A');
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ statusCode: 400, message: ['requisição inválida'] });
