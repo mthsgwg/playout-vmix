@@ -74,7 +74,11 @@ export interface Tempos {
   retentarFonteFixaMs: number;
   /** Intervalo mínimo entre tentativas de tirar do ar um GC cuja saída falhou. */
   retentarGcMs: number;
-  /** Por quanto tempo um arquivo já carregado que não entra no ar é tentado de novo antes de dado como falho. */
+  /**
+   * Por quanto tempo um arquivo já carregado que não entra no ar é tentado de novo antes de dado como falho. É também o
+   * prazo do pedido a que o vMix não responde (`VmixSemResposta`): passado ele, o executor sobe a camada de segurança
+   * (a contingência; se ela também falhar, a tela), sem dar o arquivo como falho.
+   */
   retentarArquivoMs: number;
   /** Live instável: no máximo um aviso de "instável" por intervalo (a contar da primeira queda), com o total de quedas. */
   avisoInstavelIntervaloMs: number;
