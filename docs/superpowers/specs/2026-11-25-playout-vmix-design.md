@@ -196,17 +196,25 @@ O tipo de fonte deve ser extensível (no futuro: link do YouTube, outros protoco
   fica no ar enquanto não houver sinal; quando o sinal chegar, corta para a live. Se a live
   congelar dentro da paciência, volta para a contingência depois de **15 s** e continua
   esperando: não conta como queda e não encerra a live (um "pisco" de sinal antes da live real
-  não consome a live). Aviso após **2 min** sem sinal (configurável).
+  não consome a live). Depois da paciência, com a contingência no ar, a live entra na hora, mas
+  só conta como **começada** com **10 s** de sinal contínuo (configurável), contados desde a
+  chegada do sinal (uma volta dentro dos 15 s de imagem parada recomeça a contagem). Se cair
+  antes disso, é pisco: 15 s de imagem parada, contingência, e continua esperando (não consome
+  a live; a reserva ainda vale se não começou), para que a live de verdade que chega depois
+  ainda entre (decisão do usuário, 2026-12-08). Aviso após **2 min** sem sinal (configurável).
 - **Live que não chega → programa reserva:** se no fim da paciência a live não estiver no ar e
-  tiver reserva, entra o programa reserva. Se o sinal da live chegar durante a
-  reserva, corta para a live (a live tem prioridade). A reserva sai no que vier primeiro: fim
-  do arquivo, horário limite da live, ou próximo fixo; se sobrar tempo, contingência. Sem
-  reserva cadastrada, segue em contingência até o próximo fixo.
+  tiver reserva, entra o programa reserva. Se o sinal da live chegar durante a reserva, corta
+  para a live (a live tem prioridade) depois de **10 s** de sinal contínuo, ou no fim da
+  reserva, se ela acabar ou falhar antes: um pisco não tira a reserva do ar, que segue de onde
+  está, sem novo corte (decisão do usuário, 2026-12-08). A live que entra assim conta os 10 s
+  desde a chegada do sinal. A reserva sai no que vier primeiro: fim do arquivo, horário limite
+  da live, ou próximo fixo; se sobrar tempo, contingência. Sem reserva cadastrada, segue em
+  contingência até o próximo fixo.
 - A reserva vale só para a live que **não começou**. Live que começou e caiu de vez segue a
   decisão do usuário: contingência até o próximo fixo (ou o próximo "em seguida").
-- **Queda durante a live** (depois da paciência): após **15 s** sem sinal → contingência. Nesses
-  15 s o ar fica com a imagem parada e sem som, o preço de não tirar a live do ar numa oscilação
-  rápida do link (decisão do usuário, 2026-12-07). Se o sinal voltar em até
+- **Queda durante a live** (live **começada**, depois da paciência): após **15 s** sem sinal →
+  contingência. Nesses 15 s o ar fica com a imagem parada e sem som, o preço de não tirar a live
+  do ar numa oscilação rápida do link (decisão do usuário, 2026-12-07). Se o sinal voltar em até
   **60 s**, volta para a live. Se não voltar, a live é considerada **encerrada** e a grade segue
   (próximo "em seguida", ou contingência até o próximo fixo). O fim normal de uma live (quem
   transmite encerra) segue o mesmo caminho. Todos os tempos são configuráveis.
@@ -374,7 +382,8 @@ Todos na **máquina de teste**.
 - Horário fixo sempre corta o que estiver no ar (R1, R4); live também sai no horário limite (R5).
 - Programa reserva só para live que não começou; entra no fim da paciência de 5 min se a live
   não estiver no ar (inclusive uma que piscou e congelou dentro da paciência); live que chega
-  durante a reserva tem prioridade.
+  durante a reserva tem prioridade (com 10 s de sinal contínuo: um pisco não tira a reserva do
+  ar; decisão do usuário, 2026-12-08, §6.5).
 - Um preset só (o de sempre, com os inputs do playout), reaberto apenas na recuperação; a
   recuperação religa a saída SDI.
 - Sugestão de comutador SDI com detecção de preto para a Rede Minas (hardware, fora do software).
@@ -382,7 +391,7 @@ Todos na **máquina de teste**.
   como última camada.
 - Tempos da live: aviso após 2 min sem sinal; espera de 60 s pela volta antes de considerar
   encerrada. (Paciência do início de 5 min e queda em 15 s foram decisões do usuário em
-  2026-12-07, §6.5.)
+  2026-12-07; os 10 s de sinal contínuo para a live contar como começada, em 2026-12-08; §6.5.)
 - Episódio = arquivo mais recente da pasta do programa (data de modificação), com aviso se
   tiver mais de 7 dias, **congelado ao armar**.
 - Grade precisa ser **armada** para rodar; aviso 1 h antes se não estiver.

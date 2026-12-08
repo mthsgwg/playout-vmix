@@ -123,6 +123,7 @@ encurtar alguns, em milissegundos:
 | --- | --- | --- |
 | `quedaParaContingenciaMs` | `15000` | Sem sinal por esse tempo: a contingência entra. |
 | `reservaAposMs` | `300000` | Paciência do início da live (5 min); depois dela, entra a reserva. |
+| `liveEstavelMs` | `10000` | Sinal contínuo para a live contar como começada (10 s). Com a reserva no ar, a live só entra depois disso; com a contingência no ar, entra na hora, mas uma queda antes disso é pisco (volta a esperar). |
 | `avisoSemSinalMs` | `120000` | Sem sinal por esse tempo: aviso "sem sinal há 2 min". |
 | `esperaVoltaMs` | `60000` | Depois da queda, até quando a volta do sinal ainda recoloca a live. |
 
@@ -267,13 +268,16 @@ Com a grade de exemplo acima, a partir das 13h50:
 - **Inputs `PO·`.** Os arquivos entram no vMix um pouco **antes** da hora (a pré-carga é de 2 min) e saem depois de
   usados.
 - **Sinal da live.** A live começa às 14:15 e tem **paciência de 5 min** (até 14:20). Sem sinal, a contingência fica
-  no ar até 14:20 e então entra a reserva (se houver); o sinal chegando, a live entra. Se o envio parar com a live no
-  ar, a imagem fica parada e muda por **15 s** e então a contingência entra. O que vem depois depende de quando o sinal
-  caiu:
-  - **antes das 14:20** (dentro da paciência): a live **volta a esperar**, como se não tivesse começado. O sinal
-    voltando, ela entra de novo; às 14:20, entra a reserva;
-  - **a partir das 14:20**: se o sinal voltar em menos de **60 s** desde a queda, a live volta ao ar (com corte); senão,
-    a live é dada como **encerrada** e entra o que vem depois (aqui, o fim da grade: a Rede Minas).
+  no ar até 14:20 e então entra a reserva (se houver); o sinal chegando, a live entra: na hora, com a contingência no
+  ar; com a reserva no ar, só depois de **10 s** de sinal contínuo (um sinal mais curto não tira a reserva do ar). Se
+  o envio parar com a live no ar, a imagem fica parada e muda por **15 s** e então a contingência entra. O que vem
+  depois depende de quando o sinal caiu:
+  - **antes das 14:20** (dentro da paciência) ou **antes de 10 s de sinal contínuo** (um pisco, mesmo depois das
+    14:20): a live **volta a esperar**, como se não tivesse começado. O sinal voltando, ela entra de novo; se a
+    reserva ainda não entrou, ela entra às 14:20 (ou no fim dos 15 s, se já passou das 14:20);
+  - **a partir das 14:20, com a live já com 10 s de sinal**: se o sinal voltar em menos de **60 s** desde a queda, a
+    live volta ao ar (com corte); senão, a live é dada como **encerrada** e entra o que vem depois (aqui, o fim da
+    grade: a Rede Minas).
 
 **Um envio SRT que manda só uma imagem parada e sem som** (barras, uma tela "aguarde") **conta como "sem sinal"**: o
 playout só considera que há sinal quando a imagem se mexe ou há áudio. Para testar a live, use um envio com
@@ -354,14 +358,17 @@ interessa. Mande as anotações junto com o texto do log.
    - **Queda dentro da paciência** (antes das 14:20; por exemplo às 14:16, com a live no ar): depois de cerca de
      **15 s** a contingência entra e a live **volta a esperar** o sinal, como se não tivesse começado. Ela **não** é
      dada como encerrada: o sinal voltando, a live entra de novo; senão, às 14:20 entra a reserva.
-   - **Queda depois da paciência** (a partir das 14:20): depois de cerca de **15 s** a contingência entra. Se o envio
-     voltar em menos de **60 s** desde a queda, a live volta ao ar (com corte); senão, a live é dada como
-     **encerrada** e entra o que vem depois dela (no exemplo, o fim da grade: a Rede Minas).
+   - **Queda depois da paciência** (a partir das 14:20, com a live já com **10 s** de sinal contínuo): depois de
+     cerca de **15 s** a contingência entra. Se o envio voltar em menos de **60 s** desde a queda, a live volta ao ar
+     (com corte); senão, a live é dada como **encerrada** e entra o que vem depois dela (no exemplo, o fim da grade: a
+     Rede Minas). Uma queda **antes** dos 10 s de sinal é um pisco e segue a regra da queda dentro da paciência.
 
    Para testar tudo numa live só, siga esta ordem e anote o horário de cada passo:
    1. **Sem sinal no início:** não ligue o envio às 14:15. A contingência fica no ar.
    2. **Reserva:** às 14:20 (fim da paciência) entra a reserva.
-   3. **Sinal:** ligue o envio durante a reserva. Deve cortar para a live.
+   3. **Sinal:** ligue o envio durante a reserva. Deve cortar para a live cerca de **10 s** depois (anote quanto
+      levou). Antes, para conferir o pisco, ligue o envio por 2 ou 3 s e desligue: a reserva deve seguir no ar, sem
+      corte e sem voltar ao começo.
    4. **Queda depois das 14:20:** pare o envio. A imagem fica parada e sem som por cerca de 15 s (é o combinado) e
       então entra a contingência. Anote quanto tempo levou.
    5. **Volta ou fim:** ligue o envio de novo **antes de 60 s** desde a queda: a live deve voltar ao ar. Ou deixe
