@@ -9,6 +9,7 @@ import { InfoArquivo, SistemaDeArquivos } from '../midia/arquivos';
 import { LeitorDeMidia } from '../midia/leitor-de-midia';
 import { EdicaoRecusada, Instante } from '../motor';
 import { h } from '../motor/testes/tempo';
+import { FatoSalvo } from '../no-ar/fato.entity';
 import { PlayoutService } from '../no-ar/playout.service';
 import { Evento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
@@ -1054,6 +1055,43 @@ describe('armar, desarmar e editar a grade armada', () => {
       await servico.ciclo(t('09:50'));
       expect(servico.playout.dataEmAndamento).toBe(SABADO);
       expect(caminhoDoJornal(servico)).toBe('D:\\Jornal\\ep-1.mp4');
+    });
+
+    it('editar no ar: o fato que o motor produz enquanto o runtime relê o banco fica na memória da data', async () => {
+      const servico = await subir(noSabado('09:50:00'));
+      soltos = [arq('D:\\jornal-1.mp4'), arq('D:\\jornal-2.mp4')];
+      const grade = await armada(servico, [
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', null),
+        gravado('jornal', 'Jornal', null, arquivo('D:\\jornal-1.mp4')),
+      ]);
+      await servico.ciclo(t('09:50'));
+      servico.rt.sinais.definir('KEY-SRT', true);
+      await servico.playout.runtime.lerSinais(t('10:00'));
+      await servico.ciclo(t('10:00'));
+      await servico.playout.esperarGravacoes();
+      servico.teste.relogio.agora = t('10:10');
+
+      // A Missa cai bem quando o recarregar da edição lê os fatos do banco; a gravação do fato da queda fica presa.
+      const fatos = servico.teste.app.get<Repository<FatoSalvo>>(getRepositoryToken(FatoSalvo));
+      const inserir = jest
+        .spyOn(fatos, 'insert')
+        .mockImplementation(() => new Promise((resolver) => presas.push(() => resolver(undefined as never))));
+      const ler = fatos.find.bind(fatos);
+      jest.spyOn(fatos, 'find').mockImplementationOnce(async (...args) => {
+        servico.rt.sinais.definir('KEY-SRT', false);
+        await servico.playout.runtime.lerSinais(t('10:10'));
+        return ler(...args);
+      });
+      const queda = { tipo: 'sinal', input: 'KEY-SRT', presente: false, em: t('10:10') };
+
+      const res = await editar(servico, comJornal2(grade));
+      expect(res.status).toBe(200);
+      expect(inserir).toHaveBeenCalledTimes(1);
+
+      // Encerrada a grade, os fatos da data vêm da memória do runtime (o registro lê daí): a queda está lá.
+      await servico.ciclo(t('13:00'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      expect(await servico.playout.fatosDaData(SABADO)).toContainEqual(queda);
     });
 
     it('gravação que falha com a grade no ar: o motor fica com a edição, e o log diz isso', async () => {

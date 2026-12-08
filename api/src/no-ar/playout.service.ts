@@ -118,7 +118,7 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   }
 
   /**
-   * Desfaz um `aplicar` que não chegou ao banco: a memória do runtime volta ao que o banco tem (`recarregar`). O motor
+   * Desfaz um `aplicar` que não chegou ao banco: a grade da memória do runtime volta à do banco (`recarregar`). O motor
    * da data que já está no ar fica com o que recebeu (o `recarregar` não mexe nele), e o log diz isso.
    */
   async desfazer(data: string): Promise<void> {
@@ -154,14 +154,18 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   }
 
   /**
-   * Relê a grade da data depois de uma mudança nela (armar, desarmar, editar): a armada vai para a memória do runtime
-   * com as sementes do banco; a que não está armada (ou não existe) sai. Não mexe num motor que já está rodando (a
-   * edição em andamento é `trocarGrade`).
+   * Relê a grade da data depois de uma mudança nela (armar, desarmar, editar): a armada vai para a memória do runtime;
+   * a que não está armada (ou não existe) sai. As sementes vêm do banco, menos as da data em andamento: o motor dela
+   * segue produzindo fatos e avisos, que chegam à memória antes do banco, então as dela ficam como estão. Não mexe num
+   * motor que já está rodando (a edição em andamento é `trocarGrade`).
    */
   async recarregar(data: string): Promise<void> {
     const grade = await this.grades.findOneBy({ data });
-    if (grade?.armada) this.carregar(grade, await this.sementesDoBanco(data));
-    else this.gradesNoAr.definir(data, null, VAZIAS);
+    const doBanco = grade?.armada ? await this.sementesDoBanco(data) : VAZIAS;
+    // Daqui à troca, sem `await`: "em andamento" é o de agora (um motor pode ter nascido durante a leitura).
+    const daMemoria = this.runtime.dataEmAndamento === data ? this.gradesNoAr.sementes(data) : null;
+    if (grade?.armada) this.carregar(grade, daMemoria ?? doBanco);
+    else this.gradesNoAr.definir(data, null, daMemoria ?? VAZIAS);
   }
 
   /**
