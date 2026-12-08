@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Registrador } from '../adaptadores/registrador';
@@ -131,10 +134,11 @@ describe('armar, desarmar e editar a grade armada', () => {
     for (const aberto of abertos.splice(0)) await aberto.fechar();
   });
 
-  async function subir(agora = QUINTA, log?: Registrador): Promise<Servico> {
+  async function subir(agora = QUINTA, log?: Registrador, banco?: string): Promise<Servico> {
     const rt = criarRuntimeDeTeste();
     const teste = await criarAppDeTeste({
       agora,
+      banco,
       dependencias: {
         arquivos,
         midia,
@@ -790,6 +794,102 @@ describe('armar, desarmar e editar a grade armada', () => {
       });
       expect(midia.duracaoMs.mock.calls).toEqual([['D:\\reserva-2.mp4']]);
       expect(vmixEstado).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('a grade armada que já terminou não se edita', () => {
+    const TERMINOU = { statusCode: 409, message: ['a grade de sábado 12/12 já terminou e não pode mais ser editada'] };
+    let pastaDoBanco: string;
+
+    beforeEach(async () => {
+      pastaDoBanco = await mkdtemp(join(tmpdir(), 'armar-'));
+    });
+
+    afterEach(async () => {
+      // Os serviços abertos no arquivo fecham antes de a pasta sumir.
+      for (const aberto of abertos.splice(0)) await aberto.fechar();
+      await rm(pastaDoBanco, { recursive: true, force: true });
+    });
+
+    /**
+     * A grade da revisão: a Abertura às 10:00 e o Jornal (da pasta) às 10:30, 30 min cada; termina às 11:00. O runtime
+     * roda até `ate`.
+     */
+    async function rodada(ate: string, banco?: string): Promise<{ servico: Servico; grade: GradeSalva }> {
+      const servico = await subir(noSabado('09:50:00'), undefined, banco);
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4')];
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\extra.mp4')];
+      const grade = await armada(servico, [
+        gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4')),
+        gravado('jornal', 'Jornal', '10:30', pasta('D:\\Jornal')),
+      ]);
+      for (const hora of ['09:50', '10:00', '10:30', ate]) await servico.ciclo(t(hora));
+      return { servico, grade };
+    }
+
+    /** A mesma grade, com o motor já encerrado (às 11:01). */
+    async function terminada(banco?: string): Promise<{ servico: Servico; grade: GradeSalva }> {
+      const rodou = await rodada('11:01', banco);
+      expect(rodou.servico.playout.dataEmAndamento).toBeNull();
+      return rodou;
+    }
+
+    /** O operador acrescenta um Extra às 15:00, horas depois do fim. */
+    const comExtra = (grade: GradeSalva) => ({
+      ...grade,
+      itens: [...grade.itens, gravado('extra', 'Extra', '15:00', arquivo('D:\\extra.mp4'))],
+    });
+
+    it('editar ou reescolher depois que o motor encerrou: 409, e nada muda', async () => {
+      const { servico, grade } = await terminada();
+      servico.teste.relogio.agora = t('12:00');
+      const antes = await guardada(servico);
+
+      const res = await editar(servico, comExtra(grade));
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual(TERMINOU);
+      const reescolher = await servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`).send({});
+      expect(reescolher.status).toBe(409);
+      expect(reescolher.body).toEqual(TERMINOU);
+
+      expect(await guardada(servico)).toEqual(antes);
+      expect((await textosDosEventos(servico)).map((e) => e.split(':')[0])).not.toContain('edicao');
+    });
+
+    it('depois de um reinício (nada encerrado na memória): 409 pelo relógio, e o motor não volta ao ar', async () => {
+      const banco = join(pastaDoBanco, 'playout.sqlite');
+      const { servico: primeiro, grade } = await terminada(banco);
+      abertos.splice(abertos.indexOf(primeiro.teste), 1);
+      await primeiro.teste.fechar();
+
+      const segundo = await subir(noSabado('12:30:00'), undefined, banco);
+      const antes = await guardada(segundo);
+      const res = await editar(segundo, comExtra(grade));
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual(TERMINOU);
+      expect(await guardada(segundo)).toEqual(antes);
+
+      // A grade segue a que terminou às 11:00: o motor que nascer às 12:30 já nasce encerrado, sem tocar no ar.
+      await segundo.ciclo(t('12:30'));
+      expect(segundo.playout.dataEmAndamento).toBeNull();
+      expect(segundo.rt.vmix.chamadas.filter((c) => c.includes(' noAr '))).toEqual([]);
+    });
+
+    it('a data que o runtime encerrou: 409, mesmo com o relógio do serviço antes do fim', async () => {
+      const { servico, grade } = await terminada();
+      // O relógio da máquina voltou: pela linha do tempo o Jornal ainda estaria no ar, mas o motor da data já fechou.
+      servico.teste.relogio.agora = t('10:45');
+      const res = await editar(servico, comExtra(grade));
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual(TERMINOU);
+    });
+
+    it('a grade no último item ainda se edita', async () => {
+      const { servico, grade } = await rodada('10:59');
+      servico.teste.relogio.agora = t('10:59');
+      const res = await editar(servico, comExtra(grade));
+      expect(res.status).toBe(200);
+      expect(servico.playout.runtime.motor?.grade.itens.map((i) => i.id)).toEqual(['abertura', 'jornal', 'extra']);
     });
   });
 

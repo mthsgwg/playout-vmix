@@ -90,6 +90,11 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
     return this.runtime.dataEmAndamento;
   }
 
+  /** O runtime já encerrou a grade da data neste processo: o que mudar nela não vai mais ao ar. */
+  encerrou(data: string): boolean {
+    return this.runtime.encerrou(data);
+  }
+
   /** Edição da grade em andamento: passa ao runtime, que aceita ou lança (`EdicaoRecusada`, grade inválida). */
   trocarGrade(grade: GradeDoDia, agora: Instante): void {
     this.runtime.trocarGrade(grade, agora);

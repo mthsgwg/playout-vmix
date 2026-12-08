@@ -229,6 +229,14 @@ export class Runtime {
   }
 
   /**
+   * A data já encerrou neste processo: o motor dela fechou, ou a grade dela não pôde ser usada. Nenhum motor nasce
+   * dela de novo até o serviço reiniciar, nem com a grade editada.
+   */
+  encerrou(data: string): boolean {
+    return this.datasEncerradas.has(data);
+  }
+
+  /**
    * Edição da grade armada em andamento: o motor da data aceita ou recusa (`Error('grade inválida: ...')` ou
    * `EdicaoRecusada`, que passam para quem chamou, e nada muda). Aceita, se os inputs das lives mudaram (como
    * conjunto), o detector é refeito com os novos, ligado ao mesmo motor; uma leitura em andamento no antigo termina

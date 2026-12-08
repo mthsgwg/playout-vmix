@@ -8,9 +8,11 @@ import {
   conflitos,
   diaMes,
   EdicaoRecusada,
+  Fato,
   GradeDoDia,
   hora,
   Instante,
+  linhaDoTempo,
   ProblemaEdicao,
   validarGrade,
 } from '../motor';
@@ -211,21 +213,24 @@ export class ArmadaService {
   }
 
   /**
-   * O caminho comum da edição da grade armada, com tudo congelado: `validarGrade` (400); `conferirEdicao` com os fatos
-   * mais novos da data (409); a troca no runtime (`aplicar`: no motor em andamento, ou na memória; `EdicaoRecusada`
-   * 409, outro erro 500, e nada é salvo); e então grava, registra o evento `edicao` e recarrega o runtime do banco.
+   * O caminho comum da edição da grade armada, com tudo congelado: a grade que já terminou (409); `validarGrade` (400);
+   * `conferirEdicao` com os fatos mais novos da data (409); a troca no runtime (`aplicar`: no motor em andamento, ou na
+   * memória; `EdicaoRecusada` 409, outro erro 500, e nada é salvo); e então grava, registra o evento `edicao` e
+   * recarrega o runtime do banco.
    */
   private async aplicarEdicao(atual: GradeSalva, nova: GradeSalva): Promise<GradeSalva> {
     const { data } = nova;
-    const gradeNova = this.gradeValida(nova);
     // As duas pelo mesmo `paraGradeDoMotor`: o motor compara itens com `isDeepStrictEqual`.
     const gradeAntiga = paraGradeDoMotor(atual);
+
+    // Das conferências à troca, sem `await`: todas veem o mesmo relógio, os mesmos fatos e o mesmo motor.
+    const agora = this.agora();
+    const fatos = this.playout.fatosDe(data);
+    this.recusarSeTerminou(gradeAntiga, fatos, agora);
+    const gradeNova = this.gradeValida(nova);
     const recusar = (problemas: ProblemaEdicao[]): never =>
       falhar(409, problemas.map((p) => textoDoProblemaDeEdicao(p, gradeAntiga, gradeNova)));
-
-    // Da conferência à troca, sem `await`: as duas veem o mesmo relógio, os mesmos fatos e o mesmo motor.
-    const agora = this.agora();
-    const problemas = conferirEdicao(gradeAntiga, gradeNova, this.playout.fatosDe(data), this.config.tempos, agora);
+    const problemas = conferirEdicao(gradeAntiga, gradeNova, fatos, this.config.tempos, agora);
     if (problemas.length > 0) recusar(problemas);
     try {
       this.playout.aplicar(data, gradeNova, agora);
@@ -243,6 +248,19 @@ export class ArmadaService {
     await this.registrar(data, agora, 'edicao', `grade de ${diaMes(data)} editada`);
     await this.playout.recarregar(data);
     return nova;
+  }
+
+  /**
+   * A grade cujas janelas já fecharam todas (pela linha do tempo com os fatos de agora), ou que o runtime já encerrou
+   * neste processo, não se edita mais (409): o item novo não iria ao ar (o runtime não volta a uma data encerrada) e,
+   * depois de um reinício, o motor nasceria no meio dela, com a contingência no ar até o item novo. Pelo relógio, a
+   * recusa vale também depois de um reinício.
+   */
+  private recusarSeTerminou(grade: GradeDoDia, fatos: readonly Fato[], agora: Instante): void {
+    const { janelas } = linhaDoTempo(grade, fatos, this.config.tempos);
+    const passou = janelas.length > 0 && janelas.every((janela) => janela.fim <= agora);
+    if (!passou && !this.playout.encerrou(grade.data)) return;
+    falhar(409, `a grade de ${textoDaData(grade.data)} já terminou e não pode mais ser editada`);
   }
 
   /**
