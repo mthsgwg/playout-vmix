@@ -278,13 +278,22 @@ export class Avisador {
       }));
   }
 
+  /**
+   * Item pulado. A live cujo próprio limite chegou antes de ela começar (`inicio >= limite`) tem texto próprio: o fixo
+   * não tem nada a ver com isso. O gravado (e a live sem espaço antes do fixo) fica com o texto de falta de espaço.
+   */
   private pulados({ linha, agora, hora: hh, noAr }: Contexto): Candidato[] {
     return linha.janelas
       .filter((j) => j.desfecho === 'pulado' && agora >= j.fim)
-      .map((j) => ({
-        chave: `pulado:${j.itemId}`,
-        texto: `${hh} — ${nomeDe(this.grade, j.itemId)} foi pulado (sem espaço antes do horário fixo) → ${noAr}`,
-      }));
+      .map((j) => {
+        const doItem = item(this.grade, j.itemId);
+        const nome = nomeDe(this.grade, j.itemId);
+        const texto =
+          doItem?.tipo === 'live' && j.inicio >= doItem.limite
+            ? `${hh} — live ${nome} foi pulada (o limite ${hora(doItem.limite)} chegou antes de ela começar) → ${noAr}`
+            : `${hh} — ${nome} foi pulado (sem espaço antes do horário fixo) → ${noAr}`;
+        return { chave: `pulado:${j.itemId}`, texto };
+      });
   }
 
   /**
@@ -349,7 +358,7 @@ export class Avisador {
     return [
       {
         chave: `resumo:${this.grade.data}`,
-        texto: `${hh} — fim da grade de ${diaMes(this.grade.data)}: ${janelas.length} itens, ${ok} ok, ${janelas.length - ok} com ocorrência`,
+        texto: `${hh} — fim da grade de ${diaMes(this.grade.data)}: ${janelas.length} ${janelas.length === 1 ? 'item' : 'itens'}, ${ok} ok, ${janelas.length - ok} com ocorrência`,
       },
     ];
   }

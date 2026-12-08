@@ -1,4 +1,4 @@
-import { AcaoGravacao, GradeDoDia, Instante, Item, JanelaItem, Linha, Segmento, Tempos } from './tipos';
+import { AcaoGc, AcaoGravacao, GradeDoDia, Instante, Item, JanelaItem, Linha, Segmento, Tempos } from './tipos';
 
 export interface Carga {
   chave: string;
@@ -53,6 +53,16 @@ function fimReferencia(item: Item, inicioNoAr: Instante): Instante {
 }
 
 /**
+ * Onde a ação de GC começa a valer, antes de recortar pela janela: pelo início, `inicioNoAr + deslocamento` (a entrada
+ * real do item); pelo fim, `fimReferencia − deslocamento`. É a regra de `gcsEm` e do registro de GCs.
+ */
+export function baseDoGc(item: Item, gc: AcaoGc, inicioNoAr: Instante): Instante {
+  return gc.referencia === 'inicio'
+    ? inicioNoAr + gc.deslocamentoMs
+    : fimReferencia(item, inicioNoAr) - gc.deslocamentoMs;
+}
+
+/**
  * GCs no ar em `agora`: cada ação vale em `[base, base + duracaoMs)` recortado pela janela do item, e só
  * enquanto a fonte própria do item (gravado ou live, não reserva nem contingência) está no ar.
  */
@@ -67,10 +77,7 @@ function gcsEm(grade: GradeDoDia, linha: Linha, segmento: Segmento, agora: Insta
     if (item.id !== fonte.itemId || janela.inicioNoAr === null) return;
 
     for (const gc of item.gcs) {
-      const base =
-        gc.referencia === 'inicio'
-          ? janela.inicioNoAr + gc.deslocamentoMs
-          : fimReferencia(item, janela.inicioNoAr) - gc.deslocamentoMs;
+      const base = baseDoGc(item, gc, janela.inicioNoAr);
       const de = Math.max(base, janela.inicio);
       const ate = Math.min(base + gc.duracaoMs, janela.fim);
       if (de <= agora && agora < ate) noAr.add(gc.gcPadraoId);

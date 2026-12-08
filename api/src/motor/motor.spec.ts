@@ -1,5 +1,6 @@
 import { EdicaoRecusada } from './edicao';
 import { Motor, OpcoesMotor, SementesMotor } from './motor';
+import * as linhaDoTempoModulo from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
 import { falha, gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso, esvaziar, terminou } from './testes/portas-falsas';
@@ -44,16 +45,134 @@ describe('Motor', () => {
 
   it('linha em cache: recalcula só com fato novo', () => {
     const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
-    const inicial = motor.linha();
-    expect(motor.linha()).toBe(inicial);
+    const projetar = jest.spyOn(linhaDoTempoModulo, 'linhaDoTempo');
+    try {
+      const inicial = motor.linha();
+      expect(motor.linha()).toEqual(inicial);
+      expect(projetar).toHaveBeenCalledTimes(1);
 
-    motor.observarSinal('SRT-1', true, h('10:05'));
-    const comSinal = motor.linha();
-    expect(comSinal).not.toBe(inicial);
-    expect(comSinal.janelas[0].inicioNoAr).toBe(h('10:05'));
+      motor.observarSinal('SRT-1', true, h('10:05'));
+      const comSinal = motor.linha();
+      expect(comSinal).not.toEqual(inicial);
+      expect(comSinal.janelas[0].inicioNoAr).toBe(h('10:05'));
+      expect(projetar).toHaveBeenCalledTimes(2);
 
-    motor.observarSinal('SRT-1', true, h('10:06'));
-    expect(motor.linha()).toBe(comSinal);
+      motor.observarSinal('SRT-1', true, h('10:06'));
+      expect(motor.linha()).toEqual(comSinal);
+      expect(projetar).toHaveBeenCalledTimes(2);
+    } finally {
+      projetar.mockRestore();
+    }
+  });
+
+  it('linha() devolve cópia: mudar o retorno não muda a próxima chamada', () => {
+    const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    const antes = motor.linha();
+    const guardada = structuredClone(antes);
+
+    antes.janelas[0].desfecho = 'falhou';
+    antes.janelas[0].inicioNoAr = 0;
+    antes.segmentos.length = 0;
+
+    const depois = motor.linha();
+    expect(depois).not.toBe(antes);
+    expect(depois).toEqual(guardada);
+    expect(depois.segmentos.length).toBeGreaterThan(0);
+    expect(depois.segmentos[0].inicio).toBe(-Infinity); // a cópia mantém os limites infinitos da linha
+  });
+
+  it('fatos() devolve cópia: mudar o retorno não muda os fatos', () => {
+    const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    motor.observarSinal('SRT-1', true, h('09:59'));
+    const copia = motor.fatos() as Fato[];
+    copia.length = 0;
+    expect(motor.fatos()).toEqual([sinal('SRT-1', true, '09:59')]);
+  });
+
+  it('sinais: null antes da primeira observação, depois o último sinal de cada input da grade', () => {
+    const { motor } = montar(
+      grade([live('L1', 'SRT-1', '10:00', '10:30'), live('L2', 'SRT-2', undefined, '11:00'), live('L3', 'SRT-1', undefined, '11:30')]),
+    );
+    expect(motor.sinais()).toEqual([
+      { input: 'SRT-1', presente: null },
+      { input: 'SRT-2', presente: null },
+    ]);
+
+    motor.observarSinal('SRT-1', true, h('09:59'));
+    motor.observarSinal('SRT-2', false, h('10:00'));
+    motor.observarSinal('SRT-1', false, h('10:10'));
+    motor.observarSinal('SRT-9', true, h('10:11')); // fora da grade: não aparece
+    expect(motor.sinais()).toEqual([
+      { input: 'SRT-1', presente: false },
+      { input: 'SRT-2', presente: false },
+    ]);
+  });
+
+  it('sinais: vêm das sementes e acompanham a troca da grade', () => {
+    const g = grade([gravado('A', 20, '10:00'), live('L', 'SRT-1', '10:30', '11:00'), gravado('C', 30, '11:00')]);
+    const { motor } = montar(g, {
+      sementes: { fatos: [sinal('SRT-1', true, '10:25')], avisosEmitidos: [], manual: false },
+    });
+    expect(motor.sinais()).toEqual([{ input: 'SRT-1', presente: true }]);
+
+    motor.trocarGrade(
+      grade([gravado('A', 20, '10:00'), live('L', 'SRT-1', '10:30', '11:00', { inputSrt: 'SRT-2' }), gravado('C', 30, '11:00')]),
+      h('10:10'),
+    );
+    expect(motor.sinais()).toEqual([{ input: 'SRT-2', presente: null }]);
+  });
+
+  it('tick, encerrado e registros usam a linha em cache: nada é copiado', async () => {
+    const { motor, tick } = montar(grade([gravado('A', 30, '10:00')]));
+    const copiar = jest.spyOn(globalThis, 'structuredClone');
+    try {
+      await tick(h('10:10'));
+      motor.encerrado(h('10:40'));
+      motor.registro(h('10:40'));
+      motor.registroDeGcs(h('10:40'));
+      expect(copiar).not.toHaveBeenCalled();
+    } finally {
+      copiar.mockRestore();
+    }
+  });
+
+  it('registroDeGcs: os GCs dos itens terminados, com o previsto do nominal', async () => {
+    const { motor, tick } = montar(grade([programaG()]));
+    expect(motor.registroDeGcs(h('12:44'))).toEqual([]);
+    await tick(h('12:00:06'));
+    expect(motor.registroDeGcs(h('12:45'))).toEqual([
+      {
+        itemId: 'G',
+        gcPadraoId: 'gc1',
+        previstoInicio: h('12:00:05'),
+        realInicio: h('12:00:05'),
+        realFim: h('12:00:13'),
+      },
+      {
+        itemId: 'G',
+        gcPadraoId: 'gc2',
+        previstoInicio: h('12:43:00'),
+        realInicio: h('12:43:00'),
+        realFim: h('12:43:10'),
+      },
+    ]);
+  });
+
+  it('trocarGrade: o registro de GCs usa a grade nova', () => {
+    const { motor } = montar(grade([gravado('A', 20, '10:00'), gravado('C', 30, '11:00')]));
+    const comGc = gravado('X', 10, undefined, {
+      gcs: [{ gcPadraoId: 'gc1', referencia: 'inicio', deslocamentoMs: 5_000, duracaoMs: 8_000 }],
+    });
+    motor.trocarGrade(grade([gravado('A', 20, '10:00'), comGc, gravado('C', 30, '11:00')]), h('10:10'));
+    expect(motor.registroDeGcs(h('11:30'))).toEqual([
+      {
+        itemId: 'X',
+        gcPadraoId: 'gc1',
+        previstoInicio: h('10:20:05'),
+        realInicio: h('10:20:05'),
+        realFim: h('10:20:13'),
+      },
+    ]);
   });
 
   it('ticks não se sobrepõem (foco de revisão 5)', async () => {
@@ -204,6 +323,7 @@ describe('Motor', () => {
       previstoFim: h('10:30'),
       realInicio: h('10:00'),
       realFim: h('10:00'),
+      inicioNoAr: null,
       desfecho: 'falhou',
     };
     const l = {
@@ -213,6 +333,7 @@ describe('Motor', () => {
       previstoFim: h('11:00'),
       realInicio: h('10:00'),
       realFim: h('11:00'),
+      inicioNoAr: null,
       desfecho: 'semSinal',
     };
     expect(motor.registro(h('09:59'))).toEqual([]);
@@ -460,7 +581,7 @@ describe('Motor — trocarGrade', () => {
     expect(erro).toBeInstanceOf(EdicaoRecusada);
     expect((erro as EdicaoRecusada).problemas).toEqual([{ tipo: 'mudaOQueJaComecou', itemId: 'A' }]);
     expect(motor.grade).toBe(antiga);
-    expect(motor.linha()).toBe(linha);
+    expect(motor.linha()).toEqual(linha);
 
     // Grade inválida: o mesmo erro do construtor.
     expect(() => motor.trocarGrade(grade([gravado('A', 30)]), h('10:10'))).toThrow('grade inválida: primeiroNaoFixo');

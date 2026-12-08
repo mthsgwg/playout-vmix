@@ -1,9 +1,10 @@
 import { linhaDoTempo } from './linha-do-tempo';
-import { Fato, GradeDoDia, Instante, Item, JanelaItem, Linha, Tempos } from './tipos';
+import { AcaoGravacao, Fato, GradeDoDia, Instante, Item, JanelaItem, Linha, Tempos } from './tipos';
 
 export type Conflito =
   | { tipo: 'invadeFixo'; itemId: string; excessoMs: number }
-  | { tipo: 'pulado'; itemId: string };
+  | { tipo: 'pulado'; itemId: string }
+  | { tipo: 'gravacaoIncoerente'; horario: Instante; problema: 'iniciarSemParar' | 'pararSemIniciar' };
 
 /** Linha do tempo supondo sinal presente o tempo todo em todos os inputs SRT da grade. */
 export function planoNominal(grade: GradeDoDia, tempos: Tempos): Linha {
@@ -21,7 +22,28 @@ function fimNatural(item: Item, janela: JanelaItem): Instante {
   return item.tipo === 'gravado' ? janela.inicio + item.arquivo.duracaoMs : item.limite;
 }
 
-/** Conflitos de montagem no plano nominal, na ordem da grade. */
+/**
+ * Ações de gravação soltas que não fecham, lidas em ordem de horário (em empate, a ordem da lista, como no ar): um
+ * `parar` sem `iniciar` aberto antes dele, e um `iniciar` que é a última ação do dia (a gravação seguiria depois do fim
+ * da grade).
+ */
+function gravacaoIncoerente(acoes: readonly AcaoGravacao[]): Conflito[] {
+  const emOrdem = [...acoes].sort((a, b) => a.horario - b.horario);
+  const achados: Conflito[] = [];
+  let aberta = false;
+  for (const { horario, comando } of emOrdem) {
+    if (comando === 'iniciar') aberta = true;
+    else if (aberta) aberta = false;
+    else achados.push({ tipo: 'gravacaoIncoerente', horario, problema: 'pararSemIniciar' });
+  }
+  const ultima = emOrdem[emOrdem.length - 1];
+  if (ultima?.comando === 'iniciar') {
+    achados.push({ tipo: 'gravacaoIncoerente', horario: ultima.horario, problema: 'iniciarSemParar' });
+  }
+  return achados;
+}
+
+/** Conflitos de montagem no plano nominal, na ordem da grade, e depois os das ações de gravação, na ordem de horário. */
 export function conflitos(grade: GradeDoDia, tempos: Tempos): Conflito[] {
   const { janelas } = planoNominal(grade, tempos);
   const achados: Conflito[] = [];
@@ -30,11 +52,13 @@ export function conflitos(grade: GradeDoDia, tempos: Tempos): Conflito[] {
   grade.itens.forEach((item, indice) => {
     const janela = janelas[indice];
     if (janela.desfecho === 'cortadoPorFixo') {
-      achados.push({ tipo: 'invadeFixo', itemId: item.id, excessoMs: fimNatural(item, janela) - janela.fim });
+      // Cortado sem passar do fixo (o fim do item é o próprio fixo) não é conflito.
+      const excessoMs = fimNatural(item, janela) - janela.fim;
+      if (excessoMs > 0) achados.push({ tipo: 'invadeFixo', itemId: item.id, excessoMs });
     } else if (janela.desfecho === 'pulado') {
       achados.push({ tipo: 'pulado', itemId: item.id });
     }
   });
 
-  return achados;
+  return [...achados, ...gravacaoIncoerente(grade.acoesGravacao)];
 }

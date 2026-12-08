@@ -5,7 +5,12 @@ import { estadoDesejado } from './estado-desejado';
 import { Executor } from './executor';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Portas } from './portas';
-import { LinhaRegistro, registro as montarRegistro } from './registro';
+import {
+  LinhaRegistro,
+  LinhaRegistroGc,
+  registro as montarRegistro,
+  registroDeGcs as montarRegistroDeGcs,
+} from './registro';
 import { Fato, GradeDoDia, Instante, Linha, TEMPOS_PADRAO, Tempos } from './tipos';
 import { validarGrade } from './validar-grade';
 
@@ -138,10 +143,11 @@ export class Motor {
     if (this.tickEmAndamento) return;
     this.tickEmAndamento = true;
     try {
-      const desejado = estadoDesejado(this._grade, this.linha(), agora, this.tempos, this.inputsSemSinal());
+      const desejado = estadoDesejado(this._grade, this.linhaAtual(), agora, this.tempos, this.inputsSemSinal());
       const { fatos, ocorrencias } = await this.executor.aplicar(desejado, agora);
       this.acrescentar(fatos);
-      for (const aviso of this.avisador.avaliar(this.linha(), this._fatos, agora, ocorrencias)) this.enviar(aviso);
+      const avisos = this.avisador.avaliar(this.linhaAtual(), this._fatos, agora, ocorrencias);
+      for (const aviso of avisos) this.enviar(aviso);
     } finally {
       this.tickEmAndamento = false;
     }
@@ -177,25 +183,43 @@ export class Motor {
    * `PRAZO_PARA_FECHAR_A_GRADE_MS` depois do fim para o runtime não ficar tentando para sempre.
    */
   encerrado(agora: Instante): boolean {
-    const fimDaGrade = Math.max(...this.linha().janelas.map((janela) => janela.fim));
+    const fimDaGrade = Math.max(...this.linhaAtual().janelas.map((janela) => janela.fim));
     if (agora < fimDaGrade) return false;
     if (agora >= fimDaGrade + PRAZO_PARA_FECHAR_A_GRADE_MS) return true;
     return this.executor.redeMinasNoAr && this.executor.gcsContadosNoAr.length === 0 && this.executor.gravacaoParada;
   }
 
-  /** Linha do tempo com os fatos até aqui; recalculada só quando há fato novo. */
+  /**
+   * Linha do tempo com os fatos até aqui: uma cópia, que quem chama pode mexer sem afetar o motor (por dentro, o motor
+   * usa o cache, `linhaAtual`).
+   */
   linha(): Linha {
-    this.linhaEmCache ??= linhaDoTempo(this._grade, this._fatos, this.tempos);
-    return this.linhaEmCache;
+    return structuredClone(this.linhaAtual());
   }
 
-  /** Fatos registrados até aqui (sinais que mudaram e falhas de arquivo), na ordem em que chegaram. */
-  fatos(): readonly Fato[] {
-    return this._fatos;
+  /** Cópia dos fatos registrados até aqui (sinais que mudaram e falhas de arquivo), na ordem em que chegaram. */
+  fatos(): Fato[] {
+    return [...this._fatos];
+  }
+
+  /** O último sinal observado de cada input SRT da grade; `null` se nunca foi observado. */
+  sinais(): Array<{ input: string; presente: boolean | null }> {
+    return this.inputsSrt.map((input) => ({ input, presente: this.ultimoSinal.get(input) ?? null }));
   }
 
   registro(agora: Instante): LinhaRegistro[] {
-    return montarRegistro(this._grade, this.linha(), this.nominal, agora);
+    return montarRegistro(this._grade, this.linhaAtual(), this.nominal, agora);
+  }
+
+  /** Os GCs dos itens já terminados: o previsto (plano nominal) e quando de fato estiveram no ar. */
+  registroDeGcs(agora: Instante): LinhaRegistroGc[] {
+    return montarRegistroDeGcs(this._grade, this.linhaAtual(), this.nominal, agora);
+  }
+
+  /** A linha do tempo em cache, sem copiar; recalculada só quando há fato novo (ou grade nova). Não sai do motor. */
+  private linhaAtual(): Linha {
+    this.linhaEmCache ??= linhaDoTempo(this._grade, this._fatos, this.tempos);
+    return this.linhaEmCache;
   }
 
   /** Inputs SRT da grade cujo último sinal observado não é presente (nunca observado conta como sem sinal). */

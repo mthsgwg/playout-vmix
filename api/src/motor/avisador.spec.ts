@@ -256,9 +256,23 @@ describe('Avisador', () => {
     ]);
   });
 
-  it('live pulada pelo próprio limite usa o texto de pulado', () => {
+  it('live pulada pelo limite: texto próprio', () => {
+    // A termina às 11:00; o limite de L (10:50) chegou antes de ela começar.
     const g = grade([gravado('A', 60, '10:00'), live('L', 'SRT-1', undefined, '10:50'), gravado('C', 30, '11:00')]);
     const l = linhaDoTempo(g, [], T);
+    expect(l.janelas[1].desfecho).toBe('pulado');
+    const avisos = new Avisador(g, T).avaliar(l, [], h('11:00'), []);
+    expect(avisos.find((x) => x.chave === 'pulado:L')).toEqual({
+      chave: 'pulado:L',
+      em: h('11:00'),
+      texto: '11h00 — live L foi pulada (o limite 10h50 chegou antes de ela começar) → C no ar',
+    });
+  });
+
+  it('live pulada por falta de espaço antes do fixo (o limite é depois): mantém o texto de pulado', () => {
+    const g = grade([gravado('A', 60, '10:00'), live('L', 'SRT-1', undefined, '11:30'), gravado('C', 30, '11:00')]);
+    const l = linhaDoTempo(g, [], T);
+    expect(l.janelas[1].desfecho).toBe('pulado');
     const avisos = new Avisador(g, T).avaliar(l, [], h('11:00'), []);
     expect(avisos.map((x) => x.texto)).toContain('11h00 — L foi pulado (sem espaço antes do horário fixo) → C no ar');
   });
@@ -463,6 +477,14 @@ describe('Avisador', () => {
       texto: '11h00 — fim da grade de 29/11: 2 itens, 1 ok, 1 com ocorrência',
     });
     expect(a.avaliar(l, fatos, h('11:01'), [])).toEqual([]);
+  });
+
+  it('resumo com 1 item no singular', () => {
+    const g = grade([gravado('A', 30, '10:00')]);
+    const l = linhaDoTempo(g, [], T);
+    const resumo = new Avisador(g, T).avaliar(l, [], h('10:30'), []).find((x) => x.chave.startsWith('resumo:'));
+    expect(resumo?.texto).toContain(': 1 item, ');
+    expect(resumo?.texto).toBe('10h30 — fim da grade de 29/11: 1 item, 1 ok, 0 com ocorrência');
   });
 
   it('resumo conta ok, limite e encerrada como ok', () => {
