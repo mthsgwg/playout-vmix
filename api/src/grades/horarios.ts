@@ -36,6 +36,18 @@ export function diaDaSemana(data: string): number {
   return new Date(diaUtc(data)).getUTCDay();
 }
 
+const DIAS_DA_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+
+/** O nome do dia da semana (0 = domingo ... 6 = sábado) como as mensagens ao operador o escrevem. */
+export function nomeDoDiaDaSemana(dia: number): string {
+  return DIAS_DA_SEMANA[dia];
+}
+
+/** 'sábado 12/12': o dia da semana e o 'DD/MM' de uma data 'AAAA-MM-DD', como as mensagens falam de uma grade. */
+export function textoDaData(data: string): string {
+  return `${nomeDoDiaDaSemana(diaDaSemana(data))} ${data.slice(8, 10)}/${data.slice(5, 7)}`;
+}
+
 /** A data `dias` dias depois (ou antes, se negativo). */
 export function somarDias(data: string, dias: number): string {
   return new Date(diaUtc(data) + dias * DIA_MS).toISOString().slice(0, 10);

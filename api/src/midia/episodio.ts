@@ -46,10 +46,14 @@ export async function escolherEpisodio(arquivos: SistemaDeArquivos, pasta: strin
   return escolhido;
 }
 
-/** O arquivo da origem (o fixo, ou o escolhido da pasta) com a duração lida. Rejeita com o motivo de quem falhar. */
+/** O arquivo da origem (o fixo, ou o escolhido da pasta), sem ler a duração. Rejeita com o motivo de quem falhar. */
+export function infoDaOrigem(origem: Origem, arquivos: SistemaDeArquivos): Promise<InfoArquivo> {
+  return origem.tipo === 'arquivo' ? arquivos.info(origem.caminho) : escolherEpisodio(arquivos, origem.caminho);
+}
+
+/** O arquivo da origem com a duração lida. Rejeita com o motivo de quem falhar. */
 export async function resolverOrigem(origem: Origem, arquivos: SistemaDeArquivos, midia: LeitorDeMidia): Promise<Episodio> {
-  const info =
-    origem.tipo === 'arquivo' ? await arquivos.info(origem.caminho) : await escolherEpisodio(arquivos, origem.caminho);
+  const info = await infoDaOrigem(origem, arquivos);
   return { ...info, duracaoMs: await midia.duracaoMs(info.caminho) };
 }
 

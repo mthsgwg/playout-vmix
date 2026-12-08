@@ -1,4 +1,13 @@
-import { dataDe, diaDaSemana, horarioDe, instante, lerData, somarDias } from './horarios';
+import {
+  dataDe,
+  diaDaSemana,
+  horarioDe,
+  instante,
+  lerData,
+  nomeDoDiaDaSemana,
+  somarDias,
+  textoDaData,
+} from './horarios';
 
 describe('instante', () => {
   it('é o horário de Brasília (−03:00) daquela data', () => {
@@ -70,5 +79,27 @@ describe('lerData', () => {
   it('recusa o que não é texto, e o que falta', () => {
     expect(() => lerData(undefined, 'data')).toThrow('data: obrigatório');
     expect(() => lerData(20261212, 'x.data')).toThrow('x.data: deve ser um texto entre aspas');
+  });
+});
+
+describe('nomeDoDiaDaSemana', () => {
+  it('de 0 (domingo) a 6 (sábado)', () => {
+    expect([0, 1, 2, 3, 4, 5, 6].map(nomeDoDiaDaSemana)).toEqual([
+      'domingo',
+      'segunda',
+      'terça',
+      'quarta',
+      'quinta',
+      'sexta',
+      'sábado',
+    ]);
+  });
+});
+
+describe('textoDaData', () => {
+  it('o dia da semana e DD/MM, como as mensagens falam de uma grade', () => {
+    expect(textoDaData('2026-12-12')).toBe('sábado 12/12');
+    expect(textoDaData('2026-12-13')).toBe('domingo 13/12');
+    expect(textoDaData('2027-01-05')).toBe('terça 05/01');
   });
 });

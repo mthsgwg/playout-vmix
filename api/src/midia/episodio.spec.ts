@@ -1,7 +1,7 @@
 import { instante } from '../grades/horarios';
 import { InfoArquivo, SistemaDeArquivos } from './arquivos';
 import { LeitorDeMidia } from './leitor-de-midia';
-import { EXTENSOES_DE_VIDEO, episodioAntigo, escolherEpisodio, resolverOrigem } from './episodio';
+import { EXTENSOES_DE_VIDEO, episodioAntigo, escolherEpisodio, infoDaOrigem, resolverOrigem } from './episodio';
 
 const DIA = 86_400_000;
 
@@ -93,6 +93,20 @@ describe('escolherEpisodio', () => {
     const fs = arquivosFalsos({ '/p': [arq('/p/lista.txt', 1000), arq('/p/x.mp4.part', 2000)], '/vazia': [] });
     await expect(escolherEpisodio(fs, '/p')).rejects.toThrow('a pasta "/p" não tem nenhum vídeo');
     await expect(escolherEpisodio(fs, '/vazia')).rejects.toThrow('a pasta "/vazia" não tem nenhum vídeo');
+  });
+});
+
+describe('infoDaOrigem', () => {
+  it('arquivo fixo: o info dele; pasta: o episódio mais recente; nenhum lê a duração', async () => {
+    const fs = arquivosFalsos({ '/v': [arq('/v/velho.mp4', 1000), arq('/v/novo.mp4', 2000, 20)] }, [arq('/v/a.mp4', 500, 5)]);
+    expect(await infoDaOrigem({ tipo: 'arquivo', caminho: '/v/a.mp4' }, fs)).toEqual(arq('/v/a.mp4', 500, 5));
+    expect(await infoDaOrigem({ tipo: 'pasta', caminho: '/v' }, fs)).toEqual(arq('/v/novo.mp4', 2000, 20));
+  });
+
+  it('o erro do arquivo ou da pasta passa adiante', async () => {
+    const fs = arquivosFalsos({ '/v': [] });
+    await expect(infoDaOrigem({ tipo: 'arquivo', caminho: '/v/x.mp4' }, fs)).rejects.toThrow('não existe');
+    await expect(infoDaOrigem({ tipo: 'pasta', caminho: '/v' }, fs)).rejects.toThrow('não tem nenhum vídeo');
   });
 });
 

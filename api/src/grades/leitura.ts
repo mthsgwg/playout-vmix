@@ -121,7 +121,8 @@ function lerOrigem(valor: unknown, caminho: string): Origem {
   return { tipo, caminho: texto(o.caminho, juntar(caminho, 'caminho')) };
 }
 
-function lerGravar(valor: unknown, caminho: string): boolean {
+/** `true` ou `false`; sem o campo, `false`. */
+function lerBooleano(valor: unknown, caminho: string): boolean {
   if (valor === undefined) return false;
   if (typeof valor !== 'boolean') throw erroNoCampo(caminho, `deve ser true ou false, não ${valorEm(valor)}`);
   return valor;
@@ -150,7 +151,7 @@ function lerItem(valor: unknown, caminho: string, usados: Set<string>): ItemMode
     inicio: lerInicio(o.inicio, campo('inicio')),
     // Sem transição escrita, corte (como no ensaio de bancada); um "transicao" digitado errado já foi recusado acima.
     transicao: o.transicao === undefined ? ({ tipo: 'corte' } as const) : lerTransicao(o.transicao, campo('transicao')),
-    gravar: lerGravar(o.gravar, campo('gravar')),
+    gravar: lerBooleano(o.gravar, campo('gravar')),
     gcs: o.gcs === undefined ? [] : lista(o.gcs, campo('gcs')).map((gc, i) => lerGc(gc, `${campo('gcs')}[${i}]`)),
   };
 
@@ -205,4 +206,15 @@ export function lerCorpoDeItens(corpo: unknown): { itens: ItemModelo[]; gravacoe
   const o = corpo as Objeto;
   somenteCampos(o, '', ['itens', 'gravacoes']);
   return { itens: lerItens(o.itens, 'itens'), gravacoes: lerGravacoes(o.gravacoes, 'gravacoes') };
+}
+
+/** O corpo `{ substituir? }` do POST que gera a grade de uma data; sem corpo, `substituir` é `false`. */
+export function lerCorpoDeGerar(corpo: unknown): { substituir: boolean } {
+  if (corpo === undefined) return { substituir: false };
+  if (typeof corpo !== 'object' || corpo === null || Array.isArray(corpo)) {
+    throw erroNoCampo('substituir', 'o corpo precisa ser um objeto { "substituir": true } ou ficar vazio');
+  }
+  const o = corpo as Objeto;
+  somenteCampos(o, '', ['substituir']);
+  return { substituir: lerBooleano(o.substituir, 'substituir') };
 }

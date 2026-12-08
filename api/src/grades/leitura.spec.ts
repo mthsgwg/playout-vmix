@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { lerCorpoDeItens, lerGravacoes, lerItens } from './leitura';
+import { lerCorpoDeGerar, lerCorpoDeItens, lerGravacoes, lerItens } from './leitura';
 
 /** O texto do Error que a leitura lança (o que a API devolve ao operador). */
 function erroDe(acao: () => unknown): string {
@@ -435,5 +435,29 @@ describe('lerCorpoDeItens', () => {
       'itens[1].nome: não pode ficar vazio',
     );
     expect(erroDe(() => lerCorpoDeItens({ itens: [], gravacoes: [{}] }))).toBe('gravacoes[0].horario: obrigatório');
+  });
+});
+
+describe('lerCorpoDeGerar', () => {
+  it('sem corpo, ou sem substituir, não substitui', () => {
+    expect(lerCorpoDeGerar(undefined)).toEqual({ substituir: false });
+    expect(lerCorpoDeGerar({})).toEqual({ substituir: false });
+  });
+
+  it('substituir true ou false', () => {
+    expect(lerCorpoDeGerar({ substituir: true })).toEqual({ substituir: true });
+    expect(lerCorpoDeGerar({ substituir: false })).toEqual({ substituir: false });
+  });
+
+  it('substituir que não é booleano, campo desconhecido e corpo que não é objeto: erro com o caminho', () => {
+    expect(erroDe(() => lerCorpoDeGerar({ substituir: 'true' }))).toBe(
+      'substituir: deve ser true ou false, não "true"',
+    );
+    expect(erroDe(() => lerCorpoDeGerar({ substituir: null }))).toBe('substituir: deve ser true ou false, não null');
+    expect(erroDe(() => lerCorpoDeGerar({ trocar: true }))).toBe(
+      'trocar: campo desconhecido (os aceitos aqui são: substituir)',
+    );
+    expect(erroDe(() => lerCorpoDeGerar([]))).toMatch(/^substituir: o corpo precisa ser um objeto/);
+    expect(erroDe(() => lerCorpoDeGerar('sim'))).toMatch(/^substituir: o corpo precisa ser um objeto/);
   });
 });

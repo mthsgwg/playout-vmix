@@ -3,6 +3,8 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { registradorConsole } from '../adaptadores/registrador';
+import { GradesController } from '../grades/grades.controller';
+import { GradesService } from '../grades/grades.service';
 import { ModelosController } from '../grades/modelos.controller';
 import { ModelosService } from '../grades/modelos.service';
 import { ConfigPlayout } from '../runtime/config';
@@ -23,8 +25,8 @@ export interface OpcoesApp {
 }
 
 // Onde as tarefas seguintes registram o que criam: a entidade em `ENTIDADES` (banco.ts), o resto nestas duas listas.
-const CONTROLADORES = [SaudeController, ModelosController];
-const SERVICOS = [EventosService, ModelosService];
+const CONTROLADORES = [SaudeController, ModelosController, GradesController];
+const SERVICOS = [EventosService, ModelosService, GradesService];
 
 @Module({})
 export class AppModule {
