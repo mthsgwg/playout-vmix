@@ -68,8 +68,10 @@ export class AppModule {
           database: opcoes.banco,
           synchronize: true,
           entities: ENTIDADES,
-          // Banco local: se não abre, a partida falha na hora em vez de tentar de novo por 30 s.
+          // Banco local: se não abre, a partida falha na hora em vez de tentar de novo por 30 s. A espera entre tentativas
+          // é longa de propósito: uma segunda tentativa que alguém ligue aqui aparece no teste como 10 s de atraso.
           retryAttempts: 1,
+          retryDelay: 10_000,
         }),
         TypeOrmModule.forFeature(ENTIDADES),
       ],

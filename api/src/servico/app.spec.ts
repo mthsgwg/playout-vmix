@@ -145,14 +145,16 @@ describe('serviço', () => {
       expect(teste.app.getHttpServer().listening).toBe(false);
     });
 
-    it('banco que não abre: a promessa falha na hora, sem tentar de novo por segundos', async () => {
+    it('banco que não abre: a promessa falha sem tentar de novo (nenhuma espera de 10 s entre tentativas)', async () => {
       const config = lerConfig({ vmix: { inputs: { redeMinas: '2', contingencia: 'C', telaSeguranca: 'T' } } });
       const inicio = Date.now();
       // Uma pasta no lugar do arquivo: o SQLite não abre.
       const abrir = criarApp({ config, banco: __dirname, lacos: false, dependencias: { log: registradorMudo } });
       await expect(abrir).rejects.toThrow();
-      expect(Date.now() - inicio).toBeLessThan(2000);
-    });
+      // Uma segunda tentativa só viria depois do `retryDelay` de 10 s: bem abaixo disso, nem com a máquina carregada
+      // (a partida do Nest leva bem menos), o tempo mede só se houve espera.
+      expect(Date.now() - inicio).toBeLessThan(8000);
+    }, 15_000);
 
     it('dependências trocadas valem: o relógio e o log do teste', async () => {
       const linhas: string[] = [];
