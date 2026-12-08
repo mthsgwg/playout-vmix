@@ -94,6 +94,12 @@ export class Executor {
   /** Arquivo carregado cujo corte vem falhando, desde a primeira falha da sequência (I5). */
   private arquivoEmFalha: { chave: string; desde: Instante } | null = null;
   /**
+   * Fim do segmento para o qual a regra "quase no fim" pôs a contingência no lugar do arquivo pedido (dado como
+   * aplicado). O fim pode mudar depois (a confirmação da live com a reserva no ar, desfeita por um pisco, devolve à
+   * reserva o fim dela): se sobrar tempo, a decisão é refeita.
+   */
+  private quaseNoFimAte: Instante | null = null;
+  /**
    * O pedido corrente (rótulo da fonte pedida) a que o vMix vem respondendo com `VmixSemResposta` (carga e corte do
    * arquivo, corte da live, corte da fixa), sem nenhum sucesso no meio, e desde quando. Zera quando o pedido é
    * aplicado ou muda.
@@ -204,6 +210,7 @@ export class Executor {
     this.fixasEmFalha.clear();
     this.arquivoEmFalha = null;
     this.semRespostaDesde = null;
+    this.quaseNoFimAte = null;
     this.fixaTentadaEm = -Infinity;
     for (const id of this.gcsDaGrade) this.gcsNoAr.add(id);
     this.gcsAConfirmar.clear();
@@ -341,7 +348,13 @@ export class Executor {
   ): Promise<void> {
     const fonte = segmento.fonte;
     const pedido = rotulo(fonte);
-    if (pedido === this.aplicada && !this.retentarFixa(fonte, agora)) return;
+    // A contingência da regra "quase no fim" foi decidida para outro fim, e agora sobra tempo (a reserva voltou a ter o
+    // fim dela): o arquivo volta, na posição do relógio. Com o fim mudado e ainda perto, a contingência só fica.
+    const quaseNoFimDesfeito =
+      this.quaseNoFimAte !== null &&
+      segmento.fim !== this.quaseNoFimAte &&
+      segmento.fim - agora >= this.tempos.retomarMinimoRestanteMs;
+    if (pedido === this.aplicada && !this.retentarFixa(fonte, agora) && !quaseNoFimDesfeito) return;
     // R6: antes da grade, sem nada aplicado ainda (serviço recém-iniciado), a Rede Minas já está no ar e o
     // playout não mexe. Depois da grade ela sempre vai (o serviço pode ter reiniciado no meio do último item),
     // e depois de `retomar()` também (o estado do vMix é desconhecido).
@@ -419,6 +432,7 @@ export class Executor {
         this.darComoFalho(chave, agora, resultado);
       } else if (contingenciaNoAr) {
         this.marcarAplicada(pedido);
+        this.quaseNoFimAte = segmento.fim;
       }
       return;
     }
@@ -497,6 +511,7 @@ export class Executor {
     this.forcarReentrada = false;
     this.arquivoEmFalha = null;
     this.semRespostaDesde = null;
+    this.quaseNoFimAte = null;
   }
 
   /**

@@ -19,6 +19,8 @@ const noAr = (chamadas: string[]) => chamadas.filter((c) => c.includes(' noAr ')
 const gravacao = (chamadas: string[]) => chamadas.filter((c) => c.includes('gravacao'));
 const registroLegivel = (motor: Motor, agora: Instante) =>
   motor.registro(agora).map((r) => `${r.itemId} ${hms(r.realInicio)}-${hms(r.realFim)} ${r.desfecho}`);
+const segmentosLegiveis = (motor: Motor) =>
+  motor.linha().segmentos.map((s) => `${hms(s.inicio)}-${hms(s.fim)} ${s.fonte.tipo}`);
 
 describe('fim de semana simulado (passos de 250 ms)', () => {
   it('sábado: gravados, arquivo que falha, gravação e gravado cortado pelo fixo', async () => {
@@ -326,6 +328,123 @@ describe('pisco de sinal com a reserva no ar (decisão de 2026-12-08)', () => {
     expect(registroLegivel(motor, h('12:05'))).toEqual(['L2 11:00:00-12:00:00 reserva']);
     expect(motor.linha().janelas[0]).toMatchObject({ inicioNoAr: null, desfecho: 'reserva' });
     expect(avisos.avisos.map((a) => a.chave)).toEqual(['semSinal:L2', 'reserva:L2', 'resumo:2026-11-29']);
+  });
+});
+
+/**
+ * Revisão final: durante a confirmação (R1), a linha dá à reserva o fim no prazo da confirmação, no máximo 10 s à
+ * frente. A reserva que volta ao ar fora do começo dela nesse intervalo cai na regra "quase no fim" (contingência no
+ * lugar); um pisco desfaz a confirmação e a reserva volta a ter o fim dela, e então ela precisa voltar ao ar.
+ */
+describe('contingência "quase no fim" posta durante uma confirmação, desfeita por um pisco (revisão final)', () => {
+  it('sem reinício nem falha do vMix: pisco no tempo da detecção, sinal de novo e outra queda; a reserva volta', async () => {
+    const g = grade([live('L2', 'SRT-2', '11:00', '12:00', { reserva: reserva('RB', 40) })]);
+    const { vmix, gc, avisos, motor } = montar(g);
+    const passo = { motor, relogios: [vmix, gc], passoMs: 250 };
+
+    await simular({ ...passo, de: h('10:55'), ate: h('11:20:10') + 750, sinais: [['SRT-2', true, '11:20']] });
+    // O detector percebe às 11:20:10.9 a queda das 11:20:09, e o sinal volta às 11:20:10.95: os dois antes do tick.
+    motor.observarSinal('SRT-2', false, h('11:20:09'));
+    motor.observarSinal('SRT-2', true, h('11:20:10') + 950);
+    await simular({ ...passo, de: h('11:20:11'), ate: h('11:20:14') - 250, sinais: [] });
+    motor.observarSinal('SRT-2', false, h('11:20:14'));
+    await simular({ ...passo, de: h('11:20:14'), ate: h('12:05'), sinais: [] });
+
+    expect(noAr(vmix.chamadas)).toEqual([
+      '11:00:00 noAr fixo:contingencia corte pos:0',
+      '11:05:00 noAr carregado:L2:reserva corte pos:0',
+      '11:20:10 noAr srt:SRT-2 corte pos:0',
+      // A reserva volta com menos de 30 s até o prazo da nova confirmação (11:20:20.95): contingência no lugar.
+      '11:20:11 noAr fixo:contingencia corte pos:0',
+      // A queda das 11:20:14 desfaz a confirmação: a reserva volta a acabar às 11:45 e entra na posição do relógio.
+      '11:20:14 noAr carregado:L2:reserva corte pos:914000',
+      '11:45:00 noAr fixo:contingencia corte pos:0',
+      '12:00:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(segmentosLegiveis(motor)).toContain('11:05:00-11:45:00 reserva');
+    expect(registroLegivel(motor, h('12:05'))).toEqual(['L2 11:00:00-12:00:00 reserva']);
+    expect(avisos.avisos.map((a) => a.chave)).toEqual(['semSinal:L2', 'reserva:L2', 'resumo:2026-11-29']);
+  });
+
+  it('corte da reserva sem resposta até ela cair na regra "quase no fim" de uma confirmação, depois um pisco: a reserva volta', async () => {
+    const g = grade([live('L2', 'SRT-2', '11:00', '12:00', { reserva: reserva('RB', 40) })]);
+    const { vmix, gc, motor } = montar(g);
+    vmix.semRespostaEntre(h('11:05'), h('11:05:03'), 'noAr carregado:L2:reserva');
+
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('10:55'),
+      ate: h('12:05'),
+      passoMs: 250,
+      sinais: [
+        ['SRT-2', true, '11:05:01'],
+        ['SRT-2', false, '11:05:04'],
+      ],
+    });
+
+    expect(noAr(vmix.chamadas)).toEqual([
+      '11:00:00 noAr fixo:contingencia corte pos:0',
+      // Sem resposta nos 2 s do começo da reserva (entrada natural, posição 0), um tick a cada 250 ms.
+      ...Array<string>(4).fill('11:05:00 noAr carregado:L2:reserva corte pos:0'),
+      ...Array<string>(4).fill('11:05:01 noAr carregado:L2:reserva corte pos:0'),
+      // 11:05:02: a confirmação do sinal das 11:05:01 deu à reserva o fim em 11:05:11, a menos de 30 s.
+      '11:05:02 noAr fixo:contingencia corte pos:0',
+      // 11:05:04: a queda desfaz a confirmação, e a reserva entra na posição do relógio.
+      '11:05:04 noAr carregado:L2:reserva corte pos:4000',
+      '11:45:00 noAr fixo:contingencia corte pos:0',
+      '12:00:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(registroLegivel(motor, h('12:05'))).toEqual(['L2 11:00:00-12:00:00 reserva']);
+  });
+
+  it('retomar durante a confirmação, seguido de um pisco: a reserva volta', async () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('RB', 40) })]);
+    const { vmix, gc, motor } = montar(g);
+    const passo = { motor, relogios: [vmix, gc], passoMs: 250 };
+
+    await simular({ ...passo, de: h('09:55'), ate: h('10:06:02') - 250, sinais: [['SRT-1', true, '10:06']] });
+    motor.retomar(); // estado do vMix desconhecido no meio da confirmação (prazo 10:06:10)
+    await simular({ ...passo, de: h('10:06:02'), ate: h('11:05'), sinais: [['SRT-1', false, '10:06:04']] });
+
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+      '10:05:00 noAr carregado:L:reserva corte pos:0',
+      // Recolocada com 8 s até o prazo: a regra "quase no fim".
+      '10:06:02 noAr fixo:contingencia corte pos:0',
+      '10:06:04 noAr carregado:L:reserva corte pos:64000',
+      '10:45:00 noAr fixo:contingencia corte pos:0',
+      '11:00:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(registroLegivel(motor, h('11:05'))).toEqual(['L 10:00:00-11:00:00 reserva']);
+  });
+
+  it('fim que muda e segue a menos de 30 s (a reserva acaba de fato às 10:45): a contingência fica, sem novo comando, e a live entra no prazo', async () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('RB', 40) })]);
+    const { vmix, gc, motor } = montar(g);
+    const passo = { motor, relogios: [vmix, gc], passoMs: 250 };
+
+    // Sinal às 10:44:40: prazo 10:44:50. Retomar às 10:44:45: a reserva volta com 5 s até o prazo (contingência).
+    await simular({ ...passo, de: h('09:55'), ate: h('10:44:45') - 250, sinais: [['SRT-1', true, '10:44:40']] });
+    motor.retomar();
+    // Pisco às 10:44:48 (o fim volta a ser o da reserva, 10:45) e sinal de novo às 10:44:49 (prazo 10:44:59).
+    await simular({
+      ...passo,
+      de: h('10:44:45'),
+      ate: h('11:05'),
+      sinais: [
+        ['SRT-1', false, '10:44:48'],
+        ['SRT-1', true, '10:44:49'],
+      ],
+    });
+
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr fixo:contingencia corte pos:0',
+      '10:05:00 noAr carregado:L:reserva corte pos:0',
+      '10:44:45 noAr fixo:contingencia corte pos:0',
+      '10:44:59 noAr srt:SRT-1 corte pos:0',
+      '11:00:00 noAr fixo:redeMinas corte pos:0',
+    ]);
   });
 });
 
