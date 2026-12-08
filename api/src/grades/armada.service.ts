@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, UpdateResult } from 'typeorm';
+import { escreverNoLog } from '../adaptadores/registrador';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
 import {
   conferirEdicao,
@@ -84,7 +85,8 @@ function congeladoQueServe(novo: ItemModelo, guardados: ReadonlyMap<string, Item
 /**
  * A grade armada: armar (congelar episódios, durações e o input das lives), desarmar e editar, inclusive a que está no
  * ar, dentro das regras de edição do motor. Cada mudança vai ao banco num comando condicionado ao estado lido (armada
- * ou não) e grava um evento. As mudanças de uma data vão uma de cada vez.
+ * ou não) e depois grava um evento. O evento é registro, não estado: se ele não grava, o log diz e o pedido responde
+ * 200 do mesmo jeito. As mudanças de uma data vão uma de cada vez.
  *
  * O runtime fica sempre do lado seguro do banco. Armar grava antes e só então põe a grade no runtime
  * (`recarregar`): enquanto não está lá, nenhum motor nasce dela. Desarmar e editar fazem o contrário: trocam a grade
@@ -164,8 +166,9 @@ export class ArmadaService {
       { armada: true, armadaEm: agora, itens, atualizadoEm: agora },
     );
     if (affected === 0) await this.recusarArmarQueMudou(data);
-    await this.registrar(data, agora, 'armar', `grade de ${textoDaData(data)} armada (${quantosItens(itens.length)})`);
+    // Armada no banco: o runtime a recebe antes do evento, que não desfaz nada se falhar.
     await this.playout.recarregar(data);
+    await this.registrar(data, agora, 'armar', `grade de ${textoDaData(data)} armada (${quantosItens(itens.length)})`);
     return { grade, conflitos: textos };
   }
 
@@ -182,8 +185,8 @@ export class ArmadaService {
     await this.gravarDepoisDeAplicar(data, () =>
       this.repositorio.update({ data, armada: true }, { armada: false, armadaEm: null, itens, atualizadoEm: agora }),
     );
-    await this.registrar(data, agora, 'desarmar', `grade de ${textoDaData(data)} desarmada`);
     await this.playout.recarregar(data);
+    await this.registrar(data, agora, 'desarmar', `grade de ${textoDaData(data)} desarmada`);
     return { data, armada: false, armadaEm: null, itens, gravacoes: linha.gravacoes };
   }
 
@@ -215,8 +218,8 @@ export class ArmadaService {
   /**
    * O caminho comum da edição da grade armada, com tudo congelado: a grade que já terminou (409); `validarGrade` (400);
    * `conferirEdicao` com os fatos mais novos da data (409); a troca no runtime (`aplicar`: no motor em andamento, ou na
-   * memória; `EdicaoRecusada` 409, outro erro 500, e nada é salvo); e então grava, registra o evento `edicao` e
-   * recarrega o runtime do banco.
+   * memória; `EdicaoRecusada` 409, outro erro 500, e nada é salvo); e então grava, recarrega o runtime do banco e
+   * registra o evento `edicao`.
    */
   private async aplicarEdicao(atual: GradeSalva, nova: GradeSalva): Promise<GradeSalva> {
     const { data } = nova;
@@ -245,8 +248,8 @@ export class ArmadaService {
         { itens: nova.itens, gravacoes: nova.gravacoes, atualizadoEm: agora },
       ),
     );
-    await this.registrar(data, agora, 'edicao', `grade de ${diaMes(data)} editada`);
     await this.playout.recarregar(data);
+    await this.registrar(data, agora, 'edicao', `grade de ${diaMes(data)} editada`);
     return nova;
   }
 
@@ -365,7 +368,19 @@ export class ArmadaService {
     return falhar(409, naoArmada(data));
   }
 
-  private registrar(data: string, em: Instante, tipo: TipoEvento, texto: string): Promise<void> {
-    return this.eventos.registrar({ data, em, tipo, texto: `${hora(em)} — ${texto}` });
+  /**
+   * O evento de uma mudança que já está no banco. Se ele não grava (o disco encheu, por exemplo), a mudança vale do
+   * mesmo jeito: uma linha no log, e o pedido segue.
+   */
+  private async registrar(data: string, em: Instante, tipo: TipoEvento, texto: string): Promise<void> {
+    try {
+      await this.eventos.registrar({ data, em, tipo, texto: `${hora(em)} — ${texto}` });
+    } catch (erro) {
+      escreverNoLog(
+        this.dependencias.log,
+        'erro',
+        `Grade de ${data}: a mudança (${tipo}) foi gravada, mas o evento dela não (${motivoDe(erro)})`,
+      );
+    }
   }
 }

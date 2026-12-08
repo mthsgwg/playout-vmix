@@ -11,6 +11,7 @@ import { EdicaoRecusada, Instante } from '../motor';
 import { h } from '../motor/testes/tempo';
 import { PlayoutService } from '../no-ar/playout.service';
 import { Evento } from '../servico/evento.entity';
+import { EventosService } from '../servico/eventos.service';
 import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
 import { criarRuntimeDeTeste, RuntimeDeTeste } from '../servico/testes/runtime-de-teste';
 import { GradeEntidade } from './grade.entity';
@@ -794,6 +795,79 @@ describe('armar, desarmar e editar a grade armada', () => {
       });
       expect(midia.duracaoMs.mock.calls).toEqual([['D:\\reserva-2.mp4']]);
       expect(vmixEstado).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('a mudança gravada vale mesmo sem o evento dela', () => {
+    /** O log do teste e um disco que enche só para o próximo evento: a grade grava, o evento não. */
+    async function comDiscoCheio(agora = QUINTA): Promise<{ servico: Servico; linhas: string[] }> {
+      const linhas: string[] = [];
+      const log: Registrador = { info: (m) => linhas.push(`info: ${m}`), erro: (m) => linhas.push(`erro: ${m}`) };
+      const servico = await subir(agora, log);
+      return { servico, linhas };
+    }
+    const encherODisco = (servico: Servico) =>
+      jest
+        .spyOn(servico.teste.app.get(EventosService), 'registrar')
+        .mockRejectedValueOnce(new Error('SQLITE_FULL: database or disk is full'));
+
+    it('armar com o evento que não grava: 200, a grade armada no banco e no runtime, e uma linha no log', async () => {
+      const { servico, linhas } = await comDiscoCheio();
+      soltos = [arq('D:\\abertura.mp4')];
+      await rascunho(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      encherODisco(servico);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ grade: { data: SABADO, armada: true }, conflitos: [] });
+      expect((await guardada(servico)).armada).toBe(true);
+      expect(await textosDosEventos(servico)).toEqual([]);
+      expect(linhas).toEqual([
+        `erro: Grade de ${SABADO}: a mudança (armar) foi gravada, mas o evento dela não ` +
+          '(SQLITE_FULL: database or disk is full)',
+      ]);
+
+      // O runtime já tem a grade: o motor nasce dela no preparo.
+      expect(servico.playout['gradesNoAr'].gradeEm(t('09:50'))?.data).toBe(SABADO);
+      await servico.ciclo(t('09:50'));
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+    });
+
+    it('editar a armada com o evento que não grava: 200, e a edição vale no banco e no runtime', async () => {
+      const { servico, linhas } = await comDiscoCheio();
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\outra.mp4')];
+      const grade = await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      encherODisco(servico);
+
+      const res = await editar(servico, { ...grade, itens: [{ ...grade.itens[0], origem: arquivo('D:\\outra.mp4') }] });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[0]).toMatchObject({ origem: { caminho: 'D:\\outra.mp4' } });
+      expect(await guardada(servico)).toMatchObject({
+        armada: true,
+        itens: [{ origem: { caminho: 'D:\\outra.mp4' } }],
+      });
+      expect((await textosDosEventos(servico)).map((e) => e.split(':')[0])).toEqual(['armar']);
+      expect(linhas).toEqual([
+        `erro: Grade de ${SABADO}: a mudança (edicao) foi gravada, mas o evento dela não ` +
+          '(SQLITE_FULL: database or disk is full)',
+      ]);
+      await servico.ciclo(t('09:50'));
+      const item = servico.playout.runtime.motor?.grade.itens[0];
+      expect(item?.tipo === 'gravado' ? item.arquivo.caminho : null).toBe('D:\\outra.mp4');
+    });
+
+    it('desarmar com o evento que não grava: 200, desarmada no banco e fora do runtime', async () => {
+      const { servico, linhas } = await comDiscoCheio();
+      soltos = [arq('D:\\abertura.mp4')];
+      await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      encherODisco(servico);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({});
+      expect(res.status).toBe(200);
+      expect((await guardada(servico)).armada).toBe(false);
+      expect(linhas).toHaveLength(1);
+      await servico.ciclo(t('09:50'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
     });
   });
 
