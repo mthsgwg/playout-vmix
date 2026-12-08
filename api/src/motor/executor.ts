@@ -251,21 +251,23 @@ export class Executor {
   }
 
   /**
-   * O pedido (arquivo ou live) segue sem resposta do vMix há `retentarArquivoMs`: a contingência (se ela falhar, a
-   * tela), a menos que algo seguro já esteja no ar (para a live, também a reserva dela). Sem resposta também nela,
-   * nada: tenta de novo no próximo tick. A fixa pedida não passa por aqui: ela cai para a tela no próprio corte
-   * (`colocarFixo`).
+   * O pedido (arquivo ou live) segue sem resposta do vMix há `retentarArquivoMs`: a contingência, a menos que algo
+   * seguro já esteja no ar (para a live, também a reserva dela). Se ela falhar ou também não responder, a tela; sem
+   * resposta também da tela, nada: tenta de novo no próximo tick. A fixa pedida não passa por aqui: ela cai para a tela
+   * no próprio corte (`colocarFixo`).
    */
   private async segurarSemResposta(segmento: Segmento, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
     const fonte = segmento.fonte;
-    if (this.semRespostaDesde?.pedido !== rotulo(fonte)) {
+    const pedido = rotulo(fonte);
+    if (this.semRespostaDesde?.pedido !== pedido) {
       this.semRespostaDesde = null; // o pedido mudou
       return;
     }
     if (ehFixa(fonte) || agora - this.semRespostaDesde.desde < this.tempos.retentarArquivoMs) return;
     if (this.camadaDeSegurancaNoAr()) return;
     if (fonte.tipo === 'live' && this.reservaDaLiveNoAr(fonte.itemId)) return;
-    await this.colocarFixo('contingencia', CORTE, agora, resultado);
+    // Com o pedido já vencido, a contingência sem resposta conta como falha dela (`colocarFixo` com o `pedido`).
+    await this.colocarFixo('contingencia', CORTE, agora, resultado, pedido);
   }
 
   /** O vMix não respondeu ao pedido: começa ou segue `semRespostaDesde`. Devolve há quanto tempo ele não responde. */
@@ -500,8 +502,9 @@ export class Executor {
   /**
    * Input fixo; se falhar, a tela de segurança (sem novo corte se ela já está no ar) e uma ocorrência por
    * sequência de falhas. Devolve se algo seguro foi ao ar: a fixa ou a tela. Nunca lança. Com o vMix sem resposta
-   * (na fixa ou na tela), devolve `false` sem ocorrência: quem chamou tenta de novo no próximo tick. A exceção é a
-   * fixa pedida pela grade (`pedido`, o rótulo dela): sem resposta há `retentarArquivoMs`, conta como falha dela e
+   * (na fixa ou na tela), devolve `false` sem ocorrência: quem chamou tenta de novo no próximo tick. A exceção vem com
+   * `pedido`, o rótulo do pedido da grade que a fixa atende (ela mesma, ou o arquivo ou a live que ela protege como
+   * camada de segurança): com ele sem resposta há `retentarArquivoMs`, a fixa sem resposta conta como falha dela e
    * segue para a tela.
    */
   private async colocarFixo(

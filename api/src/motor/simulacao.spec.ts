@@ -240,12 +240,14 @@ describe('vMix sem resposta atravessando um fixo (sonda da revisão final, I1)',
       '13:15:00 noAr carregado:I:item corte pos:0',
       '13:25:00 noAr fixo:redeMinas corte pos:0',
     ]);
-    // Na travada: o próprio H e, depois de 10 s sem resposta, a contingência a cada tick (sem resposta também; nunca
-    // a tela, que só vem de uma falha de fato da contingência).
+    // Na travada: o próprio H e, depois de 10 s sem resposta, a contingência e a tela a cada tick (sem resposta
+    // também, sem ocorrência).
     const tentativas = noAr(vmix.chamadas).filter(naTravada);
     expect(tentativas.filter((c) => c.includes('noAr carregado:H:item')).length).toBeGreaterThan(0);
     const seguranca = tentativas.filter((c) => !c.includes('noAr carregado:H:item'));
-    expect(new Set(seguranca.map((c) => c.slice(9)))).toEqual(new Set(['noAr fixo:contingencia corte pos:0']));
+    expect(new Set(seguranca.map((c) => c.slice(9)))).toEqual(
+      new Set(['noAr fixo:contingencia corte pos:0', 'noAr fixo:telaSeguranca corte pos:0']),
+    );
     expect(seguranca[0].slice(0, 8)).toBe('12:45:10');
     expect(motor.fatos().filter((f) => f.tipo === 'arquivoFalhou')).toEqual([]);
     expect(motor.encerrado(h('12:46'))).toBe(false);
