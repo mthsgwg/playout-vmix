@@ -142,14 +142,14 @@ describe('linhaDoTempo — lives SRT', () => {
       linhaDoTempo(grade([L('11:30'), gravado('C', 30, '11:00')]), [sinal('SRT-1', true, '09:59')], T).janelas[0],
     ).toMatchObject({ fim: h('11:00'), desfecho: 'cortadoPorFixo' }));
 
-  it('reserva após 5 min; live que chega tem prioridade', () => {
+  it('reserva após 5 min; live que chega tem prioridade (com 10 s de sinal)', () => {
     const l = linhaDoTempo(grade([L('11:00', { reserva: reserva('R', 40) })]), [sinal('SRT-1', true, '10:20')], T);
     expect(faixas(l.segmentos).slice(1, 4)).toEqual([
       '10:00:00-10:05:00 contingencia L',
-      '10:05:00-10:20:00 reserva L',
-      '10:20:00-11:00:00 live L',
+      '10:05:00-10:20:10 reserva L',
+      '10:20:10-11:00:00 live L',
     ]);
-    expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:20'), desfecho: 'limite' });
+    expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:20:10'), desfecho: 'limite' });
   });
 
   it('reserva acaba e a live não chegou: contingência', () => {
@@ -305,6 +305,184 @@ describe('linhaDoTempo — lives SRT', () => {
       const l = linhaDoTempo(grade([L('10:03')]), [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:02:50')], T);
       expect(faixas(l.segmentos)).toEqual(['…-10:00:00 redeMinas', '10:00:00-10:03:00 live L', '10:03:00-… redeMinas']);
       expect(l.janelas[0]).toMatchObject({ fim: h('10:03'), inicioNoAr: null, desfecho: 'semSinal' });
+    });
+  });
+
+  describe('pisco de sinal depois da paciência (decisão de 2026-12-08)', () => {
+    // Paciência até 10:05, liveEstavelMs 10 s, queda 15 s, volta 60 s.
+    const fade = { tipo: 'fade', duracaoMs: 1000 } as const;
+    const comReserva = (minutos = 40, lim = '11:00') => L(lim, { transicao: fade, reserva: reserva('R', minutos) });
+
+    it('pisco com a reserva no ar não tira a reserva', () => {
+      const l = linhaDoTempo(grade([comReserva()]), [sinal('SRT-1', true, '10:06'), sinal('SRT-1', false, '10:06:02')], T);
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:05:00 contingencia L',
+        '10:05:00-10:45:00 reserva L',
+        '10:45:00-11:00:00 contingencia L',
+        '11:00:00-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: null, desfecho: 'reserva' });
+    });
+
+    it('sinal estável com a reserva no ar corta depois de liveEstavelMs', () => {
+      const l = linhaDoTempo(grade([comReserva()]), [sinal('SRT-1', true, '10:06')], T);
+      expect(faixas(l.segmentos).slice(1, 4)).toEqual([
+        '10:00:00-10:05:00 contingencia L',
+        '10:05:00-10:06:10 reserva L',
+        '10:06:10-11:00:00 live L',
+      ]);
+      expect(l.segmentos[3].entrada).toEqual(fade);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:06:10'), desfecho: 'limite' });
+    });
+
+    it('a reserva que acaba durante a confirmação corta no fim dela', () => {
+      const l = linhaDoTempo(grade([comReserva(0.5)]), [sinal('SRT-1', true, '10:05:25')], T);
+      expect(faixas(l.segmentos).slice(1, 4)).toEqual([
+        '10:00:00-10:05:00 contingencia L',
+        '10:05:00-10:05:30 reserva L',
+        '10:05:30-11:00:00 live L',
+      ]);
+      expect(l.segmentos[3].entrada).toEqual(fade);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:05:30'), desfecho: 'limite' });
+    });
+
+    it('com a reserva no ar, a live conta como começada desde o sinal, não desde o corte', () => {
+      // Sinal 10:05:25, corte 10:05:30 (fim da reserva), começada 10:05:35: a queda de 10:05:36 é queda de verdade.
+      const l = linhaDoTempo(
+        grade([comReserva(0.5)]),
+        [sinal('SRT-1', true, '10:05:25'), sinal('SRT-1', false, '10:05:36')],
+        T,
+      );
+      expect(faixas(l.segmentos).slice(1, 6)).toEqual([
+        '10:00:00-10:05:00 contingencia L',
+        '10:05:00-10:05:30 reserva L',
+        '10:05:30-10:05:51 live L',
+        '10:05:51-10:06:36 contingencia L',
+        '10:06:36-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ fim: h('10:06:36'), inicioNoAr: h('10:05:30'), desfecho: 'encerrada' });
+    });
+
+    it('a reserva que falha durante a confirmação corta na falha', () => {
+      const l = linhaDoTempo(
+        grade([comReserva()]),
+        [sinal('SRT-1', true, '10:06'), falha('L', 'reserva', '10:06:05')],
+        T,
+      );
+      expect(faixas(l.segmentos).slice(1, 4)).toEqual([
+        '10:00:00-10:05:00 contingencia L',
+        '10:05:00-10:06:05 reserva L',
+        '10:06:05-11:00:00 live L',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:06:05'), desfecho: 'limite' });
+    });
+
+    it('a janela que acaba em confirmação termina em reserva', () => {
+      // O limite (10:06:05) chega antes dos 10 s de sinal: a live não foi ao ar.
+      const l = linhaDoTempo(grade([comReserva(40, '10:06:05')]), [sinal('SRT-1', true, '10:06')], T);
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:05:00 contingencia L',
+        '10:05:00-10:06:05 reserva L',
+        '10:06:05-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ fim: h('10:06:05'), inicioNoAr: null, desfecho: 'reserva' });
+    });
+
+    it('o sinal que some no próprio prazo da confirmação não corta (nunca uma live sem sinal)', () => {
+      const l = linhaDoTempo(
+        grade([comReserva()]),
+        [sinal('SRT-1', true, '10:06'), sinal('SRT-1', false, '10:06:10')],
+        T,
+      );
+      expect(faixas(l.segmentos)).toContain('10:05:00-10:45:00 reserva L');
+      expect(l.segmentos.some((s) => s.fonte.tipo === 'live')).toBe(false);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: null, desfecho: 'reserva' });
+    });
+
+    it('pisco depois da paciência com a contingência no ar não consome a live', () => {
+      const l = linhaDoTempo(
+        grade([L('11:00', { transicao: fade })]),
+        [sinal('SRT-1', true, '10:06'), sinal('SRT-1', false, '10:06:03'), sinal('SRT-1', true, '10:08')],
+        T,
+      );
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:06:00 contingencia L',
+        '10:06:00-10:06:18 live L',
+        '10:06:18-10:08:00 contingencia L',
+        '10:08:00-11:00:00 live L',
+        '11:00:00-… redeMinas',
+      ]);
+      expect(l.segmentos.filter((s) => s.fonte.tipo === 'live').map((s) => s.entrada)).toEqual([fade, fade]);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: h('10:08'), desfecho: 'limite' });
+    });
+
+    it('pisco logo depois da paciência deixa a reserva entrar', () => {
+      // 10:04:58 com a contingência no ar: corta na hora. A queda (10:05:04) vem antes de 10 s de sinal: pisco.
+      const l = linhaDoTempo(
+        grade([comReserva()]),
+        [sinal('SRT-1', true, '10:04:58'), sinal('SRT-1', false, '10:05:04')],
+        T,
+      );
+      expect(faixas(l.segmentos).slice(1, 5)).toEqual([
+        '10:00:00-10:04:58 contingencia L',
+        '10:04:58-10:05:19 live L',
+        '10:05:19-10:45:19 reserva L',
+        '10:45:19-11:00:00 contingencia L',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ inicioNoAr: null, desfecho: 'reserva' });
+    });
+
+    it('a volta dentro dos 15 s recomeça a contagem', () => {
+      // Volta 10:06:08 (antes de 10:06:20): a contagem recomeça e só fecharia em 10:06:18; a queda de 10:06:15 é pisco.
+      const l = linhaDoTempo(
+        grade([L()]),
+        [
+          sinal('SRT-1', true, '10:06'),
+          sinal('SRT-1', false, '10:06:05'),
+          sinal('SRT-1', true, '10:06:08'),
+          sinal('SRT-1', false, '10:06:15'),
+        ],
+        T,
+      );
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:06:00 contingencia L',
+        '10:06:00-10:06:30 live L',
+        '10:06:30-11:00:00 contingencia L',
+        '11:00:00-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ fim: h('11:00'), inicioNoAr: null, desfecho: 'semSinal' });
+    });
+
+    it('live começada que cai segue a regra de hoje', () => {
+      const l = linhaDoTempo(grade([L()]), [sinal('SRT-1', true, '10:06'), sinal('SRT-1', false, '10:06:20')], T);
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:06:00 contingencia L',
+        '10:06:00-10:06:35 live L',
+        '10:06:35-10:07:20 contingencia L',
+        '10:07:20-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ fim: h('10:07:20'), inicioNoAr: h('10:06'), desfecho: 'encerrada' });
+    });
+
+    it('a janela que acaba com a live não começada congelada não é encerrada', () => {
+      // Sinal 10:29:40, queda 10:29:48 (antes de 10 s): a imagem parada fica até o limite, e a queda é pisco (R4).
+      const l = linhaDoTempo(
+        grade([L('10:30')]),
+        [sinal('SRT-1', true, '10:29:40'), sinal('SRT-1', false, '10:29:48')],
+        T,
+      );
+      expect(faixas(l.segmentos)).toEqual([
+        '…-10:00:00 redeMinas',
+        '10:00:00-10:29:40 contingencia L',
+        '10:29:40-10:30:00 live L',
+        '10:30:00-… redeMinas',
+      ]);
+      expect(l.janelas[0]).toMatchObject({ fim: h('10:30'), inicioNoAr: null, desfecho: 'semSinal' });
     });
   });
 

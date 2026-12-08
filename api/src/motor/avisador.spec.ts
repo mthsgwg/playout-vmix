@@ -131,13 +131,14 @@ describe('Avisador', () => {
 
   it('live que chega durante a reserva avisa que chegou (M4)', () => {
     const g = grade([live('L2', 'SRT-2', '11:00', '12:00', { reserva: reserva('RB', 40) })]);
+    // Sinal às 11:20: com a reserva no ar, a live entra com 10 s de sinal (11:20:10).
     const fatos = [sinal('SRT-2', true, '11:20')];
     const l = linhaDoTempo(g, fatos, T);
     const a = new Avisador(g, T);
     expect(a.avaliar(l, fatos, h('11:05'), []).map((x) => x.chave)).toEqual(['semSinal:L2', 'reserva:L2']);
-    expect(a.avaliar(l, fatos, h('11:20'), [])).toEqual([]);
-    expect(a.avaliar(l, fatos, h('11:21'), [])).toEqual([
-      { chave: `chegou:L2:${h('11:20')}`, em: h('11:21'), texto: '11h21 — live L2 chegou → L2 no ar' },
+    expect(a.avaliar(l, fatos, h('11:20:10'), [])).toEqual([]);
+    expect(a.avaliar(l, fatos, h('11:21:10'), [])).toEqual([
+      { chave: `chegou:L2:${h('11:20:10')}`, em: h('11:21:10'), texto: '11h21 — live L2 chegou → L2 no ar' },
     ]);
   });
 
@@ -470,13 +471,30 @@ describe('Avisador — paciência do início (§6.5)', () => {
   it('chegou avisa cada chegada real', () => {
     const g = grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('R', 40) })]);
     // Pisco às 10:03 (depois do aviso de sem sinal) e chegada de verdade às 10:20, durante a reserva: o pisco não
-    // anuncia chegada (a live não ficou 60 s no ar), a chegada de verdade anuncia 60 s depois de entrar.
+    // anuncia chegada (a live não ficou 60 s no ar), a chegada de verdade entra com 10 s de sinal (10:20:10) e anuncia
+    // 60 s depois de entrar.
     const fatos = [sinal('SRT-1', true, '10:03'), sinal('SRT-1', false, '10:03:03'), sinal('SRT-1', true, '10:20')];
     expect(legivel(avisosPorSegundo(g, fatos, '09:59', '10:25'))).toEqual([
       '10:02:00 semSinal:L',
       '10:05:00 reserva:L',
-      `10:21:00 chegou:L:${h('10:20')}`,
+      `10:21:10 chegou:L:${h('10:20:10')}`,
     ]);
+  });
+
+  it('pisco depois da paciência não avisa que caiu, voltou, chegou nem encerrou (decisão de 2026-12-08)', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    // Pisco de 3 s às 10:06 (com a contingência no ar) e chegada de verdade às 10:08: só ela avisa.
+    const fatos = [sinal('SRT-1', true, '10:06'), sinal('SRT-1', false, '10:06:03'), sinal('SRT-1', true, '10:08')];
+    expect(legivel(avisosPorSegundo(g, fatos, '09:59', '10:10'))).toEqual([
+      '10:02:00 semSinal:L',
+      `10:09:00 chegou:L:${h('10:08')}`,
+    ]);
+  });
+
+  it('pisco com a reserva no ar não avisa nada da live (decisão de 2026-12-08)', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('R', 40) })]);
+    const fatos = [sinal('SRT-1', true, '10:06'), sinal('SRT-1', false, '10:06:02')];
+    expect(legivel(avisosPorSegundo(g, fatos, '09:59', '10:10'))).toEqual(['10:02:00 semSinal:L', '10:05:00 reserva:L']);
   });
 });
 

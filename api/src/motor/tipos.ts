@@ -66,8 +66,13 @@ export interface Tempos {
   reservaAposMs: number;
   /** Tempo sem sinal (tela congelada no ar) até a contingência entrar. */
   quedaParaContingenciaMs: number;
-  /** Queda depois da paciência: até quando (desde a queda) a volta do sinal põe a live de novo no ar. */
+  /** Queda da live começada depois da paciência: até quando (desde a queda) a volta do sinal a põe de novo no ar. */
   esperaVoltaMs: number;
+  /**
+   * Sinal contínuo para a live contar como começada (§6.5); com a reserva no ar, a live só entra depois disso; com
+   * a contingência no ar, entra na hora, mas uma queda antes disso é pisco (volta a esperar, não consome a live).
+   */
+  liveEstavelMs: number;
   preCarregarMs: number;
   retomarMinimoRestanteMs: number;
   /** Com a tela de segurança no ar, de quanto em quanto a fonte fixa pedida é tentada de novo. */
@@ -91,6 +96,7 @@ export const TEMPOS_PADRAO: Tempos = {
   reservaAposMs: 300_000,
   quedaParaContingenciaMs: 15_000,
   esperaVoltaMs: 60_000,
+  liveEstavelMs: 10_000,
   preCarregarMs: 120_000,
   retomarMinimoRestanteMs: 30_000,
   retentarFonteFixaMs: 30_000,

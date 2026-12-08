@@ -559,10 +559,10 @@ describe('Executor', () => {
       '10:05:00 noAr carregado:L:reserva corte pos:0',
     ]);
 
-    // O sinal chega, mas o vMix não aceita a live: a reserva fica no ar (nada de contingência por cima), e a live
-    // é tentada de novo a cada tick.
+    // O sinal chega (às 10:09:50: com a reserva no ar, a live entra com 10 s de sinal), mas o vMix não aceita a
+    // live: a reserva fica no ar (nada de contingência por cima), e a live é tentada de novo a cada tick.
     vmix.falharNoAr('srt:SRT-1');
-    fatos.push(sinal('SRT-1', true, '10:10'));
+    fatos.push(sinal('SRT-1', true, '10:09:50'));
     await aplicar('10:10');
     await aplicar('10:10:01');
     expect(noAr(vmix.chamadas)).toEqual([
@@ -1252,7 +1252,7 @@ describe('Executor', () => {
         await comReserva.aplicar('10:03'); // contingência de espera; a reserva entra às 10:05
         await comReserva.aplicar('10:05');
         comReserva.vmix.semRespostaEntre(h('10:10'), h('10:10:30'), 'noAr srt:SRT-1');
-        comReserva.fatos.push(sinal('SRT-1', true, '10:10'));
+        comReserva.fatos.push(sinal('SRT-1', true, '10:09:50')); // com a reserva no ar, a live entra com 10 s de sinal
         for (const hora of ['10:10', '10:10:10', '10:10:11', '10:10:20', '10:10:30']) await comReserva.aplicar(hora);
         expect(noAr(comReserva.vmix.chamadas)).toEqual([
           '10:03:00 noAr fixo:contingencia corte pos:0',

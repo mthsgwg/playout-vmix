@@ -369,8 +369,9 @@ describe('Motor — nunca corta para uma live sem sinal (§6.5: uma tela congela
       de: h('09:59'),
       ate: h('10:20:30'),
       passoMs: 1000,
+      // Com a reserva no ar, a live entra com 10 s de sinal: o corte para ela é às 10:10.
       sinais: [
-        ['SRT-1', true, '10:10'],
+        ['SRT-1', true, '10:09:50'],
         ['SRT-1', false, '10:20'],
       ],
     });

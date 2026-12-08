@@ -94,7 +94,7 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
       '10:00:00 noAr srt:SRT-1 corte pos:0',
       '10:48:15 noAr fixo:contingencia corte pos:0',
       '11:05:00 noAr carregado:L2:reserva corte pos:0',
-      '11:20:00 noAr srt:SRT-2 corte pos:0',
+      '11:20:10 noAr srt:SRT-2 corte pos:0',
       '12:00:00 noAr carregado:G:item corte pos:0',
       '12:45:00 noAr carregado:H:item corte pos:0',
       '13:15:00 noAr fixo:contingencia corte pos:0',
@@ -102,7 +102,7 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
     ]);
     expect(gravacao(vmix.chamadas)).toEqual(['10:00:00 gravacao iniciar', '10:49:00 gravacao parar']);
     expect(vmix.chamadas).toContain('11:03:00 carregar L2:reserva C:/videos/RB.mp4');
-    expect(vmix.chamadas).toContain('11:20:00 descarregar L2:reserva');
+    expect(vmix.chamadas).toContain('11:20:10 descarregar L2:reserva');
     expect(gc.chamadas).toEqual([
       '12:00:05 gc entrar gc1',
       '12:00:13 gc sair gc1',
@@ -121,13 +121,14 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
       'encerrada:L1',
       'semSinal:L2',
       'reserva:L2',
-      `chegou:L2:${h('11:20')}`,
+      `chegou:L2:${h('11:20:10')}`,
       'semSinal:I',
       'resumo:2026-11-29',
     ]);
-    // A chegada só é anunciada com a live 60 s no ar (a chave segue sendo a da entrada, 11:20).
+    // Com a reserva no ar, a live entra com 10 s de sinal (11:20:10); a chegada só é anunciada com a live 60 s no ar
+    // (a chave segue sendo a da entrada).
     expect(avisos.avisos.find((a) => a.chave.startsWith('chegou:L2:'))).toEqual(
-      expect.objectContaining({ em: h('11:21'), texto: '11h21 — live L2 chegou → L2 no ar' }),
+      expect.objectContaining({ em: h('11:21:10'), texto: '11h21 — live L2 chegou → L2 no ar' }),
     );
   });
 });
@@ -168,7 +169,7 @@ describe('fim de semana simulado com o vMix travando (passos de 250 ms)', () => 
       '10:00:00 noAr srt:SRT-1 corte pos:0',
       '10:48:15 noAr fixo:contingencia corte pos:0',
       '11:05:00 noAr carregado:L2:reserva corte pos:0',
-      '11:20:00 noAr srt:SRT-2 corte pos:0',
+      '11:20:10 noAr srt:SRT-2 corte pos:0',
       '12:00:00 noAr carregado:G:item corte pos:0',
       // (a) 12:45:00.000 o corte falha → contingência por baixo; 12:45:00.250 nova tentativa em corte, pos 250
       '12:45:00 noAr carregado:H:item corte pos:0',
@@ -207,7 +208,7 @@ describe('fim de semana simulado com o vMix travando (passos de 250 ms)', () => 
       'encerrada:L1',
       'semSinal:L2',
       'reserva:L2',
-      `chegou:L2:${h('11:20')}`,
+      `chegou:L2:${h('11:20:10')}`,
       `fonteFixa:contingencia:${h('13:15')}`,
       'semSinal:I',
       `fonteFixa:redeMinas:${h('14:30')}`,
@@ -258,6 +259,38 @@ describe('vMix sem resposta atravessando um fixo (sonda da revisão final, I1)',
     ]);
     expect(avisos.avisos.map((a) => a.chave)).toEqual(['resumo:2026-11-29']);
     expect(avisos.avisos.filter((a) => a.texto.includes('nada confirmado no ar'))).toEqual([]);
+  });
+});
+
+describe('pisco de sinal com a reserva no ar (decisão de 2026-12-08)', () => {
+  it('sinal de 2 s durante a reserva: a live não vai ao ar e a reserva não é cortada de novo', async () => {
+    const g = grade([live('L2', 'SRT-2', '11:00', '12:00', { reserva: reserva('RB', 40) })]);
+    const { vmix, gc, avisos, motor } = montar(g);
+
+    await simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('10:55'),
+      ate: h('12:05'),
+      passoMs: 250,
+      sinais: [
+        ['SRT-2', true, '11:20'],
+        ['SRT-2', false, '11:20:02'],
+      ],
+    });
+
+    expect(vmix.chamadas.filter((c) => c.includes('srt:SRT-2'))).toEqual([]);
+    expect(noAr(vmix.chamadas).filter((c) => c.includes('carregado:L2:reserva'))).toEqual([
+      '11:05:00 noAr carregado:L2:reserva corte pos:0',
+    ]);
+    expect(noAr(vmix.chamadas)).toEqual([
+      '11:00:00 noAr fixo:contingencia corte pos:0',
+      '11:05:00 noAr carregado:L2:reserva corte pos:0',
+      '11:45:00 noAr fixo:contingencia corte pos:0',
+      '12:00:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(registroLegivel(motor, h('12:05'))).toEqual(['L2 11:00:00-12:00:00 reserva']);
+    expect(avisos.avisos.map((a) => a.chave)).toEqual(['semSinal:L2', 'reserva:L2', 'resumo:2026-11-29']);
   });
 });
 
