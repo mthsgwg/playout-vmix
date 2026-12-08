@@ -213,7 +213,7 @@ describe('Avisador', () => {
     expect(a.avaliar(l, fatos, h('07:57'), [])).toEqual([]);
     expect(a.avaliar(l, fatos, h('07:58'), [])).toEqual([
       {
-        chave: 'falhou:C:item',
+        chave: 'falhou:C:item:C:/videos/C.mp4',
         em: h('07:58'),
         texto: '07h58 — arquivo de C falhou → contingência no ar até 09h30 (D)',
       },
@@ -227,7 +227,7 @@ describe('Avisador', () => {
     const l = linhaDoTempo(g, fatos, T);
     const avisos = new Avisador(g, T).avaliar(l, fatos, h('13:40'), []);
     expect(avisos).toContainEqual({
-      chave: 'falhou:I:reserva',
+      chave: 'falhou:I:reserva:C:/videos/R.mp4',
       em: h('13:40'),
       texto: '13h40 — arquivo de I (reserva) falhou → contingência no ar até 14h30 (Rede Minas)',
     });
@@ -397,6 +397,51 @@ describe('Avisador', () => {
     expect(a.avaliar(l, [], h('09:00:02'), [...oc(h('09:00:02')), ...oc(h('09:00:02'))])).toEqual([]);
   });
 
+  // Plano 3: a edição da grade armada pode trocar o arquivo de um item que ainda não começou.
+  describe('arquivo trocado pela edição da grade', () => {
+    /** A fixo 10:00 de 20 min e B em seguida (10:20), de 30 min, com o arquivo `caminho`; C fixo 11:00. */
+    const comB = (caminho: string) =>
+      grade([
+        gravado('A', 20, '10:00'),
+        gravado('B', 30, undefined, { arquivo: { caminho, duracaoMs: 30 * 60_000 } }),
+        gravado('C', 30, '11:00'),
+      ]);
+    const X = 'C:/videos/X.mp4';
+    const Y = 'C:/videos/Y.mp4';
+
+    it('arquivo novo que também falha avisa de novo', () => {
+      const a = new Avisador(comB(X), T);
+      const fatos = [falha('B', 'item', '10:18', X)];
+      expect(a.avaliar(linhaDoTempo(comB(X), fatos, T), fatos, h('10:18'), []).map((x) => x.chave)).toEqual([
+        `falhou:B:item:${X}`,
+      ]);
+
+      a.trocarGrade(comB(Y));
+      fatos.push(falha('B', 'item', '10:19', Y));
+      expect(a.avaliar(linhaDoTempo(comB(Y), fatos, T), fatos, h('10:19'), [])).toEqual([
+        {
+          chave: `falhou:B:item:${Y}`,
+          em: h('10:19'),
+          texto: '10h19 — arquivo de B falhou → A no ar',
+        },
+      ]);
+    });
+
+    it('falha de um caminho que o item já não usa não avisa', () => {
+      // A pré-carga de X ainda estava em andamento quando a edição trocou B para Y, e falha depois: B (com Y) está bem.
+      const a = new Avisador(comB(X), T);
+      a.trocarGrade(comB(Y));
+      const fatos = [falha('B', 'item', '10:19', X)];
+      expect(a.avaliar(linhaDoTempo(comB(Y), fatos, T), fatos, h('10:19'), [])).toEqual([]);
+
+      // Nem de um item que a edição tirou da grade.
+      const semB = grade([gravado('A', 20, '10:00'), gravado('C', 30, '11:00')]);
+      const b = new Avisador(comB(X), T);
+      b.trocarGrade(semB);
+      expect(b.avaliar(linhaDoTempo(semB, fatos, T), fatos, h('10:19'), [])).toEqual([]);
+    });
+  });
+
   it('duas ocorrências iguais na mesma chamada geram um aviso só', () => {
     const g = grade([gravado('A', 30, '10:00')]);
     const l = linhaDoTempo(g, [], T);
@@ -411,7 +456,7 @@ describe('Avisador', () => {
     const a = new Avisador(g, T);
     expect(a.avaliar(l, fatos, h('10:44'), [])).toEqual([]);
     const avisos = a.avaliar(l, fatos, h('11:00'), []);
-    expect(avisos.map((x) => x.chave)).toEqual(['falhou:B:item', 'resumo:2026-11-29']);
+    expect(avisos.map((x) => x.chave)).toEqual(['falhou:B:item:C:/videos/B.mp4', 'resumo:2026-11-29']);
     expect(avisos[1]).toEqual({
       chave: 'resumo:2026-11-29',
       em: h('11:00'),

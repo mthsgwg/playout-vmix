@@ -146,7 +146,7 @@ describe('Motor', () => {
     await expect(tick(h('09:58'))).resolves.toBeUndefined();
     await expect(tick(h('10:00'))).resolves.toBeUndefined();
     // O segundo tick também avaliou e enviou (o resumo sai quando a grade, só com A que falhou, termina às 10:00).
-    expect(avisos.avisos.map((a) => a.chave)).toEqual(['falhou:A:item', 'resumo:2026-11-29']);
+    expect(avisos.avisos.map((a) => a.chave)).toEqual(['falhou:A:item:C:/videos/A.mp4', 'resumo:2026-11-29']);
     expect(motor.fatos()).toHaveLength(1);
   });
 

@@ -1,5 +1,6 @@
 import { CamadaNoAr, Ocorrencia } from './executor';
 import { diaMes, hora } from './hora';
+import { caminhoAtual } from './linha-do-tempo';
 import { Fato, Fonte, GradeDoDia, Instante, Item, JanelaItem, Linha, Segmento, Tempos } from './tipos';
 
 export interface Aviso {
@@ -247,14 +248,20 @@ export class Avisador {
       }));
   }
 
+  /**
+   * Arquivo que falhou: só o que o item usa agora (`caminhoAtual`, a regra da linha do tempo), então a falha de um
+   * arquivo que a edição da grade trocou (a carga antiga que termina depois da edição) ou de um item que ela tirou não
+   * avisa. A chave leva o caminho: o arquivo novo que também falha avisa de novo.
+   */
   private arquivosQueFalharam({ agora, hora: hh, noAr }: Contexto, fatos: readonly Fato[]): Candidato[] {
     const candidatos: Candidato[] = [];
     for (const fato of fatos) {
       if (fato.tipo !== 'arquivoFalhou' || fato.em > agora) continue;
-      const nome = nomeDe(this.grade, fato.itemId);
-      const quem = fato.alvo === 'reserva' ? `${nome} (reserva)` : nome;
+      const doItem = item(this.grade, fato.itemId);
+      if (doItem === undefined || caminhoAtual(doItem, fato.alvo) !== fato.caminho) continue;
+      const quem = fato.alvo === 'reserva' ? `${doItem.nome} (reserva)` : doItem.nome;
       candidatos.push({
-        chave: `falhou:${fato.itemId}:${fato.alvo}`,
+        chave: `falhou:${fato.itemId}:${fato.alvo}:${fato.caminho}`,
         texto: `${hh} — arquivo de ${quem} falhou → ${noAr}`,
       });
     }
