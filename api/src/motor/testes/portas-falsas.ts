@@ -116,7 +116,7 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
   private readonly caminhosQueFalham = new Set<string>();
   private readonly rotulosQueFalham = new Set<string>();
   private readonly falhasNoTempo: Array<{ rotulo: string; de: Instante; ate: Instante }> = [];
-  private readonly semResposta: Array<{ de: Instante; ate: Instante }> = [];
+  private readonly semResposta: Array<{ de: Instante; ate: Instante; prefixo: string }> = [];
   private gravacaoFalha = false;
   private fila: Promise<void> = Promise.resolve();
 
@@ -151,10 +151,12 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
 
   /**
    * O vMix fora do ar: toda chamada (carga, descarga, fonte, gravação) feita com o relógio da porta em `[de, ate)`
-   * lança `VmixSemResposta`, antes de qualquer outra falha simulada. A chamada é registrada mesmo assim.
+   * lança `VmixSemResposta`, antes de qualquer outra falha simulada. A chamada é registrada mesmo assim. Com
+   * `prefixo`, só as chamadas que começam com ele (`'noAr fixo:redeMinas'`, `'carregar H:item'`): o vMix que não
+   * responde a uma chamada e responde às outras.
    */
-  semRespostaEntre(de: Instante, ate: Instante): void {
-    this.semResposta.push({ de, ate });
+  semRespostaEntre(de: Instante, ate: Instante, prefixo = ''): void {
+    this.semResposta.push({ de, ate, prefixo });
   }
 
   carregar(chave: string, caminho: string): Promise<void> {
@@ -188,7 +190,7 @@ export class VmixFalso extends PortaFalsa implements PortaVmix {
 
   /** O erro de vMix fora do ar, se o relógio da porta está numa janela de `semRespostaEntre`. */
   private foraDoAr(chamada: string): VmixSemResposta | undefined {
-    const fora = this.semResposta.some((j) => j.de <= this.agora && this.agora < j.ate);
+    const fora = this.semResposta.some((j) => j.de <= this.agora && this.agora < j.ate && chamada.startsWith(j.prefixo));
     return fora ? new VmixSemResposta(`sem resposta simulada: ${chamada}`) : undefined;
   }
 

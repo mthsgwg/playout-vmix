@@ -69,9 +69,11 @@ export function rotulo(fonte: Fonte): string {
  * cada falha vira um fato (arquivo) ou uma ocorrência (o resto), devolvidos em `aplicar` (a falha de uma pré-carga,
  * que não é esperada, no `aplicar` seguinte).
  *
- * O vMix sem resposta (`VmixSemResposta`) não é falha do arquivo nem do input: nada vira fato nem ocorrência, a camada
- * de segurança não é tentada (também não responderia) e o que estava pedido é tentado de novo no próximo `aplicar`,
- * com a posição do relógio.
+ * O vMix sem resposta (`VmixSemResposta`) não é falha do arquivo nem do input: nunca vira o fato `arquivoFalhou`, e o
+ * que estava pedido é tentado de novo no próximo `aplicar`, com a posição do relógio. Se o pedido segue sem resposta por
+ * `retentarArquivoMs` (o vMix pode responder a umas chamadas e não a outras), a camada de segurança é tentada a cada
+ * tick até ele entrar: a contingência no lugar de um arquivo ou de uma live (a reserva da live no ar também serve), a
+ * tela no lugar de uma fixa (com a ocorrência de falha da fixa). Se ela também não responde, nada vira ocorrência.
  */
 export class Executor {
   private _manual = false;
@@ -91,6 +93,12 @@ export class Executor {
   private fixaTentadaEm = -Infinity;
   /** Arquivo carregado cujo corte vem falhando, desde a primeira falha da sequência (I5). */
   private arquivoEmFalha: { chave: string; desde: Instante } | null = null;
+  /**
+   * O pedido corrente (rótulo da fonte pedida) a que o vMix vem respondendo com `VmixSemResposta` (carga e corte do
+   * arquivo, corte da live, corte da fixa), sem nenhum sucesso no meio, e desde quando. Zera quando o pedido é
+   * aplicado ou muda.
+   */
+  private semRespostaDesde: { pedido: string; desde: Instante } | null = null;
   /** O que o executor colocou no ar por último com sucesso (inclui contingência e tela de segurança). */
   private noAr: FonteVmix | null = null;
   /** Chaves carregadas com sucesso nesta época (nunca as em andamento: as duas coleções são disjuntas). */
@@ -195,6 +203,7 @@ export class Executor {
     this.livesEmFalha.clear();
     this.fixasEmFalha.clear();
     this.arquivoEmFalha = null;
+    this.semRespostaDesde = null;
     this.fixaTentadaEm = -Infinity;
     for (const id of this.gcsDaGrade) this.gcsNoAr.add(id);
     this.gcsAConfirmar.clear();
@@ -213,8 +222,11 @@ export class Executor {
     // atrás de uma pré-carga lenta: as pré-cargas não são esperadas, e as descargas (que no adaptador dividem a fila
     // com as cargas) só saem sem carga em andamento. A carga do segmento atual é esperada porque o corte precisa dela,
     // e ela pode esperar atrás de uma pré-carga na fila do adaptador (em geral já foi pré-carregada). Os GCs vêm depois
-    // do corte e levam no máximo cerca de dois timeouts do NTV-GC.
+    // do corte e levam no máximo cerca de dois timeouts do NTV-GC. A camada de segurança do pedido sem resposta vem
+    // antes de tudo: a carga pode travar o vMix e levar junto o que viesse depois dela no tick.
     this.drenarFalhas(agora, resultado);
+    await this.segurarSemResposta(desejado.segmento, agora, resultado);
+    if (interrompido()) return resultado;
     await this.carregarArquivoDoSegmento(desejado.segmento, agora, resultado);
     if (interrompido()) return resultado;
     await this.aplicarFonte(desejado.segmento, desejado.inputsSemSinal, agora, resultado);
@@ -239,9 +251,34 @@ export class Executor {
   }
 
   /**
+   * O pedido (arquivo ou live) segue sem resposta do vMix há `retentarArquivoMs`: a contingência (se ela falhar, a
+   * tela), a menos que algo seguro já esteja no ar (para a live, também a reserva dela). Sem resposta também nela,
+   * nada: tenta de novo no próximo tick. A fixa pedida não passa por aqui: ela cai para a tela no próprio corte
+   * (`colocarFixo`).
+   */
+  private async segurarSemResposta(segmento: Segmento, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
+    const fonte = segmento.fonte;
+    if (this.semRespostaDesde?.pedido !== rotulo(fonte)) {
+      this.semRespostaDesde = null; // o pedido mudou
+      return;
+    }
+    if (ehFixa(fonte) || agora - this.semRespostaDesde.desde < this.tempos.retentarArquivoMs) return;
+    if (this.camadaDeSegurancaNoAr()) return;
+    if (fonte.tipo === 'live' && this.reservaDaLiveNoAr(fonte.itemId)) return;
+    await this.colocarFixo('contingencia', CORTE, agora, resultado);
+  }
+
+  /** O vMix não respondeu ao pedido: começa ou segue `semRespostaDesde`. Devolve há quanto tempo ele não responde. */
+  private registrarSemResposta(pedido: string, agora: Instante): number {
+    if (this.semRespostaDesde?.pedido !== pedido) this.semRespostaDesde = { pedido, desde: agora };
+    return agora - this.semRespostaDesde.desde;
+  }
+
+  /**
    * Só o arquivo (gravado ou reserva) do segmento atual, se ainda não carregado nem falho; o corte precisa dele, então
    * é esperado. Se já está em andamento (disparado como pré-carga), espera essa mesma carga, sem disparar outra. A
-   * falha vira fato neste tick; com o vMix sem resposta, a carga só é descartada (o corte espera o próximo tick).
+   * falha vira fato neste tick; com o vMix sem resposta, a carga só é descartada (o corte espera o próximo tick) e
+   * conta para `semRespostaDesde`.
    */
   private async carregarArquivoDoSegmento(
     segmento: Segmento,
@@ -252,9 +289,10 @@ export class Executor {
     if (!ehArquivo(fonte)) return;
     const chave = chaveDoArquivo(fonte);
     if (this.carregadas.has(chave) || this.cargasFalhas.has(chave)) return;
-    // `falhasADrenar` acabou de ser drenado: o que estiver nele depois do `await` é a falha desta carga.
+    // `falhasADrenar` foi drenado no começo do tick: o que estiver nele depois do `await` é a falha desta carga.
     await (this.emAndamento.get(chave) ?? this.disparar(chave, fonte.caminho));
     if (this.falhasADrenar.delete(chave)) this.darComoFalho(chave, agora, resultado);
+    else if (this.semResposta.has(chave)) this.registrarSemResposta(rotulo(fonte), agora);
   }
 
   /**
@@ -308,8 +346,8 @@ export class Executor {
     const antesDaGrade = segmento.inicio === -Infinity;
     if (fonte.tipo === 'redeMinas' && antesDaGrade && this.aplicada === null && !this.forcarReentrada) return;
     if (ehArquivo(fonte) && this.cargasFalhas.has(chaveDoArquivo(fonte))) return;
-    // Arquivo que não carregou porque o vMix não respondeu: nem corte nem camada de segurança (também não
-    // responderiam); o próximo tick carrega de novo.
+    // Arquivo que não carregou porque o vMix não respondeu: sem corte; o próximo tick carrega de novo (a camada de
+    // segurança, só depois de `retentarArquivoMs` sem resposta, já veio no começo do tick).
     if (ehArquivo(fonte) && !this.carregadas.has(chaveDoArquivo(fonte))) return;
 
     const natural = agora - segmento.inicio < TOLERANCIA_NATURAL_MS;
@@ -318,7 +356,7 @@ export class Executor {
     if (ehFixa(fonte)) {
       // Só conta como aplicada com algo seguro no ar (a fixa ou a tela); senão tenta de novo no próximo tick.
       this.fixaTentadaEm = agora;
-      if (await this.colocarFixo(fonte.tipo, transicao, agora, resultado)) this.marcarAplicada(pedido);
+      if (await this.colocarFixo(fonte.tipo, transicao, agora, resultado, pedido)) this.marcarAplicada(pedido);
       return;
     }
 
@@ -338,8 +376,12 @@ export class Executor {
         this.marcarAplicada(pedido);
         this.livesEmFalha.delete(fonte.itemId);
       } catch (erro) {
-        // vMix sem resposta: a live é tentada de novo no próximo tick, sem camada de segurança e sem ocorrência.
-        if (erro instanceof VmixSemResposta) return;
+        // vMix sem resposta: a live é tentada de novo no próximo tick, sem ocorrência; a camada de segurança, só
+        // depois de `retentarArquivoMs` sem resposta (`segurarSemResposta`).
+        if (erro instanceof VmixSemResposta) {
+          this.registrarSemResposta(pedido, agora);
+          return;
+        }
         // A live não conta como aplicada (tenta de novo a cada tick); enquanto isso, nada de quadro congelado:
         // contingência por baixo, uma vez (se ela falhar, a tela de segurança; se nem a tela entrar, as duas são
         // tentadas de novo no próximo tick).
@@ -386,9 +428,13 @@ export class Executor {
       else await this.colocar({ tipo: 'carregado', chave }, transicao, natural ? 0 : agora - segmento.inicio);
       this.marcarAplicada(pedido);
     } catch (erro) {
-      // vMix sem resposta: não começa nem avança a sequência de `retentarArquivoMs` e não tenta a camada de
-      // segurança; o arquivo segue pedido e é tentado de novo no próximo tick, na posição do relógio.
-      if (erro instanceof VmixSemResposta) return;
+      // vMix sem resposta: não começa nem avança a sequência de falhas do arquivo (`arquivoEmFalha`); o arquivo segue
+      // pedido e é tentado de novo no próximo tick, na posição do relógio. A camada de segurança, só depois de
+      // `retentarArquivoMs` sem resposta (`segurarSemResposta`).
+      if (erro instanceof VmixSemResposta) {
+        this.registrarSemResposta(pedido, agora);
+        return;
+      }
       await this.arquivoNaoEntrou(chave, agora, resultado);
     }
   }
@@ -448,24 +494,32 @@ export class Executor {
     this.aplicada = pedido;
     this.forcarReentrada = false;
     this.arquivoEmFalha = null;
+    this.semRespostaDesde = null;
   }
 
   /**
    * Input fixo; se falhar, a tela de segurança (sem novo corte se ela já está no ar) e uma ocorrência por
    * sequência de falhas. Devolve se algo seguro foi ao ar: a fixa ou a tela. Nunca lança. Com o vMix sem resposta
-   * (na fixa ou na tela), devolve `false` sem ocorrência: quem chamou tenta de novo no próximo tick.
+   * (na fixa ou na tela), devolve `false` sem ocorrência: quem chamou tenta de novo no próximo tick. A exceção é a
+   * fixa pedida pela grade (`pedido`, o rótulo dela): sem resposta há `retentarArquivoMs`, conta como falha dela e
+   * segue para a tela.
    */
   private async colocarFixo(
     papel: PapelFixo,
     transicao: Transicao,
     agora: Instante,
     resultado: ResultadoAplicacao,
+    pedido?: string,
   ): Promise<boolean> {
     try {
       await this.colocar({ tipo: 'fixo', papel }, transicao, 0);
       return true;
     } catch (erro) {
-      if (erro instanceof VmixSemResposta) return false;
+      if (erro instanceof VmixSemResposta) {
+        if (pedido === undefined || this.registrarSemResposta(pedido, agora) < this.tempos.retentarArquivoMs) {
+          return false;
+        }
+      }
       let telaNoAr = this.telaNoAr();
       if (!telaNoAr) {
         try {

@@ -231,17 +231,22 @@ describe('vMix sem resposta atravessando um fixo (sonda da revisão final, I1)',
     await simular({ motor, relogios: [vmix, gc], de: h('11:55'), ate: h('13:30'), passoMs: 250, sinais: [] });
 
     const naTravada = (c: string) => c.slice(0, 8) >= '12:44:55' && c.slice(0, 8) < '12:45:25';
-    // Fora da travada, o ar de sempre: H entra quando o vMix volta, na posição do relógio (25 s de programa).
+    // Fora da travada, o ar de sempre: H entra quando o vMix volta, na posição do relógio (25 s de programa), logo
+    // depois da contingência que a camada de segurança vinha tentando.
     expect(noAr(vmix.chamadas).filter((c) => !naTravada(c))).toEqual([
       '12:00:00 noAr carregado:G:item corte pos:0',
+      '12:45:25 noAr fixo:contingencia corte pos:0',
       '12:45:25 noAr carregado:H:item corte pos:25000',
       '13:15:00 noAr carregado:I:item corte pos:0',
       '13:25:00 noAr fixo:redeMinas corte pos:0',
     ]);
-    // Na travada só o próprio H é tentado: nem contingência nem tela (também não responderiam).
+    // Na travada: o próprio H e, depois de 10 s sem resposta, a contingência a cada tick (sem resposta também; nunca
+    // a tela, que só vem de uma falha de fato da contingência).
     const tentativas = noAr(vmix.chamadas).filter(naTravada);
-    expect(tentativas.length).toBeGreaterThan(0);
-    expect(tentativas.filter((c) => !c.includes('noAr carregado:H:item'))).toEqual([]);
+    expect(tentativas.filter((c) => c.includes('noAr carregado:H:item')).length).toBeGreaterThan(0);
+    const seguranca = tentativas.filter((c) => !c.includes('noAr carregado:H:item'));
+    expect(new Set(seguranca.map((c) => c.slice(9)))).toEqual(new Set(['noAr fixo:contingencia corte pos:0']));
+    expect(seguranca[0].slice(0, 8)).toBe('12:45:10');
     expect(motor.fatos().filter((f) => f.tipo === 'arquivoFalhou')).toEqual([]);
     expect(motor.encerrado(h('12:46'))).toBe(false);
     expect(registroLegivel(motor, h('13:30'))).toEqual([

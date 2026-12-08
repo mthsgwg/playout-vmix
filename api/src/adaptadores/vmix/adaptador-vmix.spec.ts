@@ -1143,6 +1143,9 @@ describe('AdaptadorVmix com o motor: vMix fora atravessando um fixo', () => {
 
     const hInput = doItem('H');
     expect(falso.chamadas.map((c) => [c.nome, c.params.Input, c.params.Value])).toEqual([
+      // A contingência que a camada de segurança vinha tentando desde 12:45:10 entra antes, no mesmo tick.
+      ['Play', 'k-ct', undefined],
+      ['Cut', 'k-ct', undefined],
       ['SetPosition', hInput?.key, '25000'],
       ['Play', hInput?.key, undefined],
       ['Cut', hInput?.key, undefined],

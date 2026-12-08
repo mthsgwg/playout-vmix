@@ -4,7 +4,7 @@ import { linhaDoTempo } from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
 import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
 import { GcFalso, VmixFalso, esvaziar, terminou } from './testes/portas-falsas';
-import { h } from './testes/tempo';
+import { h, hms } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
 
@@ -1006,7 +1006,7 @@ describe('Executor', () => {
 
   // Revisão final, I1: o vMix que não responde (`VmixSemResposta`) não é falha do arquivo nem do input.
   describe('vMix sem resposta', () => {
-    it('corte para arquivo carregado: não conta para os 10 s, sem camada de segurança; entra na posição do relógio quando o vMix volta', async () => {
+    it('corte para arquivo carregado: não conta para os 10 s; depois deles a contingência é tentada em silêncio; entra na posição do relógio quando o vMix volta', async () => {
       const { vmix, fatos, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
       await aplicar('09:58'); // pré-carga de A, antes da travada
       await esvaziar();
@@ -1017,9 +1017,14 @@ describe('Executor', () => {
       expect(noAr(vmix.chamadas)).toEqual([
         '10:00:00 noAr carregado:A:item corte pos:0',
         '10:00:01 noAr carregado:A:item corte pos:0',
+        '10:00:10 noAr fixo:contingencia corte pos:0',
         '10:00:10 noAr carregado:A:item corte pos:10000',
+        '10:00:11 noAr fixo:contingencia corte pos:0',
         '10:00:11 noAr carregado:A:item corte pos:11000',
+        '10:00:20 noAr fixo:contingencia corte pos:0',
         '10:00:20 noAr carregado:A:item corte pos:20000',
+        // O vMix volta: a contingência entra e o arquivo logo depois, no mesmo tick.
+        '10:00:25 noAr fixo:contingencia corte pos:0',
         '10:00:25 noAr carregado:A:item corte pos:25000',
       ]);
       expect(fatos).toEqual([]);
@@ -1042,7 +1047,7 @@ describe('Executor', () => {
       expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
     });
 
-    it('carga do segmento atual: sem fato, sem corte nem camada de segurança; carrega e corta quando o vMix volta', async () => {
+    it('carga do segmento atual: sem fato e sem corte; a contingência só depois de 10 s; carrega e corta quando o vMix volta', async () => {
       const { vmix, fatos, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
       vmix.semRespostaEntre(h('10:05'), h('10:05:30'));
       for (const hora of ['10:05', '10:05:15', '10:05:30']) await aplicar(hora);
@@ -1051,7 +1056,11 @@ describe('Executor', () => {
         '10:05:15 carregar A:item C:/videos/A.mp4',
         '10:05:30 carregar A:item C:/videos/A.mp4',
       ]);
-      expect(noAr(vmix.chamadas)).toEqual(['10:05:30 noAr carregado:A:item corte pos:330000']);
+      expect(noAr(vmix.chamadas)).toEqual([
+        '10:05:15 noAr fixo:contingencia corte pos:0',
+        '10:05:30 noAr fixo:contingencia corte pos:0',
+        '10:05:30 noAr carregado:A:item corte pos:330000',
+      ]);
       expect(fatos).toEqual([]);
       expect(ocorrencias).toEqual([]);
     });
@@ -1064,7 +1073,11 @@ describe('Executor', () => {
       for (const hora of ['10:00', '10:00:20', '10:00:40', '10:00:41']) await aplicar(hora);
       expect(noAr(vmix.chamadas)).toEqual([
         '10:00:00 noAr carregado:A:item corte pos:0',
+        '10:00:20 noAr fixo:contingencia corte pos:0',
         '10:00:20 noAr carregado:A:item corte pos:20000',
+        // A camada de segurança (10 s sem resposta) e depois a regra "quase no fim", que pede a mesma contingência
+        // (no adaptador, a segunda vez é só o Play: ela já está no programa).
+        '10:00:40 noAr fixo:contingencia corte pos:0',
         '10:00:40 noAr fixo:contingencia corte pos:0',
       ]);
       expect(fatos).toEqual([]);
@@ -1111,6 +1124,159 @@ describe('Executor', () => {
         '10:00:15 noAr carregado:A:item corte pos:15000',
       ]);
       expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:00:15') }]);
+    });
+
+    // Correções do Plano 2, N1: o vMix que não responde só a uma chamada não segura a camada de segurança.
+    describe('vMix meio fora do ar (N1)', () => {
+      const gradeGHI = () => grade([programaG(), gravado('H', 30, '12:45'), gravado('I', 10)]);
+
+      it('corte do arquivo sempre sem resposta: contingência em retentarArquivoMs, o arquivo tentado de novo na posição do relógio', async () => {
+        const { vmix, fatos, ocorrencias, aplicar } = montar(gradeGHI());
+        await aplicar('12:00');
+        await aplicar('12:43'); // pré-carga de H, que responde
+        await esvaziar();
+        vmix.semRespostaEntre(h('12:45'), h('12:45:25'), 'noAr carregado:H:item');
+        for (const hora of ['12:45', '12:45:01', '12:45:09', '12:45:10', '12:45:11', '12:45:20', '12:45:25', '12:45:26']) {
+          await aplicar(hora);
+        }
+        expect(noAr(vmix.chamadas)).toEqual([
+          '12:00:00 noAr carregado:G:item corte pos:0',
+          '12:45:00 noAr carregado:H:item corte pos:0',
+          '12:45:01 noAr carregado:H:item corte pos:0',
+          '12:45:09 noAr carregado:H:item corte pos:9000',
+          '12:45:10 noAr fixo:contingencia corte pos:0',
+          '12:45:10 noAr carregado:H:item corte pos:10000',
+          '12:45:11 noAr carregado:H:item corte pos:11000',
+          '12:45:20 noAr carregado:H:item corte pos:20000',
+          '12:45:25 noAr carregado:H:item corte pos:25000',
+        ]);
+        expect(fatos).toEqual([]);
+        expect(ocorrencias).toEqual([]);
+      });
+
+      it('carga sempre sem resposta: a contingência é tentada antes da carga no tick', async () => {
+        const { vmix, fatos, ocorrencias, aplicar } = montar(gradeGHI());
+        await aplicar('12:00');
+        vmix.semRespostaEntre(h('12:43'), h('13:00'), 'carregar H:item');
+        for (const hora of ['12:43', '12:45', '12:45:05', '12:45:10', '12:45:11']) {
+          await aplicar(hora);
+          await esvaziar();
+        }
+        expect(noAr(vmix.chamadas)).toEqual([
+          '12:00:00 noAr carregado:G:item corte pos:0',
+          '12:45:10 noAr fixo:contingencia corte pos:0',
+        ]);
+        // A carga pode travar o vMix: a contingência vai antes dela no tick.
+        expect(vmix.chamadas.filter((c) => c.startsWith('12:45:10 '))).toEqual([
+          '12:45:10 noAr fixo:contingencia corte pos:0',
+          '12:45:10 carregar H:item C:/videos/H.mp4',
+          '12:45:10 descarregar G:item',
+        ]);
+        // Com a contingência no ar, só a carga segue sendo tentada.
+        expect(vmix.chamadas.filter((c) => c.startsWith('12:45:11 '))).toEqual(['12:45:11 carregar H:item C:/videos/H.mp4']);
+        expect(fatos).toEqual([]);
+        expect(ocorrencias).toEqual([]);
+      });
+
+      it('Rede Minas sem resposta: a tela em retentarArquivoMs, uma ocorrência', async () => {
+        const { vmix, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]));
+        await aplicar('10:00');
+        vmix.semRespostaEntre(h('10:30'), h('10:31:30'), 'noAr fixo:redeMinas');
+        for (let t = h('10:30'); t <= h('10:31:40'); t += 5_000) await aplicar(hms(t));
+        expect(noAr(vmix.chamadas)).toEqual([
+          '10:00:00 noAr carregado:A:item corte pos:0',
+          '10:30:00 noAr fixo:redeMinas corte pos:0',
+          '10:30:05 noAr fixo:redeMinas corte pos:0',
+          // 10 s sem resposta: conta como falha da Rede Minas, e a tela entra.
+          '10:30:10 noAr fixo:redeMinas corte pos:0',
+          '10:30:10 noAr fixo:telaSeguranca corte pos:0',
+          // Com a tela no ar, a Rede Minas é tentada de novo a cada 30 s, sem nova ocorrência.
+          '10:30:40 noAr fixo:redeMinas corte pos:0',
+          '10:31:10 noAr fixo:redeMinas corte pos:0',
+          '10:31:40 noAr fixo:redeMinas corte pos:0',
+        ]);
+        expect(ocorrencias).toEqual([
+          { tipo: 'fonteFixaFalhou', papel: 'redeMinas', telaNoAr: true, em: h('10:30:10') },
+        ]);
+      });
+
+      it('live sem resposta: contingência em retentarArquivoMs; a reserva da própria live fica', async () => {
+        const semReserva = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+          iniciais: [sinal('SRT-1', true, '09:59')],
+        });
+        semReserva.vmix.semRespostaEntre(h('10:00'), h('10:00:20'), 'noAr srt:SRT-1');
+        for (const hora of ['10:00', '10:00:05', '10:00:10', '10:00:11', '10:00:20']) await semReserva.aplicar(hora);
+        expect(noAr(semReserva.vmix.chamadas)).toEqual([
+          '10:00:00 noAr srt:SRT-1 corte pos:0',
+          '10:00:05 noAr srt:SRT-1 corte pos:0',
+          '10:00:10 noAr fixo:contingencia corte pos:0',
+          '10:00:10 noAr srt:SRT-1 corte pos:0',
+          '10:00:11 noAr srt:SRT-1 corte pos:0',
+          '10:00:20 noAr srt:SRT-1 corte pos:0',
+        ]);
+        expect(semReserva.ocorrencias).toEqual([]);
+
+        const comReserva = montar(grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('RB', 40) })]));
+        await comReserva.aplicar('10:03'); // contingência de espera; a reserva entra às 10:05
+        await comReserva.aplicar('10:05');
+        comReserva.vmix.semRespostaEntre(h('10:10'), h('10:10:30'), 'noAr srt:SRT-1');
+        comReserva.fatos.push(sinal('SRT-1', true, '10:10'));
+        for (const hora of ['10:10', '10:10:10', '10:10:11', '10:10:20', '10:10:30']) await comReserva.aplicar(hora);
+        expect(noAr(comReserva.vmix.chamadas)).toEqual([
+          '10:03:00 noAr fixo:contingencia corte pos:0',
+          '10:05:00 noAr carregado:L:reserva corte pos:0',
+          '10:10:00 noAr srt:SRT-1 corte pos:0',
+          '10:10:10 noAr srt:SRT-1 corte pos:0',
+          '10:10:11 noAr srt:SRT-1 corte pos:0',
+          '10:10:20 noAr srt:SRT-1 corte pos:0',
+          '10:10:30 noAr srt:SRT-1 corte pos:0',
+        ]);
+        expect(comReserva.ocorrencias).toEqual([]);
+      });
+
+      it('um sem resposta seguido de sucesso não deixa prazo correndo', async () => {
+        const { vmix, aplicar } = montar(grade([gravado('A', 30, '10:00')]), { realimentar: false });
+        await aplicar('09:58');
+        await esvaziar();
+        vmix.semRespostaEntre(h('10:00'), h('10:00:01'), 'noAr carregado:A:item');
+        for (const hora of ['10:00', '10:00:01', '10:00:10', '10:00:11', '10:00:20']) await aplicar(hora);
+        expect(noAr(vmix.chamadas)).toEqual([
+          '10:00:00 noAr carregado:A:item corte pos:0',
+          '10:00:01 noAr carregado:A:item corte pos:0',
+        ]);
+      });
+
+      it('vMix todo fora: as tentativas falham em silêncio e o pedido entra na volta', async () => {
+        const { vmix, fatos, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]));
+        vmix.semRespostaEntre(h('09:58'), h('10:00:30'));
+        vmix.semRespostaEntre(h('10:30'), h('10:30:40'));
+        for (const hora of ['09:58', '10:00', '10:00:05', '10:00:10', '10:00:15', '10:00:20', '10:00:25', '10:00:30']) {
+          await aplicar(hora);
+          await esvaziar();
+        }
+        for (const hora of ['10:30', '10:30:10', '10:30:20', '10:30:30', '10:30:40']) await aplicar(hora);
+        expect(noAr(vmix.chamadas)).toEqual([
+          // O arquivo: a contingência é tentada a cada tick depois de 10 s e, na volta, entra antes do arquivo.
+          '10:00:10 noAr fixo:contingencia corte pos:0',
+          '10:00:15 noAr fixo:contingencia corte pos:0',
+          '10:00:20 noAr fixo:contingencia corte pos:0',
+          '10:00:25 noAr fixo:contingencia corte pos:0',
+          '10:00:30 noAr fixo:contingencia corte pos:0',
+          '10:00:30 noAr carregado:A:item corte pos:30000',
+          // A Rede Minas: depois de 10 s também a tela, que também não responde (sem ocorrência).
+          '10:30:00 noAr fixo:redeMinas corte pos:0',
+          '10:30:10 noAr fixo:redeMinas corte pos:0',
+          '10:30:10 noAr fixo:telaSeguranca corte pos:0',
+          '10:30:20 noAr fixo:redeMinas corte pos:0',
+          '10:30:20 noAr fixo:telaSeguranca corte pos:0',
+          '10:30:30 noAr fixo:redeMinas corte pos:0',
+          '10:30:30 noAr fixo:telaSeguranca corte pos:0',
+          '10:30:40 noAr fixo:redeMinas corte pos:0',
+        ]);
+        expect(cargasDe(vmix.chamadas, 'A:item')).toHaveLength(8);
+        expect(fatos).toEqual([]);
+        expect(ocorrencias).toEqual([]);
+      });
     });
   });
 });

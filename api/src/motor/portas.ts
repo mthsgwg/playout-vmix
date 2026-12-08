@@ -9,7 +9,8 @@ export type FonteVmix =
 /**
  * O vMix não respondeu (rede, timeout, HTTP 5xx): não se sabe se o comando foi aplicado, e nada se sabe do input nem
  * do arquivo. É uma falha do vMix, não do que se pediu: o motor tenta de novo no próximo tick, sem dar o arquivo como
- * falho e sem tentar a camada de segurança (que também não responderia).
+ * falho. Se o pedido segue sem resposta por `retentarArquivoMs` (o vMix pode responder a umas chamadas e não a outras),
+ * o motor tenta também a camada de segurança.
  */
 export class VmixSemResposta extends Error {
   constructor(mensagem: string) {
