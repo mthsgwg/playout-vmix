@@ -1089,7 +1089,7 @@ describe('Executor', () => {
       expect(ocorrencias).toEqual([]);
     });
 
-    it('fonte fixa: sem tela de segurança e sem ocorrência; tentada de novo no tick seguinte', async () => {
+    it('fonte fixa, antes de retentarArquivoMs sem resposta: sem tela de segurança e sem ocorrência; tentada de novo no tick seguinte', async () => {
       const { vmix, ocorrencias, aplicar } = montar(grade([gravado('A', 30, '10:00')]));
       await aplicar('10:00');
       vmix.semRespostaEntre(h('10:30'), h('10:30:01'));

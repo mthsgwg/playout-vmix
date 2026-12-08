@@ -1222,8 +1222,11 @@ describe('AdaptadorVmix com o motor: vMix fora atravessando um fixo', () => {
 });
 
 /**
- * Correções do Plano 2 (N1, N2), pelo caminho real: o vMix que responde a umas chamadas e não a outras. A partir das
- * sondas da revisão final (`sonda-real.spec.ts`): G no ar desde 12:00, H fixo às 12:45, I em seguida.
+ * Correções do Plano 2 (N1, N2), pelo caminho real: o vMix que responde a umas chamadas e não a outras. A grade é a
+ * das sondas da revisão final: G no ar desde 12:00, H fixo às 12:45, I em seguida. O `VmixHttpFalso` só falha em
+ * chamadas sobre H: o `Function=Play` do input de H responde HTTP 500 (o vMix no ar, mas sem tocar H), ou o
+ * `AddInput` de H cria o input e deixa o vMix sem responder por um instante (na pré-carga ou no horário de H); o resto
+ * responde normalmente.
  */
 describe('AdaptadorVmix com o motor: vMix meio fora do ar', () => {
   let falso: VmixHttpFalso;
