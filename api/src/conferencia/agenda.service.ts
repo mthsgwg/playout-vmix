@@ -26,12 +26,15 @@ const DIAS_A_FRENTE = 7;
  * faz (os testes chamam direto).
  *
  * Uma tarefa feita fica no registro como o evento `agenda` com a chave dela: nem um reinício a repete dentro da janela.
- * Ela só entra no registro depois de terminar, e não repete enquanto ainda roda.
+ * Ela só entra no registro depois de terminar, e não repete enquanto ainda roda. Feita, também fica na memória do
+ * processo: se o registro não grava (disco cheio), ela não se repete a cada 30 s até a janela fechar.
  */
 @Injectable()
 export class AgendaService implements OnModuleInit, BeforeApplicationShutdown {
   /** As chaves das tarefas que estão rodando agora. */
   private readonly rodando = new Set<string>();
+  /** As chaves das tarefas que este processo já fez, tenham ou não entrado no registro. */
+  private readonly feitas = new Set<string>();
   private temporizador: NodeJS.Timeout | null = null;
   /** O tick em curso (nunca rejeita); `null` entre dois ticks. */
   private tickEmCurso: Promise<void> | null = null;
@@ -115,19 +118,34 @@ export class AgendaService implements OnModuleInit, BeforeApplicationShutdown {
     return { semanal: this.config.conferencia.semanal, dias };
   }
 
-  /** Faz a tarefa, se ela não foi feita nem está rodando, e a registra. */
+  /** Faz a tarefa, se ela não foi feita (neste processo ou no registro) nem está rodando, e a registra. */
   private async cumprir(tarefa: Tarefa, agora: Instante): Promise<void> {
     const chave = chaveDaTarefa(tarefa);
-    if (this.rodando.has(chave)) return;
+    if (this.rodando.has(chave) || this.feitas.has(chave)) return;
     // Antes de qualquer espera: dois olhares ao mesmo tempo não passam os dois.
     this.rodando.add(chave);
     try {
       if (await this.eventos.existeChave(chave)) return;
       await this.executar(tarefa, agora);
-      const data = tarefa.tipo === 'semanal' ? dataDe(tarefa.em) : tarefa.data;
-      await this.eventos.registrar({ data, em: agora, tipo: 'agenda', chave, texto: `tarefa ${chave} feita` });
+      this.feitas.add(chave);
+      await this.registrarFeita(tarefa, chave, agora);
     } finally {
       this.rodando.delete(chave);
+    }
+  }
+
+  /** O evento `agenda` da tarefa feita. Se ele não grava, o log diz: a tarefa não se repete neste processo. */
+  private async registrarFeita(tarefa: Tarefa, chave: string, agora: Instante): Promise<void> {
+    const data = tarefa.tipo === 'semanal' ? dataDe(tarefa.em) : tarefa.data;
+    try {
+      await this.eventos.registrar({ data, em: agora, tipo: 'agenda', chave, texto: `tarefa ${chave} feita` });
+    } catch (erro) {
+      escreverNoLog(
+        this.dependencias.log,
+        'erro',
+        `Agenda: a tarefa ${chave} foi feita, mas não entrou no registro (${motivoDe(erro)}); ela não se repete ` +
+          'enquanto o serviço não reiniciar',
+      );
     }
   }
 

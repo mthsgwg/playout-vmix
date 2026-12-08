@@ -451,6 +451,37 @@ describe('agenda: o serviço', () => {
       expect(resumo(await servico.eventos()).map((e) => e.chave)).toEqual(['agenda:naoArmada:2026-12-12']);
     });
 
+    it('registro da tarefa que não grava: o aviso sai uma vez só, e o log diz', async () => {
+      const servico = await subir(iso(SABADO, '09:00:00'));
+      await servico.modelo(6);
+      jest.spyOn(servico.teste.app.get(EventosService), 'registrar').mockRejectedValue(new Error('disco cheio'));
+
+      await servico.rodarEm(em(SABADO, '09:00:00'));
+      await servico.rodarEm(em(SABADO, '09:00:30'));
+      await servico.rodarEm(em(SABADO, '09:09:30'));
+
+      expect(textosDosAvisos()).toEqual([
+        '09h00 — a grade de sábado 12/12 não está armada: às 10h00 (primeiro item) a Rede Minas segue no ar',
+      ]);
+      expect(linhasDoLog).toEqual([
+        'Agenda: a tarefa agenda:naoArmada:2026-12-12 foi feita, mas não entrou no registro (disco cheio); ela não se ' +
+          'repete enquanto o serviço não reiniciar',
+      ]);
+    });
+
+    it('registro da tarefa que não grava: a conferência de 1 h antes também não se repete', async () => {
+      const servico = await subir(iso(SABADO, '09:00:00'));
+      await servico.grade(SABADO, true);
+      const conferir = jest.spyOn(servico.conferencia, 'conferir');
+      jest.spyOn(servico.teste.app.get(EventosService), 'registrar').mockRejectedValue(new Error('disco cheio'));
+
+      await servico.rodarEm(em(SABADO, '09:00:00'));
+      await servico.rodarEm(em(SABADO, '09:00:30'));
+
+      expect(conferir).toHaveBeenCalledTimes(1);
+      expect(textosDosAvisos()).toEqual([expect.stringMatching(/^09h00 — conferência de sábado 12\/12: /)]);
+    });
+
     it('uma tarefa que falha não impede as outras do mesmo instante', async () => {
       // A semanal às 23:00 de sexta e a conferência de 1 h antes da grade de sábado, que começa à meia-noite.
       const config = lerConfig({
