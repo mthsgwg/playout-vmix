@@ -14,6 +14,8 @@ export interface ConfigPlayout {
     inputs: InputsFixosConfig;
     /** Pasta local à máquina do vMix, só do playout: os snapshots do detector de sinal vão e são apagados aqui. */
     pastaSnapshots: string;
+    /** Onde o vMix grava; a conferência confere o espaço livre dela. `null` = não configurada, espaço não conferido. */
+    pastaGravacoes: string | null;
   };
   ntvGc: { url: string };
   /** `null` = os avisos vão só para o log. */
@@ -22,12 +24,41 @@ export interface ConfigPlayout {
   sinalDeVida: { url: string } | null;
   /** Sempre completo: `TEMPOS_PADRAO` com o que a configuração sobrescreveu. */
   tempos: Tempos;
+  servico: {
+    /** Porta em que o serviço ouve (0.0.0.0). */
+    porta: number;
+    /** Arquivo SQLite, relativo à pasta de onde o serviço roda; a pasta é criada na partida. */
+    banco: string;
+  };
+  midia: {
+    /** Executável do ffprobe (nome no PATH ou caminho inteiro): a duração dos vídeos vem dele. */
+    ffprobe: string;
+  };
+  conferencia: {
+    /** A conferência semanal da grade da semana seguinte. */
+    semanal: {
+      /** 0 (domingo) a 6 (sábado). */
+      diaSemana: number;
+      /** `HH:MM`, hora de Brasília. */
+      horario: string;
+    };
+    /** Abaixo disso de espaço livre na pasta de gravações, a conferência avisa. */
+    espacoMinimoGb: number;
+  };
 }
 
 export const VMIX_URL_PADRAO = 'http://127.0.0.1:8088';
 export const NTV_GC_URL_PADRAO = 'http://localhost:3100/api';
 /** Relativa à pasta de onde o ensaio roda. */
 export const PASTA_SNAPSHOTS_PADRAO = 'snapshots';
+export const PORTA_PADRAO = 3200;
+/** Relativo à pasta de onde o serviço roda. */
+export const BANCO_PADRAO = 'dados/playout.sqlite';
+export const FFPROBE_PADRAO = 'ffprobe';
+/** Sexta-feira. */
+export const DIA_DA_CONFERENCIA_PADRAO = 5;
+export const HORARIO_DA_CONFERENCIA_PADRAO = '18:00';
+export const ESPACO_MINIMO_GB_PADRAO = 50;
 
 const PAPEIS: Array<keyof InputsFixosConfig> = ['redeMinas', 'contingencia', 'telaSeguranca'];
 
@@ -40,13 +71,16 @@ const PAPEIS: Array<keyof InputsFixosConfig> = ['redeMinas', 'contingencia', 'te
  */
 export function lerConfig(json: unknown): ConfigPlayout {
   const raiz = objeto(json, '');
-  somenteCampos(raiz, '', ['vmix', 'ntvGc', 'telegram', 'sinalDeVida', 'tempos']);
+  somenteCampos(raiz, '', ['vmix', 'ntvGc', 'telegram', 'sinalDeVida', 'tempos', 'servico', 'midia', 'conferencia']);
   return {
     vmix: lerVmix(raiz.vmix),
     ntvGc: lerNtvGc(raiz.ntvGc),
     telegram: lerTelegram(raiz.telegram),
     sinalDeVida: lerSinalDeVida(raiz.sinalDeVida),
     tempos: lerTempos(raiz.tempos),
+    servico: lerServico(raiz.servico),
+    midia: lerMidia(raiz.midia),
+    conferencia: lerConferencia(raiz.conferencia),
   };
 }
 
@@ -71,8 +105,20 @@ function url(valor: unknown, caminho: string, padrao?: string): string {
   return endereco;
 }
 
+/** Texto não vazio; o que falta vale o padrão. */
+function textoOuPadrao(valor: unknown, caminho: string, padrao: string): string {
+  return valor === undefined ? padrao : texto(valor, caminho);
+}
+
+/** Número que passa em `serve`; o que falta vale o padrão. A mensagem diz o que se espera, nunca o que veio. */
+function numero(valor: unknown, caminho: string, padrao: number, serve: (n: number) => boolean, esperado: string): number {
+  if (valor === undefined) return padrao;
+  if (typeof valor !== 'number' || !serve(valor)) throw erroNoCampo(caminho, `deve ser ${esperado}`);
+  return valor;
+}
+
 function lerVmix(valor: unknown): ConfigPlayout['vmix'] {
-  const vmix = bloco(valor, 'vmix', ['url', 'inputs', 'pastaSnapshots']);
+  const vmix = bloco(valor, 'vmix', ['url', 'inputs', 'pastaSnapshots', 'pastaGravacoes']);
   const inputs = bloco(vmix.inputs, 'vmix.inputs', PAPEIS);
   return {
     url: url(vmix.url, 'vmix.url', VMIX_URL_PADRAO),
@@ -81,7 +127,9 @@ function lerVmix(valor: unknown): ConfigPlayout['vmix'] {
       contingencia: textoOuNumero(inputs.contingencia, 'vmix.inputs.contingencia'),
       telaSeguranca: textoOuNumero(inputs.telaSeguranca, 'vmix.inputs.telaSeguranca'),
     },
-    pastaSnapshots: vmix.pastaSnapshots === undefined ? PASTA_SNAPSHOTS_PADRAO : texto(vmix.pastaSnapshots, 'vmix.pastaSnapshots'),
+    pastaSnapshots: textoOuPadrao(vmix.pastaSnapshots, 'vmix.pastaSnapshots', PASTA_SNAPSHOTS_PADRAO),
+    pastaGravacoes:
+      vmix.pastaGravacoes === undefined || vmix.pastaGravacoes === null ? null : texto(vmix.pastaGravacoes, 'vmix.pastaGravacoes'),
   };
 }
 
@@ -114,4 +162,53 @@ function lerTempos(valor: unknown): Tempos {
     lidos[chave] = ms;
   }
   return lidos;
+}
+
+function lerServico(valor: unknown): ConfigPlayout['servico'] {
+  const servico = bloco(valor, 'servico', ['porta', 'banco']);
+  return {
+    porta: numero(
+      servico.porta,
+      'servico.porta',
+      PORTA_PADRAO,
+      (n) => Number.isInteger(n) && n >= 1 && n <= 65535,
+      'um número inteiro de 1 a 65535',
+    ),
+    banco: textoOuPadrao(servico.banco, 'servico.banco', BANCO_PADRAO),
+  };
+}
+
+function lerMidia(valor: unknown): ConfigPlayout['midia'] {
+  const midia = bloco(valor, 'midia', ['ffprobe']);
+  return { ffprobe: textoOuPadrao(midia.ffprobe, 'midia.ffprobe', FFPROBE_PADRAO) };
+}
+
+const HORARIO = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function lerConferencia(valor: unknown): ConfigPlayout['conferencia'] {
+  const conferencia = bloco(valor, 'conferencia', ['semanal', 'espacoMinimoGb']);
+  const semanal = bloco(conferencia.semanal, 'conferencia.semanal', ['diaSemana', 'horario']);
+  const horario = semanal.horario === undefined ? HORARIO_DA_CONFERENCIA_PADRAO : semanal.horario;
+  if (typeof horario !== 'string' || !HORARIO.test(horario)) {
+    throw erroNoCampo('conferencia.semanal.horario', 'deve ser um horário HH:MM, de 00:00 a 23:59 (por exemplo "18:00")');
+  }
+  return {
+    semanal: {
+      diaSemana: numero(
+        semanal.diaSemana,
+        'conferencia.semanal.diaSemana',
+        DIA_DA_CONFERENCIA_PADRAO,
+        (n) => Number.isInteger(n) && n >= 0 && n <= 6,
+        'um número inteiro de 0 (domingo) a 6 (sábado)',
+      ),
+      horario,
+    },
+    espacoMinimoGb: numero(
+      conferencia.espacoMinimoGb,
+      'conferencia.espacoMinimoGb',
+      ESPACO_MINIMO_GB_PADRAO,
+      (n) => Number.isFinite(n) && n >= 0,
+      'um número de gigabytes, zero ou mais',
+    ),
+  };
 }

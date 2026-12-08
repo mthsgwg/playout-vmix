@@ -1,0 +1,4 @@
+import { Evento } from './evento.entity';
+
+/** As entidades do banco. Cada tarefa acrescenta a sua aqui (`TypeOrmModule.forRoot` e `forFeature` leem esta lista). */
+export const ENTIDADES = [Evento];

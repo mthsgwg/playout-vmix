@@ -19,11 +19,47 @@ function ler(alterar: (config: Record<string, any>) => void = () => undefined): 
 describe('lerConfig', () => {
   it('só com os inputs fixos: URLs padrão, sem Telegram, sem sinal de vida, tempos padrão', () => {
     expect(lerConfig(minima())).toEqual({
-      vmix: { url: 'http://127.0.0.1:8088', inputs: INPUTS, pastaSnapshots: 'snapshots' },
+      vmix: { url: 'http://127.0.0.1:8088', inputs: INPUTS, pastaSnapshots: 'snapshots', pastaGravacoes: null },
       ntvGc: { url: 'http://localhost:3100/api' },
       telegram: null,
       sinalDeVida: null,
       tempos: TEMPOS_PADRAO,
+      servico: { porta: 3200, banco: 'dados/playout.sqlite' },
+      midia: { ffprobe: 'ffprobe' },
+      conferencia: { semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 },
+    });
+  });
+
+  it('campos novos têm padrão', () => {
+    const config = lerConfig(minima());
+    expect(config.servico).toEqual({ porta: 3200, banco: 'dados/playout.sqlite' });
+    expect(config.midia).toEqual({ ffprobe: 'ffprobe' });
+    expect(config.vmix.pastaGravacoes).toBeNull();
+    expect(config.conferencia).toEqual({ semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 });
+  });
+
+  it('campos novos escritos valem; pastaGravacoes null vale "não configurada"', () => {
+    const config = ler((c) => {
+      c.vmix.pastaGravacoes = 'D:\\gravacoes';
+      c.servico = { porta: 8080, banco: 'D:\\playout\\banco.sqlite' };
+      c.midia = { ffprobe: 'C:\\ffmpeg\\ffprobe.exe' };
+      c.conferencia = { semanal: { diaSemana: 0, horario: '09:30' }, espacoMinimoGb: 0 };
+    });
+    expect(config.vmix.pastaGravacoes).toBe('D:\\gravacoes');
+    expect(config.servico).toEqual({ porta: 8080, banco: 'D:\\playout\\banco.sqlite' });
+    expect(config.midia).toEqual({ ffprobe: 'C:\\ffmpeg\\ffprobe.exe' });
+    expect(config.conferencia).toEqual({ semanal: { diaSemana: 0, horario: '09:30' }, espacoMinimoGb: 0 });
+    expect(ler((c) => (c.vmix.pastaGravacoes = null)).vmix.pastaGravacoes).toBeNull();
+  });
+
+  it('conferência com só parte dos campos: o resto fica com o padrão', () => {
+    expect(ler((c) => (c.conferencia = { espacoMinimoGb: 10 })).conferencia).toEqual({
+      semanal: { diaSemana: 5, horario: '18:00' },
+      espacoMinimoGb: 10,
+    });
+    expect(ler((c) => (c.conferencia = { semanal: { horario: '07:05' } })).conferencia).toEqual({
+      semanal: { diaSemana: 5, horario: '07:05' },
+      espacoMinimoGb: 50,
     });
   });
 
@@ -35,7 +71,12 @@ describe('lerConfig', () => {
       sinalDeVida: { url: 'https://monitor.exemplo/ping' },
       tempos: {},
     });
-    expect(config.vmix).toEqual({ url: 'http://10.0.0.5:8088', inputs: INPUTS, pastaSnapshots: 'C:\\playout\\snapshots' });
+    expect(config.vmix).toEqual({
+      url: 'http://10.0.0.5:8088',
+      inputs: INPUTS,
+      pastaSnapshots: 'C:\\playout\\snapshots',
+      pastaGravacoes: null,
+    });
     expect(config.ntvGc).toEqual({ url: 'http://localhost:3200/api' });
     expect(config.telegram).toEqual({ token: '123:abc', chatId: '-100123' });
     expect(config.sinalDeVida).toEqual({ url: 'https://monitor.exemplo/ping' });
@@ -99,9 +140,53 @@ describe('lerConfig', () => {
       ['tempos que não é objeto', 'tempos', (c: any) => (c.tempos = [])],
       ['campo desconhecido na raiz', 'telgram', (c: any) => (c.telgram = null)],
       ['campo desconhecido em vmix', 'vmix.pastaSnapshot', (c: any) => (c.vmix.pastaSnapshot = 'x')],
+      ['pasta de gravações vazia', 'vmix.pastaGravacoes', (c: any) => (c.vmix.pastaGravacoes = ' ')],
+      ['pasta de gravações que não é texto', 'vmix.pastaGravacoes', (c: any) => (c.vmix.pastaGravacoes = 5)],
+      ['servico que não é objeto', 'servico', (c: any) => (c.servico = 3200)],
+      ['campo desconhecido em servico', 'servico.port', (c: any) => (c.servico = { port: 1 })],
+      ['banco vazio', 'servico.banco', (c: any) => (c.servico = { banco: '' })],
+      ['porta com texto', 'servico.porta', (c: any) => (c.servico = { porta: '3200' })],
+      ['porta zero', 'servico.porta', (c: any) => (c.servico = { porta: 0 })],
+      ['porta acima de 65535', 'servico.porta', (c: any) => (c.servico = { porta: 65536 })],
+      ['porta fracionária', 'servico.porta', (c: any) => (c.servico = { porta: 3200.5 })],
+      ['campo desconhecido em midia', 'midia.ffprob', (c: any) => (c.midia = { ffprob: 'x' })],
+      ['ffprobe vazio', 'midia.ffprobe', (c: any) => (c.midia = { ffprobe: '' })],
+      ['campo desconhecido em conferencia', 'conferencia.mensal', (c: any) => (c.conferencia = { mensal: {} })],
+      ['semanal que não é objeto', 'conferencia.semanal', (c: any) => (c.conferencia = { semanal: '18:00' })],
+      ['campo desconhecido em semanal', 'conferencia.semanal.dia', (c: any) => (c.conferencia = { semanal: { dia: 5 } })],
+      ['diaSemana negativo', 'conferencia.semanal.diaSemana', (c: any) => (c.conferencia = { semanal: { diaSemana: -1 } })],
+      ['diaSemana fracionário', 'conferencia.semanal.diaSemana', (c: any) => (c.conferencia = { semanal: { diaSemana: 1.5 } })],
+      ['diaSemana em texto', 'conferencia.semanal.diaSemana', (c: any) => (c.conferencia = { semanal: { diaSemana: 'sexta' } })],
+      ['horário sem os dois pontos', 'conferencia.semanal.horario', (c: any) => (c.conferencia = { semanal: { horario: '18h' } })],
+      ['horário com uma casa na hora', 'conferencia.semanal.horario', (c: any) => (c.conferencia = { semanal: { horario: '9:00' } })],
+      ['horário 25:00', 'conferencia.semanal.horario', (c: any) => (c.conferencia = { semanal: { horario: '25:00' } })],
+      ['horário com minuto 60', 'conferencia.semanal.horario', (c: any) => (c.conferencia = { semanal: { horario: '18:60' } })],
+      ['horário em número', 'conferencia.semanal.horario', (c: any) => (c.conferencia = { semanal: { horario: 1800 } })],
+      ['espaço mínimo negativo', 'conferencia.espacoMinimoGb', (c: any) => (c.conferencia = { espacoMinimoGb: -1 })],
+      ['espaço mínimo em texto', 'conferencia.espacoMinimoGb', (c: any) => (c.conferencia = { espacoMinimoGb: '50' })],
     ])('%s', (_nome, caminho, alterar) => {
       expect(() => ler(alterar)).toThrow(Error);
       expect(() => ler(alterar)).toThrow(caminho);
+    });
+
+    it('conferencia.semanal.diaSemana 7: erro com o caminho', () => {
+      const alterar = (c: any): void => {
+        c.conferencia = { semanal: { diaSemana: 7 } };
+      };
+      expect(() => ler(alterar)).toThrow(Error);
+      expect(() => ler(alterar)).toThrow('conferencia.semanal.diaSemana');
+      expect(() => ler(alterar)).toThrow('0 (domingo) a 6');
+    });
+
+    it('servico.porta inválida: erro', () => {
+      for (const porta of [0, -1, 65536, 3200.5, '3200', null]) {
+        const alterar = (c: any): void => {
+          c.servico = { porta };
+        };
+        expect(() => ler(alterar)).toThrow('servico.porta');
+      }
+      expect(ler((c) => (c.servico = { porta: 65535 })).servico.porta).toBe(65535);
+      expect(ler((c) => (c.servico = { porta: 1 })).servico.porta).toBe(1);
     });
 
     it('a raiz que não é objeto', () => {
@@ -141,5 +226,14 @@ describe('exemplos/playout.config.json', () => {
     expect((exemplo as Record<string, unknown>).telegram).toBeNull();
     expect((exemplo as Record<string, unknown>).sinalDeVida).toBeNull();
     expect(config.vmix.inputs).toEqual(INPUTS);
+  });
+
+  it('traz os campos do serviço com os valores padrão, menos a pasta de gravações (que depende da máquina)', () => {
+    const config = lerConfig(exemplo);
+    const padrao = lerConfig(minima());
+    expect(config.servico).toEqual(padrao.servico);
+    expect(config.midia).toEqual(padrao.midia);
+    expect(config.conferencia).toEqual(padrao.conferencia);
+    expect(config.vmix.pastaGravacoes).toBe('C:\\playout\\gravacoes');
   });
 });

@@ -1,0 +1,72 @@
+import { DynamicModule, INestApplication, Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { registradorConsole } from '../adaptadores/registrador';
+import { ConfigPlayout } from '../runtime/config';
+import { ENTIDADES } from './banco';
+import { CONFIG, criarDependencias, DEPENDENCIAS, DependenciasServico } from './dependencias';
+import { FiltroDeErros } from './erros';
+import { EventosService } from './eventos.service';
+import { SaudeController } from './saude.controller';
+
+export interface OpcoesApp {
+  config: ConfigPlayout;
+  /** O arquivo SQLite (`':memory:'` nos testes). */
+  banco: string;
+  /** Troca as dependências reais, uma a uma (os testes). */
+  dependencias?: Partial<DependenciasServico>;
+  /** Liga o runtime e a agenda; padrão `true`. As tarefas seguintes os acrescentam: por ora, não faz nada. */
+  lacos?: boolean;
+}
+
+// Onde as tarefas seguintes registram o que criam: a entidade em `ENTIDADES` (banco.ts), o resto nestas duas listas.
+const CONTROLADORES = [SaudeController];
+const SERVICOS = [EventosService];
+
+@Module({})
+export class AppModule {
+  static registrar(opcoes: OpcoesApp, dependencias: DependenciasServico): DynamicModule {
+    return {
+      module: AppModule,
+      imports: [
+        TypeOrmModule.forRoot({
+          type: 'better-sqlite3',
+          database: opcoes.banco,
+          synchronize: true,
+          entities: ENTIDADES,
+          // Banco local: se não abre, a partida falha na hora em vez de tentar de novo por 30 s.
+          retryAttempts: 1,
+        }),
+        TypeOrmModule.forFeature(ENTIDADES),
+      ],
+      controllers: CONTROLADORES,
+      providers: [
+        { provide: DEPENDENCIAS, useValue: dependencias },
+        { provide: CONFIG, useValue: opcoes.config },
+        ...SERVICOS,
+      ],
+    };
+  }
+}
+
+/** Token, chatId e URL do sinal de vida: o que nenhum log do serviço pode repetir. */
+function segredosDe(config: ConfigPlayout): string[] {
+  return [config.telegram?.token, config.telegram?.chatId, config.sinalDeVida?.url].filter((s): s is string => !!s);
+}
+
+/**
+ * Monta o serviço e o deixa iniciado (`init`), sem ouvir porta: quem chama faz o `listen` (`main.ts`) ou usa
+ * `getHttpServer()` (os testes). Prefixo `/api`; todo erro sai como `{ statusCode, message: string[] }`.
+ */
+export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
+  const log = opcoes.dependencias?.log ?? registradorConsole;
+  const dependencias: DependenciasServico = { ...criarDependencias(opcoes.config, log), ...opcoes.dependencias };
+
+  // Sem o logger do Nest: o serviço escreve pelo `Registrador`, e na partida que falha quem chamou conta o motivo.
+  // `abortOnError: false`: sem ele o Nest dá `process.abort()` em vez de rejeitar a promessa.
+  const app = await NestFactory.create(AppModule.registrar(opcoes, dependencias), { logger: false, abortOnError: false });
+  app.setGlobalPrefix('api');
+  app.useGlobalFilters(new FiltroDeErros(dependencias.log, segredosDe(opcoes.config)));
+  await app.init();
+  return app;
+}

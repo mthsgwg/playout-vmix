@@ -1,0 +1,106 @@
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/common';
+import { escreverNoLog, Registrador } from '../adaptadores/registrador';
+
+/**
+ * O corpo de todo erro do serviço: `{ statusCode, message: string[] }`, com as linhas em português.
+ * Use `falhar` para recusar um pedido; o `FiltroDeErros` cuida do resto (rota que não existe, JSON torto, bug).
+ */
+export class FalhaDoServico extends HttpException {
+  constructor(status: number, linhas: string[]) {
+    super({ statusCode: status, message: linhas }, status);
+  }
+}
+
+/** Recusa o pedido com `status` e as linhas que a tela vai mostrar ao operador. */
+export function falhar(status: 400 | 404 | 409 | 422, linhas: string | string[]): never {
+  throw new FalhaDoServico(status, Array.isArray(linhas) ? linhas : [linhas]);
+}
+
+const ERRO_INTERNO = 'erro interno do serviço';
+
+/** O que o Nest e o Express dizem em inglês, trocado por um texto em português que não repete o que o cliente mandou. */
+const TEXTO_POR_STATUS: Record<number, string> = {
+  400: 'requisição inválida (confira se o corpo é um JSON válido)',
+  404: 'rota não encontrada',
+  405: 'método não permitido',
+  413: 'corpo da requisição grande demais',
+  415: 'tipo de conteúdo não aceito',
+};
+const TEXTO_PADRAO = 'requisição não atendida';
+
+/** Só o que o filtro usa do `Response` e do `Request` do Express (o serviço não depende dos tipos dele). */
+interface RespostaHttp {
+  status(codigo: number): RespostaHttp;
+  json(corpo: unknown): void;
+}
+interface RequisicaoHttp {
+  method?: string;
+  originalUrl?: string;
+  url?: string;
+}
+
+/** O status 4xx de um erro que o cliente causou e que não é nosso: o de uma `HttpException` ou o do body-parser. */
+function statusDoCliente(erro: unknown): number | null {
+  if (erro instanceof HttpException) {
+    const status = erro.getStatus();
+    return status >= 400 && status < 500 ? status : null;
+  }
+  if (typeof erro === 'object' && erro !== null) {
+    // Erros do body-parser (JSON grande demais, charset errado): seguem a convenção do `http-errors`.
+    const { status, statusCode, expose } = erro as { status?: unknown; statusCode?: unknown; expose?: unknown };
+    const codigo = status ?? statusCode;
+    if (expose === true && typeof codigo === 'number' && codigo >= 400 && codigo < 500) return codigo;
+  }
+  return null;
+}
+
+/**
+ * Filtro global: **toda** resposta de erro sai como `{ statusCode, message: string[] }`.
+ *
+ * - `falhar(...)`: como foi escrito.
+ * - Erro do cliente que não é nosso (404 de rota, JSON torto, corpo grande): texto padrão em português.
+ * - Qualquer outra coisa: 500 `erro interno do serviço`, sem detalhe na resposta. A linha no log leva o método, o
+ *   caminho (sem a query) e a mensagem do erro, sem a pilha, e com `segredos` (token, URL do sinal de vida...)
+ *   trocados por `***`.
+ */
+@Catch()
+export class FiltroDeErros implements ExceptionFilter {
+  /** Do maior para o menor: um segredo que contém outro (a URL com o token) sai inteiro. */
+  private readonly segredos: string[];
+
+  constructor(
+    private readonly log: Registrador,
+    segredos: readonly string[] = [],
+  ) {
+    this.segredos = segredos.filter((s) => s !== '').sort((a, b) => b.length - a.length);
+  }
+
+  catch(erro: unknown, host: ArgumentsHost): void {
+    const http = host.switchToHttp();
+    const resposta = http.getResponse<RespostaHttp>();
+
+    if (erro instanceof FalhaDoServico) {
+      resposta.status(erro.getStatus()).json(erro.getResponse());
+      return;
+    }
+    const status = statusDoCliente(erro);
+    if (status !== null) {
+      resposta.status(status).json({ statusCode: status, message: [TEXTO_POR_STATUS[status] ?? TEXTO_PADRAO] });
+      return;
+    }
+
+    const requisicao = http.getRequest<RequisicaoHttp>();
+    const caminho = (requisicao.originalUrl ?? requisicao.url ?? '').split('?')[0];
+    escreverNoLog(this.log, 'erro', `Erro interno em ${requisicao.method ?? '?'} ${caminho}: ${this.descrever(erro)}`);
+    resposta.status(500).json({ statusCode: 500, message: [ERRO_INTERNO] });
+  }
+
+  private descrever(erro: unknown): string {
+    if (!(erro instanceof Error)) return 'lançaram algo que não é um Error';
+    return this.ocultar(`${erro.name}: ${erro.message}`);
+  }
+
+  private ocultar(texto: string): string {
+    return this.segredos.reduce((resto, segredo) => resto.split(segredo).join('***'), texto);
+  }
+}

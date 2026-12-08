@@ -3,3 +3,4 @@ dist/
 coverage/
 api/playout.config.json
 api/*.config.local.json
+api/dados/

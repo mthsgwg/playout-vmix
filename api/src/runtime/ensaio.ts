@@ -335,7 +335,7 @@ function resumirPartida(
  * Lê um arquivo JSON. O erro de sintaxe do `JSON.parse` pode trazer um pedaço do texto (e a configuração tem o token
  * do Telegram): só a linha e a coluna vão para a mensagem.
  */
-async function lerJson(arquivo: string, rotulo: string): Promise<unknown> {
+export async function lerJson(arquivo: string, rotulo: string): Promise<unknown> {
   let conteudo: string;
   try {
     conteudo = await readFile(arquivo, 'utf8');

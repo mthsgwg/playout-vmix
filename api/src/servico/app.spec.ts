@@ -1,0 +1,173 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { registradorMudo } from '../adaptadores/registrador';
+import { lerConfig } from '../runtime/config';
+import { criarApp } from './app';
+import { DEPENDENCIAS, DependenciasServico } from './dependencias';
+import { EventosService } from './eventos.service';
+import { AppDeTeste, criarAppDeTeste } from './testes/app-de-teste';
+
+const VERSAO = (JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8')) as { version: string }).version;
+
+const TOKEN = '123456:TOKEN-SECRETO';
+const CHAT_ID = '-1009876543210';
+const URL_SINAL = 'https://monitor.exemplo/ping/CHAVE-SECRETA';
+
+describe('serviço', () => {
+  let teste: AppDeTeste | undefined;
+
+  afterEach(async () => {
+    await teste?.fechar();
+    teste = undefined;
+  });
+
+  it('GET /api/saude responde ok', async () => {
+    teste = await criarAppDeTeste();
+    const res = await teste.http.get('/api/saude');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true, versao: VERSAO });
+  });
+
+  it('só atende sob o prefixo /api', async () => {
+    teste = await criarAppDeTeste();
+    expect((await teste.http.get('/saude')).status).toBe(404);
+  });
+
+  describe('GET /api/configuracao', () => {
+    it('sem token nem URL do sinal de vida', async () => {
+      const config = lerConfig({
+        vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
+        telegram: { token: TOKEN, chatId: CHAT_ID },
+        sinalDeVida: { url: URL_SINAL },
+      });
+      teste = await criarAppDeTeste({ config });
+      const res = await teste.http.get('/api/configuracao');
+      expect(res.status).toBe(200);
+      for (const segredo of [TOKEN, CHAT_ID, URL_SINAL, 'TOKEN-SECRETO', 'CHAVE-SECRETA']) {
+        expect(res.text).not.toContain(segredo);
+      }
+      expect(res.body).toEqual({ ...config, telegram: { configurado: true }, sinalDeVida: { configurado: true } });
+    });
+
+    it('sem Telegram e sem sinal de vida: configurado false, e o resto como está', async () => {
+      teste = await criarAppDeTeste();
+      const res = await teste.http.get('/api/configuracao');
+      expect(res.status).toBe(200);
+      expect(res.body.telegram).toEqual({ configurado: false });
+      expect(res.body.sinalDeVida).toEqual({ configurado: false });
+      expect(res.body.servico).toEqual({ porta: 3200, banco: 'dados/playout.sqlite' });
+      expect(res.body.vmix.inputs).toEqual({ redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' });
+      expect(res.body.conferencia).toEqual({ semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 });
+    });
+  });
+
+  describe('erros respondem { statusCode, message: string[] }', () => {
+    it('rota que não existe: 404', async () => {
+      teste = await criarAppDeTeste();
+      const res = await teste.http.get('/api/nao-existe');
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ statusCode: 404, message: ['rota não encontrada'] });
+    });
+
+    it('corpo com JSON malformado: 400', async () => {
+      teste = await criarAppDeTeste();
+      const res = await teste.http.post('/api/saude').set('Content-Type', 'application/json').send('{ "a": ');
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        statusCode: 400,
+        message: ['requisição inválida (confira se o corpo é um JSON válido)'],
+      });
+    });
+
+    it('corpo grande demais: 413', async () => {
+      teste = await criarAppDeTeste();
+      const res = await teste.http.post('/api/saude').send({ texto: 'x'.repeat(200_000) });
+      expect(res.status).toBe(413);
+      expect(res.body).toEqual({ statusCode: 413, message: ['corpo da requisição grande demais'] });
+    });
+  });
+
+  describe('eventos', () => {
+    it('registrar e ler em ordem', async () => {
+      teste = await criarAppDeTeste();
+      const eventos = teste.app.get(EventosService);
+      await eventos.registrar({ data: '2026-12-12', em: 3000, tipo: 'manual', texto: 'terceiro' });
+      await eventos.registrar({ data: '2026-12-12', em: 1000, tipo: 'aviso', chave: 'item-1:falhou', texto: 'primeiro' });
+      await eventos.registrar({ data: '2026-12-13', em: 500, tipo: 'armar', texto: 'outro dia' });
+      await eventos.registrar({ data: '2026-12-12', em: 2000, tipo: 'edicao', texto: 'segundo, inserido antes' });
+      await eventos.registrar({ data: '2026-12-12', em: 2000, tipo: 'retomar', texto: 'segundo, inserido depois' });
+
+      const doDia = await eventos.daData('2026-12-12');
+      expect(doDia.map((e) => e.texto)).toEqual([
+        'primeiro',
+        'segundo, inserido antes',
+        'segundo, inserido depois',
+        'terceiro',
+      ]);
+      expect(doDia[0]).toEqual({
+        id: expect.any(Number),
+        data: '2026-12-12',
+        em: 1000,
+        tipo: 'aviso',
+        chave: 'item-1:falhou',
+        texto: 'primeiro',
+      });
+      expect((await eventos.daData('2026-12-13')).map((e) => e.texto)).toEqual(['outro dia']);
+      expect(await eventos.daData('2026-12-14')).toEqual([]);
+    });
+
+    it('"em" volta como número (epoch ms em integer), sem chave volta null', async () => {
+      teste = await criarAppDeTeste();
+      const eventos = teste.app.get(EventosService);
+      const em = Date.parse('2026-12-12T14:30:00-03:00');
+      await eventos.registrar({ data: '2026-12-12', em, tipo: 'agenda', texto: 'conferência semanal' });
+      const [evento] = await eventos.daData('2026-12-12');
+      expect(typeof evento.em).toBe('number');
+      expect(evento.em).toBe(em);
+      expect(evento.chave).toBeNull();
+    });
+
+    it('existeChave', async () => {
+      teste = await criarAppDeTeste();
+      const eventos = teste.app.get(EventosService);
+      expect(await eventos.existeChave('conferencia:2026-12-11')).toBe(false);
+      const chave = 'conferencia:2026-12-11';
+      await eventos.registrar({ data: '2026-12-11', em: 1, tipo: 'conferencia', chave, texto: 'ok' });
+      await eventos.registrar({ data: '2026-12-11', em: 2, tipo: 'manual', texto: 'sem chave' });
+      expect(await eventos.existeChave(chave)).toBe(true);
+      expect(await eventos.existeChave('conferencia:2026-12-12')).toBe(false);
+    });
+  });
+
+  describe('criarApp', () => {
+    it('devolve o app iniciado, sem ouvir porta', async () => {
+      teste = await criarAppDeTeste();
+      expect(teste.app.getHttpServer().listening).toBe(false);
+    });
+
+    it('banco que não abre: a promessa falha na hora, sem tentar de novo por segundos', async () => {
+      const config = lerConfig({ vmix: { inputs: { redeMinas: '2', contingencia: 'C', telaSeguranca: 'T' } } });
+      const inicio = Date.now();
+      // Uma pasta no lugar do arquivo: o SQLite não abre.
+      const abrir = criarApp({ config, banco: __dirname, lacos: false, dependencias: { log: registradorMudo } });
+      await expect(abrir).rejects.toThrow();
+      expect(Date.now() - inicio).toBeLessThan(2000);
+    });
+
+    it('dependências trocadas valem: o relógio e o log do teste', async () => {
+      const linhas: string[] = [];
+      teste = await criarAppDeTeste({
+        agora: '2026-12-10T12:00:00-03:00',
+        dependencias: { log: { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) } },
+      });
+      const dependencias = teste.app.get<DependenciasServico>(DEPENDENCIAS);
+      expect(dependencias.relogio()).toBe(Date.parse('2026-12-10T12:00:00-03:00'));
+      teste.relogio.avancar(90_000);
+      expect(dependencias.relogio()).toBe(Date.parse('2026-12-10T12:01:30-03:00'));
+      expect(teste.relogio.agora).toBe(Date.parse('2026-12-10T12:01:30-03:00'));
+      expect(new Date(teste.relogio.agora).getUTCDay()).toBe(4); // uma quinta
+      dependencias.log.info('um aviso');
+      expect(linhas).toEqual(['um aviso']);
+    });
+  });
+});
