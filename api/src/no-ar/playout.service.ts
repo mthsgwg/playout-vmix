@@ -96,6 +96,37 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   }
 
   /**
+   * Troca a grade armada da data que o runtime usa (`null`: desarmada), num passo só e síncrono: nenhum ciclo do
+   * runtime se intercala entre a decisão "está no ar?" e a troca, e um motor que nasça depois daqui nasce da grade
+   * nova. Quem muda a grade armada chama isto antes de gravar no banco, e `desfazer` se a gravação não acontece.
+   * - No ar: a edição vai ao motor (`trocarGrade`, que pode recusar); desarmar é 409.
+   * - Fora do ar: a memória do runtime passa a ter a grade nova, com os fatos e avisos que a data já tinha; ou nenhuma.
+   */
+  aplicar(data: string, grade: GradeDoDia | null, agora: Instante): void {
+    if (this.runtime.dataEmAndamento === data) {
+      if (grade === null) falhar(409, 'a grade está no ar; use Assumir manual');
+      this.trocarGrade(grade, agora);
+      return;
+    }
+    this.gradesNoAr.definir(data, grade, grade === null ? VAZIAS : (this.gradesNoAr.sementes(data) ?? VAZIAS));
+  }
+
+  /**
+   * Desfaz um `aplicar` que não chegou ao banco: a memória do runtime volta ao que o banco tem (`recarregar`). O motor
+   * da data que já está no ar fica com o que recebeu (o `recarregar` não mexe nele), e o log diz isso.
+   */
+  async desfazer(data: string): Promise<void> {
+    await this.recarregar(data);
+    if (this.runtime.dataEmAndamento !== data) return;
+    escreverNoLog(
+      this.dependencias.log,
+      'erro',
+      `Grade de ${data}: a mudança não foi gravada no banco, mas a grade em andamento já está com ela (até o serviço ` +
+        'reiniciar)',
+    );
+  }
+
+  /**
    * Os fatos da data, os mais novos que há: os do motor, se a grade dela está em andamento; senão, os da memória do
    * runtime (que podem estar à frente do banco, com gravações na fila). Data que o serviço não conhece: nenhum.
    */

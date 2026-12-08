@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, UpdateResult } from 'typeorm';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
 import {
   conferirEdicao,
@@ -61,10 +61,19 @@ function congeladoQueServe(novo: ItemModelo, guardados: ReadonlyMap<string, Item
 /**
  * A grade armada: armar (congelar episódios, durações e o input das lives), desarmar e editar, inclusive a que está no
  * ar, dentro das regras de edição do motor. Cada mudança vai ao banco num comando condicionado ao estado lido (armada
- * ou não), grava um evento e avisa o runtime (`PlayoutService.recarregar`).
+ * ou não) e grava um evento. As mudanças de uma data vão uma de cada vez.
+ *
+ * O runtime fica sempre do lado seguro do banco. Armar grava antes e só então põe a grade no runtime
+ * (`recarregar`): enquanto não está lá, nenhum motor nasce dela. Desarmar e editar fazem o contrário: trocam a grade
+ * do runtime primeiro (`PlayoutService.aplicar`, síncrono com a decisão "está no ar?") e gravam depois; se a gravação
+ * não acontece, o runtime volta ao banco (`desfazer`). Assim um motor que nasça no meio de um desarmar nunca nasce da
+ * grade desarmada, e um que nasça no meio de uma edição nasce da grade editada.
  */
 @Injectable()
 export class ArmadaService {
+  /** Por data, o fim da última mudança na fila (nunca rejeita). */
+  private readonly filas = new Map<string, Promise<void>>();
+
   constructor(
     @InjectRepository(GradeEntidade) private readonly repositorio: Repository<GradeEntidade>,
     @Inject(DEPENDENCIAS) private readonly dependencias: DependenciasServico,
@@ -79,7 +88,33 @@ export class ArmadaService {
    * falharam); grade que o motor não aceita 400. Devolve a grade e os conflitos do plano, em texto (avisam, não
    * recusam).
    */
-  async armar(data: string): Promise<{ grade: GradeSalva; conflitos: string[] }> {
+  armar(data: string): Promise<{ grade: GradeSalva; conflitos: string[] }> {
+    return this.umaPorVez(data, () => this.armarJa(data));
+  }
+
+  /** Volta a grade a rascunho, sem nada congelado. Não armada 409; no ar 409 (lá o caminho é "Assumir manual"). */
+  desarmar(data: string): Promise<GradeSalva> {
+    return this.umaPorVez(data, () => this.desarmarJa(data));
+  }
+
+  /**
+   * O PUT da grade armada, com os itens já conferidos (`problemasDosItens`). O item com o mesmo id e os mesmos campos
+   * do guardado fica com o congelado dele, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora.
+   * Desarmada antes da vez desta edição: 409.
+   */
+  editar(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[]): Promise<GradeSalva> {
+    return this.umaPorVez(data, () => this.editarJa(data, itens, gravacoes));
+  }
+
+  /**
+   * Escolhe de novo o episódio das origens `pasta` do item (a do gravado, a reserva da live) e segue o caminho da
+   * edição. Não armada 409; item que não existe 404; item sem pasta 400.
+   */
+  reescolher(data: string, itemId: string): Promise<GradeSalva> {
+    return this.umaPorVez(data, () => this.reescolherJa(data, itemId));
+  }
+
+  private async armarJa(data: string): Promise<{ grade: GradeSalva; conflitos: string[] }> {
     const linha = await this.linhaDaData(data);
     if (linha.armada) falhar(409, JA_ARMADA);
     if (linha.itens.length === 0) falhar(400, 'a grade não tem itens para armar');
@@ -107,29 +142,25 @@ export class ArmadaService {
     return { grade, conflitos: textos };
   }
 
-  /** Volta a grade a rascunho, sem nada congelado. Não armada 409; no ar 409 (lá o caminho é "Assumir manual"). */
-  async desarmar(data: string): Promise<GradeSalva> {
+  private async desarmarJa(data: string): Promise<GradeSalva> {
     const linha = await this.linhaDaData(data);
     if (!linha.armada) falhar(409, naoArmada(data));
-    if (this.playout.dataEmAndamento === data) falhar(409, 'a grade está no ar; use Assumir manual');
 
     const agora = this.agora();
     const itens = linha.itens.map((item) => ({ ...item, congelado: null }));
-    const { affected } = await this.repositorio.update(
-      { data, armada: true },
-      { armada: false, armadaEm: null, itens, atualizadoEm: agora },
+    // Sai do runtime antes de gravar (no ar, 409): daqui em diante nenhum motor nasce dela.
+    this.playout.aplicar(data, null, agora);
+    await this.gravarDepoisDeAplicar(data, () =>
+      this.repositorio.update({ data, armada: true }, { armada: false, armadaEm: null, itens, atualizadoEm: agora }),
     );
-    if (affected === 0) await this.recusarNaoArmada(data);
     await this.registrar(data, agora, 'desarmar', `grade de ${textoDaData(data)} desarmada`);
     await this.playout.recarregar(data);
     return { data, armada: false, armadaEm: null, itens, gravacoes: linha.gravacoes };
   }
 
-  /**
-   * O PUT da grade armada, com os itens já conferidos (`problemasDosItens`). O item com o mesmo id e os mesmos campos
-   * do guardado fica com o congelado dele, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora.
-   */
-  async editar(atual: GradeSalva, itens: ItemModelo[], gravacoes: GravacaoModelo[]): Promise<GradeSalva> {
+  private async editarJa(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[]): Promise<GradeSalva> {
+    const atual = doBanco(await this.linhaDaData(data));
+    if (!atual.armada) falhar(409, naoArmada(data));
     const guardados = new Map(atual.itens.map((item) => [item.id, item]));
     const lerOVmix = itens.some((item) => item.tipo === 'live' && congeladoQueServe(item, guardados) === null);
     const estado = lerOVmix ? await this.lerVmix() : null;
@@ -140,11 +171,7 @@ export class ArmadaService {
     return this.aplicarEdicao(atual, { ...atual, itens: novos, gravacoes });
   }
 
-  /**
-   * Escolhe de novo o episódio das origens `pasta` do item (a do gravado, a reserva da live) e segue o caminho da
-   * edição. Não armada 409; item que não existe 404; item sem pasta 400.
-   */
-  async reescolher(data: string, itemId: string): Promise<GradeSalva> {
+  private async reescolherJa(data: string, itemId: string): Promise<GradeSalva> {
     const atual = doBanco(await this.linhaDaData(data));
     if (!atual.armada) falhar(409, naoArmada(data));
     const alvo = atual.itens.find((item) => item.id === itemId);
@@ -157,8 +184,8 @@ export class ArmadaService {
 
   /**
    * O caminho comum da edição da grade armada, com tudo congelado: `validarGrade` (400); `conferirEdicao` com os fatos
-   * mais novos da data (409); a troca no motor em andamento (`EdicaoRecusada` 409; outro erro é 500, e nada é salvo);
-   * e então salva, grava o evento `edicao` e avisa o runtime.
+   * mais novos da data (409); a troca no runtime (`aplicar`: no motor em andamento, ou na memória; `EdicaoRecusada`
+   * 409, outro erro 500, e nada é salvo); e então grava, registra o evento `edicao` e recarrega o runtime do banco.
    */
   private async aplicarEdicao(atual: GradeSalva, nova: GradeSalva): Promise<GradeSalva> {
     const { data } = nova;
@@ -172,23 +199,59 @@ export class ArmadaService {
     const agora = this.agora();
     const problemas = conferirEdicao(gradeAntiga, gradeNova, this.playout.fatosDe(data), this.config.tempos, agora);
     if (problemas.length > 0) recusar(problemas);
-    if (this.playout.dataEmAndamento === data) {
-      try {
-        this.playout.trocarGrade(gradeNova, agora);
-      } catch (erro) {
-        if (erro instanceof EdicaoRecusada) recusar(erro.problemas);
-        throw erro;
-      }
+    try {
+      this.playout.aplicar(data, gradeNova, agora);
+    } catch (erro) {
+      if (erro instanceof EdicaoRecusada) recusar(erro.problemas);
+      throw erro;
     }
 
-    const { affected } = await this.repositorio.update(
-      { data, armada: true },
-      { itens: nova.itens, gravacoes: nova.gravacoes, atualizadoEm: agora },
+    await this.gravarDepoisDeAplicar(data, () =>
+      this.repositorio.update(
+        { data, armada: true },
+        { itens: nova.itens, gravacoes: nova.gravacoes, atualizadoEm: agora },
+      ),
     );
-    if (affected === 0) await this.recusarNaoArmada(data);
     await this.registrar(data, agora, 'edicao', `grade de ${diaMes(data)} editada`);
     await this.playout.recarregar(data);
     return nova;
+  }
+
+  /**
+   * Grava a mudança que o runtime já tem (`PlayoutService.aplicar`), num comando condicionado a "armada". Se a gravação
+   * falha (o erro segue: 500) ou não mexe em nada (a grade sumiu: 404; foi desarmada por fora: 409), o runtime volta
+   * ao que o banco tem.
+   */
+  private async gravarDepoisDeAplicar(data: string, gravar: () => Promise<UpdateResult>): Promise<void> {
+    let affected: number | undefined;
+    try {
+      ({ affected } = await gravar());
+    } catch (erro) {
+      await this.playout.desfazer(data);
+      throw erro;
+    }
+    if (affected !== 0) return;
+    await this.playout.desfazer(data);
+    await this.recusarNaoArmada(data);
+  }
+
+  /**
+   * As mudanças da grade de uma data, uma de cada vez: a seguinte começa quando a anterior termina. Duas delas (um
+   * desarmar e uma edição, duas edições) nunca se intercalam entre a leitura, o runtime e o banco. Datas diferentes
+   * não esperam umas pelas outras.
+   */
+  private async umaPorVez<T>(data: string, mudanca: () => Promise<T>): Promise<T> {
+    const vez = (this.filas.get(data) ?? Promise.resolve()).then(mudanca);
+    const fim = vez.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.filas.set(data, fim);
+    try {
+      return await vez;
+    } finally {
+      if (this.filas.get(data) === fim) this.filas.delete(data);
+    }
   }
 
   /**

@@ -1,5 +1,6 @@
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { Registrador } from '../adaptadores/registrador';
 import { EstadoVmix, InputVmix } from '../adaptadores/vmix/estado-vmix';
 import { InfoArquivo, SistemaDeArquivos } from '../midia/arquivos';
 import { LeitorDeMidia } from '../midia/leitor-de-midia';
@@ -109,6 +110,8 @@ describe('armar, desarmar e editar a grade armada', () => {
   const midia = { duracaoMs: jest.fn<Promise<number>, [string]>() } satisfies LeitorDeMidia;
   const vmixEstado = jest.fn<Promise<EstadoVmix>, []>();
   const abertos: AppDeTeste[] = [];
+  /** As gravações presas que um teste que falhou deixou presas: soltas antes de fechar o serviço. */
+  const presas: Array<() => void> = [];
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -124,14 +127,22 @@ describe('armar, desarmar e editar a grade armada', () => {
   });
 
   afterEach(async () => {
+    for (const soltar of presas.splice(0)) soltar();
     for (const aberto of abertos.splice(0)) await aberto.fechar();
   });
 
-  async function subir(agora = QUINTA): Promise<Servico> {
+  async function subir(agora = QUINTA, log?: Registrador): Promise<Servico> {
     const rt = criarRuntimeDeTeste();
     const teste = await criarAppDeTeste({
       agora,
-      dependencias: { arquivos, midia, vmixEstado, criarRuntime: rt.criarRuntime, avisos: rt.avisos },
+      dependencias: {
+        arquivos,
+        midia,
+        vmixEstado,
+        criarRuntime: rt.criarRuntime,
+        avisos: rt.avisos,
+        ...(log ? { log } : {}),
+      },
     });
     abertos.push(teste);
     const playout = teste.app.get(PlayoutService);
@@ -617,12 +628,12 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(vmixEstado).not.toHaveBeenCalled();
     });
 
-    it('editar a armada que é desarmada durante o ffprobe: 409, e ela continua desarmada', async () => {
-      const servico = await subir();
+    it('editar a armada que é desarmada por fora durante o ffprobe: 409, e o runtime volta ao banco', async () => {
+      const servico = await subir(noSabado('09:45:00'));
       soltos = [arq('D:\\abertura.mp4'), arq('D:\\outra.mp4')];
       const grade = await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
       midia.duracaoMs.mockImplementationOnce(async () => {
-        expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`)).status).toBe(200);
+        await servico.grades.update({ data: SABADO }, { armada: false, armadaEm: null });
         return 30 * MIN;
       });
       const res = await editar(servico, { ...grade, itens: [{ ...grade.itens[0], origem: arquivo('D:\\outra.mp4') }] });
@@ -630,8 +641,32 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(res.body.message).toEqual(['a grade de sábado 12/12 não está armada']);
       expect(await guardada(servico)).toMatchObject({
         armada: false,
-        itens: [{ origem: { caminho: 'D:\\abertura.mp4' }, congelado: null }],
+        itens: [{ origem: { caminho: 'D:\\abertura.mp4' } }],
       });
+      // A edição foi para a memória do runtime antes de gravar; a gravação não mexeu em nada, e ela voltou ao banco.
+      await servico.ciclo(t('09:50'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+    });
+
+    it('desarmar pedido durante uma edição espera a edição terminar', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\outra.mp4')];
+      const grade = await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      let desarmar!: Promise<{ status: number }>;
+      midia.duracaoMs.mockImplementationOnce(async () => {
+        desarmar = servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).then((r) => r);
+        // Tempo para o desarmar chegar ao serviço e esperar a vez.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return 30 * MIN;
+      });
+      const res = await editar(servico, { ...grade, itens: [{ ...grade.itens[0], origem: arquivo('D:\\outra.mp4') }] });
+      expect(res.status).toBe(200);
+      expect((await desarmar).status).toBe(200);
+      expect(await guardada(servico)).toMatchObject({
+        armada: false,
+        itens: [{ origem: { caminho: 'D:\\outra.mp4' } }],
+      });
+      expect((await textosDosEventos(servico)).map((e) => e.split(':')[0])).toEqual(['armar', 'edicao', 'desarmar']);
     });
 
     it('editar a armada: a live que muda de input lê o vMix de novo', async () => {
@@ -642,6 +677,110 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(res.status).toBe(200);
       expect(res.body.itens[0].congelado).toEqual({ tipo: 'live', inputKey: 'KEY-SRT2', reserva: null });
       expect(vmixEstado).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('desarmar e editar trocam a grade do runtime antes de gravar', () => {
+    /** Prende a próxima gravação da grade no banco: `chegou` quando ela começa, e ela só segue com `soltar`. */
+    function prenderGravacao(servico: Servico) {
+      const atualizar = servico.grades.update.bind(servico.grades);
+      let soltar!: () => void;
+      const solta = new Promise<void>((resolve) => (soltar = resolve));
+      presas.push(soltar);
+      let avisar!: () => void;
+      const chegou = new Promise<void>((resolve) => (avisar = resolve));
+      jest
+        .spyOn(servico.grades, 'update')
+        .mockImplementationOnce(async (...args: Parameters<Repository<GradeEntidade>['update']>) => {
+          avisar();
+          await solta;
+          return atualizar(...args);
+        });
+      return { chegou, soltar };
+    }
+
+    /** Abertura às 10:00 e o Jornal em seguida, armados; o serviço no sábado às 09:45, antes do preparo (09:50). */
+    async function antesDoPreparo(log?: Registrador): Promise<{ servico: Servico; grade: GradeSalva }> {
+      const servico = await subir(noSabado('09:45:00'), log);
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4', ANTES)];
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\jornal-2.mp4')];
+      const grade = await armada(servico, [
+        gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4')),
+        gravado('jornal', 'Jornal', null, pasta('D:\\Jornal')),
+      ]);
+      return { servico, grade };
+    }
+
+    const comJornal2 = (grade: GradeSalva) => ({
+      ...grade,
+      itens: [grade.itens[0], { ...grade.itens[1], origem: arquivo('D:\\jornal-2.mp4') }],
+    });
+    const caminhoDoJornal = (servico: Servico) => {
+      const item = servico.playout.runtime.motor?.grade.itens[1];
+      return item?.tipo === 'gravado' ? item.arquivo.caminho : null;
+    };
+
+    it('desarmar: com a gravação presa, o ciclo do preparo já não cria o motor', async () => {
+      const { servico } = await antesDoPreparo();
+      const { chegou, soltar } = prenderGravacao(servico);
+      const pedido = servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).then((r) => r);
+      await chegou;
+      await servico.ciclo(t('09:50'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      soltar();
+      expect((await pedido).status).toBe(200);
+      expect(servico.rt.vmix.chamadas).toEqual([]);
+    });
+
+    it('editar: com a gravação presa, o motor que nasce no preparo já tem a grade nova', async () => {
+      const { servico, grade } = await antesDoPreparo();
+      const { chegou, soltar } = prenderGravacao(servico);
+      const pedido = editar(servico, comJornal2(grade)).then((r) => r);
+      await chegou;
+      await servico.ciclo(t('09:50'));
+      expect(caminhoDoJornal(servico)).toBe('D:\\jornal-2.mp4');
+      soltar();
+      expect((await pedido).status).toBe(200);
+    });
+
+    it('reescolher: com a gravação presa, o motor que nasce no preparo já tem o episódio novo', async () => {
+      const { servico } = await antesDoPreparo();
+      pastas['D:\\Jornal'].push(arq('D:\\Jornal\\ep-2.mp4'));
+      const { chegou, soltar } = prenderGravacao(servico);
+      const pedido = servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`).then((r) => r);
+      await chegou;
+      await servico.ciclo(t('09:50'));
+      expect(caminhoDoJornal(servico)).toBe('D:\\Jornal\\ep-2.mp4');
+      soltar();
+      expect((await pedido).status).toBe(200);
+    });
+
+    it('gravação que falha: 500, e o runtime volta ao que o banco tem', async () => {
+      const { servico, grade } = await antesDoPreparo();
+      jest.spyOn(servico.grades, 'update').mockRejectedValueOnce(new Error('disco cheio'));
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`)).status).toBe(500);
+      jest.spyOn(servico.grades, 'update').mockRejectedValueOnce(new Error('disco cheio'));
+      expect((await editar(servico, comJornal2(grade))).status).toBe(500);
+
+      expect(await guardada(servico)).toMatchObject({ armada: true, itens: [{}, { origem: { tipo: 'pasta' } }] });
+      // A grade armada (a do banco) volta à memória: o motor nasce dela, com o episódio da pasta.
+      await servico.ciclo(t('09:50'));
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+      expect(caminhoDoJornal(servico)).toBe('D:\\Jornal\\ep-1.mp4');
+    });
+
+    it('gravação que falha com a grade no ar: o motor fica com a edição, e o log diz isso', async () => {
+      const linhas: string[] = [];
+      const log: Registrador = { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) };
+      const { servico, grade } = await antesDoPreparo(log);
+      await servico.ciclo(t('09:50'));
+      jest.spyOn(servico.grades, 'update').mockRejectedValueOnce(new Error('disco cheio'));
+      expect((await editar(servico, comJornal2(grade))).status).toBe(500);
+      expect(caminhoDoJornal(servico)).toBe('D:\\jornal-2.mp4');
+      expect(linhas).toContain(
+        `Grade de ${SABADO}: a mudança não foi gravada no banco, mas a grade em andamento já está com ela (até o ` +
+          'serviço reiniciar)',
+      );
     });
   });
 

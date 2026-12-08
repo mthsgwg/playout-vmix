@@ -50,7 +50,7 @@ export class GradesController {
     if (problemas.length > 0) falhar(400, problemas);
     const atual = await this.grades.daData(data);
     return atual.armada
-      ? this.armada.editar(atual, itens, gravacoes)
+      ? this.armada.editar(data, itens, gravacoes)
       : this.grades.salvarRascunho(data, itens, gravacoes);
   }
 

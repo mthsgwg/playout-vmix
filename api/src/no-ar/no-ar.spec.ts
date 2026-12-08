@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { GradeEntidade } from '../grades/grade.entity';
+import { paraGradeDoMotor } from '../grades/para-o-motor';
 import { ItemDia } from '../grades/tipos';
 import { Episodio } from '../midia/episodio';
 import { Instante } from '../motor';
@@ -266,6 +267,37 @@ describe('no ar (o runtime dentro do serviço)', () => {
     const depois = servico.rt.vmix.chamadas.slice(antes);
     expect(depois).toContain('10:03:00 noAr carregado:abertura:item corte pos:180000');
     expect(depois.at(-1)).toBe('10:03:00 removerOrfaos');
+  });
+
+  it('aplicar fora do ar troca a grade da memória do runtime e mantém os fatos da data', async () => {
+    const primeiro = await subir(iso(SABADO, '09:55:00'));
+    await armar(primeiro, SABADO, [missa()]);
+    await missaNoAr(primeiro);
+    await fechar(primeiro);
+
+    // Reiniciado, antes do primeiro ciclo: nenhum motor ainda, e os fatos da Missa voltaram do banco.
+    const segundo = await subir(iso(SABADO, '10:30:00'));
+    expect(segundo.playout.dataEmAndamento).toBeNull();
+    const fatos = segundo.playout.fatosDe(SABADO);
+    expect(fatos).toHaveLength(1);
+
+    const editada = paraGradeDoMotor({
+      data: SABADO,
+      armada: true,
+      armadaEm: 1,
+      itens: [missa('10:00:00', '11:30:00')],
+      gravacoes: [],
+    });
+    segundo.playout.aplicar(SABADO, editada, t('10:30'));
+    expect(segundo.playout.fatosDe(SABADO)).toEqual(fatos);
+
+    // O motor que nasce agora nasce da grade editada, com os fatos: a Missa segue no ar, sem a reserva.
+    segundo.rt.sinais.definir('KEY-SRT', true);
+    await segundo.ciclo(t('10:30'));
+    expect(segundo.playout.runtime.motor?.grade).toEqual(editada);
+    await segundo.ler(t('10:30'));
+    await segundo.ciclo(t('10:30') + 250);
+    expect(noAr(segundo.rt.vmix.chamadas)).toEqual(['10:30:00 noAr srt:KEY-SRT corte pos:0']);
   });
 
   it('assumir e retomar repetidos não mexem no ar nem gravam outro evento', async () => {
