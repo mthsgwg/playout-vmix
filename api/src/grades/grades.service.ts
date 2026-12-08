@@ -8,7 +8,7 @@ import { falhar } from '../servico/erros';
 import { diaDaSemana, Horario, nomeDoDiaDaSemana, textoDaData } from './horarios';
 import { GradeEntidade } from './grade.entity';
 import { ModelosService } from './modelos.service';
-import { Congelado, gerarGrade, GradeSalva, GravacaoModelo, ItemDia, ItemModelo, Previa } from './tipos';
+import { Congelado, gerarGrade, GradeSalva, GravacaoModelo, ItemModelo, Previa } from './tipos';
 
 /** Uma linha da lista de grades. */
 export interface ResumoDaGrade {
@@ -51,7 +51,8 @@ const doArquivo = (arquivo: InfoArquivo, data: string): PreviaDeUmArquivo => ({
   erro: null,
 });
 
-const primeiroHorario = (itens: ItemDia[]): Horario | null =>
+/** O horário fixo do primeiro item (de uma grade ou de um modelo); `null` sem itens ou sem horário fixo no primeiro. */
+export const primeiroHorario = (itens: ReadonlyArray<Pick<ItemModelo, 'inicio'>>): Horario | null =>
   itens.length > 0 && itens[0].inicio.tipo === 'fixo' ? itens[0].inicio.horario : null;
 
 /** A prévia de uma grade armada: o que foi congelado, sem tocar o disco. */

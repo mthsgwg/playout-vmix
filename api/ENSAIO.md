@@ -371,7 +371,9 @@ interessa. Mande as anotações junto com o texto do log.
       corte e sem voltar ao começo. Um envio desligado **perto dos 10 s** (dentro do tempo que o playout leva para
       perceber a queda: em geral 1 ou 2 s, e até cerca de 10 s quando ele não consegue imagens da live) ainda pode
       cortar para a live: a imagem parada fica no ar por esse tempo mais o de recarregar a reserva, e a reserva
-      volta, no ponto em que estaria. É o esperado; anote se aconteceu e quanto tempo a imagem parada ficou.
+      volta, no ponto em que estaria. É o esperado; anote se aconteceu e quanto tempo a imagem parada ficou. Num pisco
+      cujo sinal volta logo, a contingência pode ficar no ar até **10 s** antes de a live (ou a reserva) voltar: isso
+      também é esperado.
    4. **Queda depois das 14:20:** pare o envio. A imagem fica parada e sem som por cerca de 15 s (é o combinado) e
       então entra a contingência. Anote quanto tempo levou.
    5. **Volta ou fim:** ligue o envio de novo **antes de 60 s** desde a queda: a live deve voltar ao ar. Ou deixe

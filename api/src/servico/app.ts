@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { registradorConsole } from '../adaptadores/registrador';
+import { AgendaService } from '../conferencia/agenda.service';
 import { ConferenciaController } from '../conferencia/conferencia.controller';
 import { ConferenciaService } from '../conferencia/conferencia.service';
 import { ArmadaService } from '../grades/armada.service';
@@ -29,8 +30,8 @@ export interface OpcoesApp {
   /** Troca as dependências reais, uma a uma (os testes). */
   dependencias?: Partial<DependenciasServico>;
   /**
-   * Liga os laços: o runtime, a fila do Telegram (e, nas tarefas seguintes, a agenda); padrão `true`. Com `false` (os
-   * testes), o serviço só os monta: nenhuma chamada ao vMix, ao NTV-GC nem ao Telegram.
+   * Liga os laços: o runtime, a fila do Telegram e a agenda; padrão `true`. Com `false` (os testes), o serviço só os
+   * monta: nenhuma chamada ao vMix, ao NTV-GC nem ao Telegram, e nenhum temporizador.
    */
   lacos?: boolean;
 }
@@ -53,6 +54,7 @@ const SERVICOS = [
   ArmadaService,
   RegistroService,
   ConferenciaService,
+  AgendaService,
 ];
 
 @Module({})

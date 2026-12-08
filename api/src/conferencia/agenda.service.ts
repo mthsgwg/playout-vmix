@@ -1,0 +1,164 @@
+import { BeforeApplicationShutdown, Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Between, Repository } from 'typeorm';
+import { escreverNoLog } from '../adaptadores/registrador';
+import { GradeEntidade } from '../grades/grade.entity';
+import { primeiroHorario } from '../grades/grades.service';
+import { dataDe, diaDaSemana, instante, somarDias, textoDaData } from '../grades/horarios';
+import { ModelosService } from '../grades/modelos.service';
+import { hora, Instante } from '../motor';
+import { ConfigPlayout } from '../runtime/config';
+import { CONFIG, DEPENDENCIAS, DependenciasServico, LACOS } from '../servico/dependencias';
+import { motivoDe } from '../servico/erros';
+import { EventosService } from '../servico/eventos.service';
+import { Calendario, chaveDaTarefa, Tarefa, tarefasEm } from './agenda';
+import { ConferenciaService } from './conferencia.service';
+
+/** De quanto em quanto tempo a agenda olha o relógio. A janela de cada tarefa (10 min) é bem maior que isto. */
+export const INTERVALO_DA_AGENDA_MS = 30_000;
+
+/** Quantos dias à frente de hoje o calendário olha (a semana seguinte inteira, com o mesmo dia de hoje). */
+const DIAS_A_FRENTE = 7;
+
+/**
+ * A agenda do serviço: a conferência semanal da semana seguinte, a conferência 1 h antes de cada grade armada e o aviso
+ * 1 h antes de uma grade que não está armada. Com os laços ligados, olha o relógio a cada 30 s; `rodar` é o que um olhar
+ * faz (os testes chamam direto).
+ *
+ * Uma tarefa feita fica no registro como o evento `agenda` com a chave dela: nem um reinício a repete dentro da janela.
+ * Ela só entra no registro depois de terminar, e não repete enquanto ainda roda.
+ */
+@Injectable()
+export class AgendaService implements OnModuleInit, BeforeApplicationShutdown {
+  /** As chaves das tarefas que estão rodando agora. */
+  private readonly rodando = new Set<string>();
+  private temporizador: NodeJS.Timeout | null = null;
+  /** O tick em curso (nunca rejeita); `null` entre dois ticks. */
+  private tickEmCurso: Promise<void> | null = null;
+
+  constructor(
+    @InjectRepository(GradeEntidade) private readonly grades: Repository<GradeEntidade>,
+    @Inject(DEPENDENCIAS) private readonly dependencias: DependenciasServico,
+    @Inject(CONFIG) private readonly config: ConfigPlayout,
+    @Inject(LACOS) private readonly lacos: boolean,
+    private readonly modelos: ModelosService,
+    private readonly conferencia: ConferenciaService,
+    private readonly eventos: EventosService,
+  ) {}
+
+  onModuleInit(): void {
+    if (!this.lacos) return;
+    this.temporizador = setInterval(() => void this.tick(), INTERVALO_DA_AGENDA_MS);
+    // O temporizador sozinho não segura o processo aberto.
+    this.temporizador.unref();
+  }
+
+  /** Antes de o banco fechar: para o temporizador e espera o tick que está rodando, que ainda grava no banco. */
+  async beforeApplicationShutdown(): Promise<void> {
+    if (this.temporizador !== null) clearInterval(this.temporizador);
+    this.temporizador = null;
+    await this.tickEmCurso;
+  }
+
+  /**
+   * Cumpre as tarefas que vencem em `agora` e ainda não foram feitas, uma depois da outra. Uma tarefa que falha vai para
+   * o log e não impede as outras; só o calendário que não se monta rejeita.
+   */
+  async rodar(agora: Instante): Promise<void> {
+    const tarefas = tarefasEm(agora, await this.calendario(agora));
+    for (const tarefa of tarefas) {
+      try {
+        await this.cumprir(tarefa, agora);
+      } catch (erro) {
+        const motivo = motivoDe(erro);
+        escreverNoLog(this.dependencias.log, 'erro', `Agenda: a tarefa ${chaveDaTarefa(tarefa)} falhou (${motivo})`);
+      }
+    }
+  }
+
+  /** Um olhar do relógio: nunca dois ao mesmo tempo, e o que der errado vai para o log. */
+  private async tick(): Promise<void> {
+    if (this.tickEmCurso !== null) return;
+    this.tickEmCurso = this.olhar();
+    try {
+      await this.tickEmCurso;
+    } finally {
+      this.tickEmCurso = null;
+    }
+  }
+
+  private async olhar(): Promise<void> {
+    try {
+      await this.rodar(this.dependencias.relogio());
+    } catch (erro) {
+      escreverNoLog(this.dependencias.log, 'erro', `Agenda: a verificação das tarefas falhou (${motivoDe(erro)})`);
+    }
+  }
+
+  /** Os dias de hoje a hoje + 7 que têm grade com itens, ou modelo com itens se a data não tem grade. */
+  private async calendario(agora: Instante): Promise<Calendario> {
+    const hoje = dataDe(agora);
+    const linhas = await this.grades.find({ where: { data: Between(hoje, somarDias(hoje, DIAS_A_FRENTE)) } });
+    const gradesPorData = new Map(linhas.map((grade) => [grade.data, grade]));
+    const modelosPorDia = new Map((await this.modelos.todos()).map((modelo) => [modelo.diaSemana, modelo]));
+
+    const dias: Calendario['dias'] = [];
+    for (let i = 0; i <= DIAS_A_FRENTE; i++) {
+      const data = somarDias(hoje, i);
+      const grade = gradesPorData.get(data);
+      // A grade da data vale mais que o modelo, mesmo vazia: um dia sem itens não tem primeiro.
+      const itens = grade?.itens ?? modelosPorDia.get(diaDaSemana(data))?.itens ?? [];
+      const primeiro = primeiroHorario(itens);
+      if (primeiro === null) continue;
+      dias.push({ data, primeiro: instante(data, primeiro), armada: grade?.armada ?? false });
+    }
+    return { semanal: this.config.conferencia.semanal, dias };
+  }
+
+  /** Faz a tarefa, se ela não foi feita nem está rodando, e a registra. */
+  private async cumprir(tarefa: Tarefa, agora: Instante): Promise<void> {
+    const chave = chaveDaTarefa(tarefa);
+    if (this.rodando.has(chave)) return;
+    // Antes de qualquer espera: dois olhares ao mesmo tempo não passam os dois.
+    this.rodando.add(chave);
+    try {
+      if (await this.eventos.existeChave(chave)) return;
+      await this.executar(tarefa, agora);
+      const data = tarefa.tipo === 'semanal' ? dataDe(tarefa.em) : tarefa.data;
+      await this.eventos.registrar({ data, em: agora, tipo: 'agenda', chave, texto: `tarefa ${chave} feita` });
+    } finally {
+      this.rodando.delete(chave);
+    }
+  }
+
+  private async executar(tarefa: Tarefa, agora: Instante): Promise<void> {
+    if (tarefa.tipo === 'semanal') {
+      for (const data of tarefa.datas) await this.conferir(data);
+    } else if (tarefa.tipo === 'antes') {
+      await this.conferir(tarefa.data);
+    } else {
+      await this.avisarNaoArmada(tarefa, agora);
+    }
+  }
+
+  /** A conferência com aviso. Se ela falha, o log diz e a tarefa segue: o que falhou não se refaz a cada 30 s. */
+  private async conferir(data: string): Promise<void> {
+    try {
+      await this.conferencia.conferir(data, { avisar: true });
+    } catch (erro) {
+      escreverNoLog(this.dependencias.log, 'erro', `Agenda: a conferência de ${data} falhou (${motivoDe(erro)})`);
+    }
+  }
+
+  private async avisarNaoArmada(tarefa: Extract<Tarefa, { tipo: 'naoArmada' }>, agora: Instante): Promise<void> {
+    const chave = chaveDaTarefa(tarefa);
+    const texto =
+      `${hora(agora)} — a grade de ${textoDaData(tarefa.data)} não está armada: ` +
+      `às ${hora(tarefa.primeiro)} (primeiro item) a Rede Minas segue no ar`;
+    try {
+      await this.dependencias.avisos.enviar({ chave, texto, em: agora });
+    } catch (erro) {
+      escreverNoLog(this.dependencias.log, 'erro', `Agenda: o aviso ${chave} não saiu (${motivoDe(erro)})`);
+    }
+  }
+}
