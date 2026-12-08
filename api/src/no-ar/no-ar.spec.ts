@@ -204,6 +204,86 @@ describe('no ar (o runtime dentro do serviço)', () => {
     expect((await avisosGuardados(segundo)).map((e) => e.chave)).toEqual(emitidas);
   });
 
+  it('reinício no meio da live: o registro da data junta os fatos das duas rodadas, sem repetir nem perder', async () => {
+    // A Abertura às 10:00 e a Missa (sem reserva) das 10:30 até o limite das 11:30.
+    const missaSemReserva: ItemDia = {
+      id: 'missa',
+      nome: 'Missa',
+      tipo: 'live',
+      inicio: { tipo: 'fixo', horario: '10:30:00' },
+      transicao: { tipo: 'corte' },
+      gravar: false,
+      gcs: [],
+      input: 'SRT Missa',
+      limite: '11:30:00',
+      reserva: null,
+      congelado: { tipo: 'live', inputKey: 'KEY-SRT', reserva: null },
+    };
+    const sinal = (presente: boolean, hora: string) => ({ tipo: 'sinal', input: 'KEY-SRT', presente, em: t(hora) });
+
+    // Primeira rodada: a Abertura vai ao ar e a Missa entra com o sinal às 10:30.
+    const primeiro = await subir(iso(SABADO, '09:55:00'));
+    await armar(primeiro, SABADO, [gravadoArmado('abertura', 'Abertura', 30, '10:00:00'), missaSemReserva]);
+    await primeiro.ciclo(t('09:55'));
+    await primeiro.ciclo(t('10:00'));
+    primeiro.rt.sinais.definir('KEY-SRT', true);
+    await primeiro.ler(t('10:30'));
+    await primeiro.ciclo(t('10:30'));
+    await primeiro.ciclo(t('10:40'));
+    expect(noAr(primeiro.rt.vmix.chamadas).at(-1)).toBe('10:30:00 noAr srt:KEY-SRT corte pos:0');
+    await fechar(primeiro);
+
+    // Segunda rodada, no meio da live: ela segue no ar e cai de vez às 11:10 (encerra 1 min depois, sem voltar).
+    const segundo = await subir(iso(SABADO, '10:50:00'));
+    segundo.rt.sinais.definir('KEY-SRT', true);
+    await segundo.ciclo(t('10:50'));
+    await segundo.ler(t('10:50'));
+    await segundo.ciclo(t('10:50') + 250);
+    segundo.rt.sinais.definir('KEY-SRT', false);
+    await segundo.ler(t('11:10'));
+    for (const hora of ['11:10', '11:10:15', '11:11', '11:11:01', '11:12']) await segundo.ciclo(t(hora));
+    expect(segundo.playout.dataEmAndamento).toBeNull();
+    await segundo.playout.esperarGravacoes();
+
+    // Um fato de cada rodada, uma vez cada, no banco e no que o registro lê.
+    const esperados = [sinal(true, '10:30'), sinal(false, '11:10')];
+    expect((await segundo.fatos.find({ order: { id: 'ASC' } })).map((linha) => linha.fato)).toEqual(esperados);
+    expect(await segundo.playout.fatosDaData(SABADO)).toEqual(esperados);
+
+    segundo.teste.relogio.agora = t('12:00');
+    const registro = await segundo.teste.http.get(`/api/registro/${SABADO}`);
+    expect(registro.status).toBe(200);
+    expect(registro.body.itens).toEqual([
+      {
+        itemId: 'abertura',
+        nome: 'Abertura',
+        tipo: 'gravado',
+        previstoInicio: '10:00:00',
+        previstoFim: '10:30:00',
+        realInicio: '10:00:00',
+        realFim: '10:30:00',
+        noArDesde: '10:00:00',
+        desfecho: 'ok',
+        resultado: 'ok',
+      },
+      {
+        // Entrou com o sinal da primeira rodada e acabou com a queda da segunda.
+        itemId: 'missa',
+        nome: 'Missa',
+        tipo: 'live',
+        previstoInicio: '10:30:00',
+        previstoFim: '11:30:00',
+        realInicio: '10:30:00',
+        realFim: '11:11:00',
+        noArDesde: '10:30:00',
+        desfecho: 'encerrada',
+        resultado: 'encerrada antes do limite',
+      },
+    ]);
+    const chaves = (await segundo.eventos.find()).flatMap((e) => (e.chave === null ? [] : [e.chave]));
+    expect(new Set(chaves).size).toBe(chaves.length);
+  });
+
   it('manual guarda e sobrevive ao reinício', async () => {
     const itens = [gravadoArmado('abertura', 'Abertura', 30, '10:00:00'), gravadoArmado('jornal', 'Jornal', 30, null)];
     const primeiro = await subir(iso(SABADO, '09:55:00'));
