@@ -205,7 +205,9 @@ describe('serviço', () => {
       const inicio = Date.now();
       // Uma pasta no lugar do arquivo: o SQLite não abre.
       const abrir = criarApp({ config, banco: __dirname, lacos: false, dependencias: { log: registradorMudo } });
-      await expect(abrir).rejects.toThrow();
+      // O erro é o `SqliteError` do better-sqlite3, e não um `toThrow`: o addon nativo fica, no processo do Jest, com a
+      // classe do primeiro arquivo de teste que o carregou, e aqui ele pode não ser `instanceof Error` (outro "realm").
+      await expect(abrir).rejects.toMatchObject({ code: 'SQLITE_CANTOPEN' });
       // Uma segunda tentativa só viria depois do `retryDelay` de 10 s: bem abaixo disso, nem com a máquina carregada
       // (a partida do Nest leva bem menos), o tempo mede só se houve espera.
       expect(Date.now() - inicio).toBeLessThan(8000);
