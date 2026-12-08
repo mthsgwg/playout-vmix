@@ -7,9 +7,11 @@ import { GradesController } from '../grades/grades.controller';
 import { GradesService } from '../grades/grades.service';
 import { ModelosController } from '../grades/modelos.controller';
 import { ModelosService } from '../grades/modelos.service';
+import { NoArController } from '../no-ar/no-ar.controller';
+import { PlayoutService } from '../no-ar/playout.service';
 import { ConfigPlayout } from '../runtime/config';
 import { ENTIDADES } from './banco';
-import { CONFIG, criarDependencias, DEPENDENCIAS, DependenciasServico } from './dependencias';
+import { CONFIG, criarDependencias, DEPENDENCIAS, DependenciasServico, LACOS } from './dependencias';
 import { corpoNaoEJson, FiltroDeErros } from './erros';
 import { EventosService } from './eventos.service';
 import { SaudeController } from './saude.controller';
@@ -20,13 +22,16 @@ export interface OpcoesApp {
   banco: string;
   /** Troca as dependências reais, uma a uma (os testes). */
   dependencias?: Partial<DependenciasServico>;
-  /** Liga o runtime e a agenda; padrão `true`. As tarefas seguintes os acrescentam: por ora, não faz nada. */
+  /**
+   * Liga os laços: o runtime, a fila do Telegram (e, nas tarefas seguintes, a agenda); padrão `true`. Com `false` (os
+   * testes), o serviço só os monta: nenhuma chamada ao vMix, ao NTV-GC nem ao Telegram.
+   */
   lacos?: boolean;
 }
 
 // Onde as tarefas seguintes registram o que criam: a entidade em `ENTIDADES` (banco.ts), o resto nestas duas listas.
-const CONTROLADORES = [SaudeController, ModelosController, GradesController];
-const SERVICOS = [EventosService, ModelosService, GradesService];
+const CONTROLADORES = [SaudeController, ModelosController, GradesController, NoArController];
+const SERVICOS = [EventosService, ModelosService, GradesService, PlayoutService];
 
 @Module({})
 export class AppModule {
@@ -48,6 +53,7 @@ export class AppModule {
       providers: [
         { provide: DEPENDENCIAS, useValue: dependencias },
         { provide: CONFIG, useValue: opcoes.config },
+        { provide: LACOS, useValue: opcoes.lacos ?? true },
         ...SERVICOS,
       ],
     };

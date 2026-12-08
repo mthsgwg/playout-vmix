@@ -1,0 +1,501 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
+import { GradeEntidade } from '../grades/grade.entity';
+import { ItemDia } from '../grades/tipos';
+import { Episodio } from '../midia/episodio';
+import { Instante } from '../motor';
+import { esvaziar } from '../motor/testes/portas-falsas';
+import { h } from '../motor/testes/tempo';
+import { ConfigPlayout, lerConfig } from '../runtime/config';
+import { criarApp } from '../servico/app';
+import { DependenciasServico } from '../servico/dependencias';
+import { Evento } from '../servico/evento.entity';
+import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
+import { criarRuntimeDeTeste, RuntimeDeTeste } from '../servico/testes/runtime-de-teste';
+import { FatoSalvo } from './fato.entity';
+import { PlayoutService } from './playout.service';
+
+const SEXTA = '2026-12-11';
+const SABADO = '2026-12-12';
+/** Um horário do sábado. */
+const t = (hora: string): Instante => h(`${SABADO} ${hora}`);
+const iso = (data: string, hora: string): string => `${data}T${hora}-03:00`;
+
+const episodio = (caminho: string, minutos: number): Episodio => ({
+  caminho,
+  modificadoEm: Date.parse('2026-12-10T10:00:00-03:00'),
+  tamanho: 1000,
+  duracaoMs: minutos * 60_000,
+});
+
+const gravadoArmado = (id: string, nome: string, minutos: number, horario: string | null): ItemDia => ({
+  id,
+  nome,
+  tipo: 'gravado',
+  inicio: horario === null ? { tipo: 'emSeguida' } : { tipo: 'fixo', horario },
+  transicao: { tipo: 'corte' },
+  gravar: false,
+  gcs: [],
+  origem: { tipo: 'arquivo', caminho: `D:\\${id}.mp4` },
+  congelado: { tipo: 'gravado', arquivo: episodio(`D:\\${id}.mp4`, minutos) },
+});
+
+/** A Missa ao vivo (input `KEY-SRT` no vMix), com reserva e gravação. */
+const missa = (inicio = '10:00:00', limite = '11:00:00'): ItemDia => ({
+  id: 'missa',
+  nome: 'Missa',
+  tipo: 'live',
+  inicio: { tipo: 'fixo', horario: inicio },
+  transicao: { tipo: 'corte' },
+  gravar: true,
+  gcs: [],
+  input: 'SRT Missa',
+  limite,
+  reserva: { tipo: 'arquivo', caminho: 'D:\\reserva.mp4' },
+  congelado: { tipo: 'live', inputKey: 'KEY-SRT', reserva: episodio('D:\\reserva.mp4', 30) },
+});
+
+const noAr = (chamadas: string[]): string[] => chamadas.filter((c) => c.includes(' noAr '));
+
+/** Um serviço rodando, com o runtime de teste: os laços desligados, o teste dá os ciclos e as leituras. */
+interface Servico {
+  teste: AppDeTeste;
+  playout: PlayoutService;
+  rt: RuntimeDeTeste;
+  /** Acerta o relógio das portas falsas e dá um ciclo do runtime. */
+  ciclo(agora: Instante): Promise<void>;
+  ler(agora: Instante): Promise<void>;
+  grades: Repository<GradeEntidade>;
+  fatos: Repository<FatoSalvo>;
+  eventos: Repository<Evento>;
+}
+
+describe('no ar (o runtime dentro do serviço)', () => {
+  let pasta: string;
+  let banco: string;
+  const abertos: AppDeTeste[] = [];
+
+  beforeEach(async () => {
+    pasta = await mkdtemp(join(tmpdir(), 'no-ar-'));
+    banco = join(pasta, 'playout.sqlite');
+  });
+
+  afterEach(async () => {
+    for (const aberto of abertos.splice(0)) await aberto.fechar().catch(() => undefined);
+    await rm(pasta, { recursive: true, force: true });
+  });
+
+  async function subir(
+    agora: string,
+    opcoes: { dependencias?: Partial<DependenciasServico>; config?: Partial<ConfigPlayout> } = {},
+  ): Promise<Servico> {
+    const rt = criarRuntimeDeTeste();
+    const teste = await criarAppDeTeste({
+      agora,
+      banco,
+      config: opcoes.config,
+      dependencias: { criarRuntime: rt.criarRuntime, avisos: rt.avisos, ...opcoes.dependencias },
+    });
+    abertos.push(teste);
+    const playout = teste.app.get(PlayoutService);
+    return {
+      teste,
+      playout,
+      rt,
+      async ciclo(instante) {
+        rt.vmix.agora = instante;
+        rt.gc.agora = instante;
+        await playout.runtime.ciclo(instante);
+      },
+      ler: (instante) => playout.runtime.lerSinais(instante),
+      grades: teste.app.get(getRepositoryToken(GradeEntidade)),
+      fatos: teste.app.get(getRepositoryToken(FatoSalvo)),
+      eventos: teste.app.get(getRepositoryToken(Evento)),
+    };
+  }
+
+  /** Fecha o serviço como o processo fecharia (sem esperar as gravações antes: `fechar` precisa esperá-las). */
+  async function fechar(servico: Servico): Promise<void> {
+    abertos.splice(abertos.indexOf(servico.teste), 1);
+    await servico.teste.fechar();
+  }
+
+  /** Grava a grade armada direto no banco (armar é da Tarefa 9) e avisa o serviço, como o armar fará. */
+  async function armar(servico: Servico, data: string, itens: ItemDia[]): Promise<void> {
+    await servico.grades.save({ data, armada: true, armadaEm: 1, itens, gravacoes: [], atualizadoEm: 1 });
+    await servico.playout.recarregar(data);
+  }
+
+  const avisosGuardados = (servico: Servico) =>
+    servico.eventos.find({ where: { tipo: 'aviso' }, order: { id: 'ASC' } });
+
+  /** A Missa no ar às 10:00 com sinal, e o vMix sem gravar (o aviso da gravação sai). */
+  async function missaNoAr(servico: Servico): Promise<void> {
+    servico.rt.vmix.falharGravacao();
+    await servico.ciclo(t('09:55'));
+    expect(servico.playout.dataEmAndamento).toBe(SABADO);
+    servico.rt.sinais.definir('KEY-SRT', true);
+    await servico.ler(t('10:00'));
+    await servico.ciclo(t('10:00'));
+    expect(noAr(servico.rt.vmix.chamadas)).toEqual(['10:00:00 noAr srt:KEY-SRT corte pos:0']);
+  }
+
+  it('fatos e avisos vão para o banco com a data', async () => {
+    const linhas: string[] = [];
+    const [token, chatId, url] = ['123456:TOKEN-SECRETO', '-100987654', 'https://monitor.exemplo/pulso/CHAVE-SECRETA'];
+    const servico = await subir(iso(SABADO, '09:55:00'), {
+      config: { telegram: { token, chatId }, sinalDeVida: { url } },
+      dependencias: { log: { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) } },
+    });
+    await armar(servico, SABADO, [missa()]);
+    await missaNoAr(servico);
+    await servico.playout.esperarGravacoes();
+
+    expect(await servico.fatos.find({ order: { id: 'ASC' } })).toEqual([
+      { id: 1, data: SABADO, fato: { tipo: 'sinal', input: 'KEY-SRT', presente: true, em: t('10:00') } },
+    ]);
+    const avisos = servico.rt.avisos.avisos;
+    expect(avisos.map((a) => a.chave)).toEqual([`gravacao:${t('10:00')}`]);
+    expect(await avisosGuardados(servico)).toEqual(
+      avisos.map((a, i) => ({ id: i + 1, data: SABADO, em: a.em, tipo: 'aviso', chave: a.chave, texto: a.texto })),
+    );
+    expect(avisos[0].texto).toBe('10h00 — gravação não respondeu → Missa no ar');
+
+    // Nada do que foi guardado, escrito no log ou respondido repete um segredo da configuração.
+    const resposta = await servico.teste.http.get('/api/no-ar');
+    const eventos = await servico.eventos.find();
+    const tudo = JSON.stringify([linhas, eventos, resposta.body]);
+    for (const segredo of [token, chatId, url]) expect(tudo).not.toContain(segredo);
+  });
+
+  it('serviço que reinicia no meio da live: segue a live, sem reserva nem aviso repetido', async () => {
+    const primeiro = await subir(iso(SABADO, '09:55:00'));
+    await armar(primeiro, SABADO, [missa()]);
+    await missaNoAr(primeiro);
+    const emitidas = primeiro.rt.avisos.avisos.map((a) => a.chave);
+    expect(emitidas).toHaveLength(1);
+    // Sem esperar as gravações: o `fechar` espera a fila antes de o banco fechar.
+    await fechar(primeiro);
+
+    const segundo = await subir(iso(SABADO, '10:30:00'));
+    // O vMix segue sem gravar: sem as sementes, o mesmo aviso sairia de novo.
+    segundo.rt.vmix.falharGravacao();
+    segundo.rt.sinais.definir('KEY-SRT', true);
+    await segundo.ciclo(t('10:30'));
+    expect(segundo.playout.dataEmAndamento).toBe(SABADO);
+    await segundo.ler(t('10:30'));
+    await segundo.ciclo(t('10:30') + 250);
+    await segundo.ciclo(t('10:31'));
+
+    // Só a live vai ao ar: nem a reserva, nem a contingência.
+    expect(noAr(segundo.rt.vmix.chamadas)).toEqual(['10:30:00 noAr srt:KEY-SRT corte pos:0']);
+    expect(segundo.rt.avisos.avisos.filter((a) => emitidas.includes(a.chave))).toEqual([]);
+
+    // O sinal que o detector repete não é fato novo, e as sementes não voltam ao banco: nenhuma linha repetida.
+    await segundo.playout.esperarGravacoes();
+    expect(await segundo.fatos.find({ order: { id: 'ASC' } })).toEqual([
+      { id: 1, data: SABADO, fato: { tipo: 'sinal', input: 'KEY-SRT', presente: true, em: t('10:00') } },
+    ]);
+    expect((await avisosGuardados(segundo)).map((e) => e.chave)).toEqual(emitidas);
+  });
+
+  it('manual guarda e sobrevive ao reinício', async () => {
+    const itens = [gravadoArmado('abertura', 'Abertura', 30, '10:00:00'), gravadoArmado('jornal', 'Jornal', 30, null)];
+    const primeiro = await subir(iso(SABADO, '09:55:00'));
+    await armar(primeiro, SABADO, itens);
+    await primeiro.ciclo(t('09:55'));
+    primeiro.teste.relogio.avancar(5 * 60_000);
+
+    const assumir = await primeiro.teste.http.post('/api/no-ar/assumir-manual');
+    expect(assumir.status).toBe(200);
+    expect(assumir.body).toMatchObject({
+      agora: t('10:00'),
+      data: SABADO,
+      manual: true,
+      atual: { itemId: 'abertura' },
+    });
+    const antes = primeiro.rt.vmix.chamadas.length;
+    await primeiro.ciclo(t('10:00'));
+    expect(primeiro.rt.vmix.chamadas.slice(antes)).toEqual([]);
+    await fechar(primeiro);
+
+    const segundo = await subir(iso(SABADO, '10:10:00'));
+    await segundo.ciclo(t('10:10'));
+    await segundo.ciclo(t('10:10') + 250);
+    expect(segundo.playout.runtime.motor?.manual).toBe(true);
+    expect(segundo.rt.vmix.chamadas).toEqual([]);
+    expect((await segundo.teste.http.get('/api/no-ar')).body).toMatchObject({ data: SABADO, manual: true });
+
+    const retomar = await segundo.teste.http.post('/api/no-ar/retomar');
+    expect(retomar.status).toBe(200);
+    expect(retomar.body).toMatchObject({ data: SABADO, manual: false });
+    await segundo.ciclo(t('10:11'));
+    expect(noAr(segundo.rt.vmix.chamadas)).toEqual(['10:11:00 noAr carregado:abertura:item corte pos:660000']);
+
+    const eventos = await segundo.eventos.find({ order: { id: 'ASC' } });
+    expect(eventos.map((e) => ({ data: e.data, tipo: e.tipo, texto: e.texto }))).toEqual([
+      { data: SABADO, tipo: 'manual', texto: '10h00 — operador assumiu o manual' },
+      { data: SABADO, tipo: 'retomar', texto: '10h10 — automação retomada pelo relógio' },
+    ]);
+    await fechar(segundo);
+
+    // O último manual/retomar da data vale: retomado, o motor do terceiro nasce no automático.
+    const terceiro = await subir(iso(SABADO, '10:15:00'));
+    await terceiro.ciclo(t('10:15'));
+    expect(terceiro.playout.runtime.motor?.manual).toBe(false);
+  });
+
+  it('retomar: o motor refaz o ar pelo relógio e varre os órfãos que o operador deixou', async () => {
+    const servico = await subir(iso(SABADO, '09:55:00'));
+    await armar(servico, SABADO, [gravadoArmado('abertura', 'Abertura', 30, '10:00:00')]);
+    await servico.ciclo(t('09:55'));
+    await servico.ciclo(t('10:00'));
+    servico.teste.relogio.avancar(5 * 60_000);
+    expect((await servico.teste.http.post('/api/no-ar/assumir-manual')).status).toBe(200);
+    await servico.ciclo(t('10:02'));
+
+    servico.teste.relogio.avancar(3 * 60_000);
+    const antes = servico.rt.vmix.chamadas.length;
+    expect((await servico.teste.http.post('/api/no-ar/retomar')).status).toBe(200);
+    await servico.ciclo(t('10:03'));
+    await esvaziar();
+    // A abertura volta ao ar na posição do relógio, e o que o operador carregou no manual é varrido depois.
+    const depois = servico.rt.vmix.chamadas.slice(antes);
+    expect(depois).toContain('10:03:00 noAr carregado:abertura:item corte pos:180000');
+    expect(depois.at(-1)).toBe('10:03:00 removerOrfaos');
+  });
+
+  it('sem grade: GET /api/no-ar com data null; assumir-manual 409', async () => {
+    const servico = await subir(iso(SABADO, '10:00:00'));
+    await servico.ciclo(t('10:00'));
+
+    const get = await servico.teste.http.get('/api/no-ar');
+    expect(get.status).toBe(200);
+    expect(get.body).toEqual({
+      agora: t('10:00'),
+      data: null,
+      manual: false,
+      noAr: null,
+      atual: null,
+      proximo: null,
+      sinais: [],
+    });
+
+    for (const rota of ['/api/no-ar/assumir-manual', '/api/no-ar/retomar']) {
+      const res = await servico.teste.http.post(rota);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ statusCode: 409, message: ['nenhuma grade no ar'] });
+    }
+    await servico.playout.esperarGravacoes();
+    expect(await servico.eventos.find()).toEqual([]);
+  });
+
+  it('GET /api/no-ar mostra o item atual e o próximo', async () => {
+    const servico = await subir(iso(SABADO, '09:55:00'));
+    await armar(servico, SABADO, [
+      gravadoArmado('abertura', 'Abertura', 30, '10:00:00'),
+      gravadoArmado('jornal', 'Jornal', 20, null),
+      missa('11:00:00', '12:00:00'),
+    ]);
+    await servico.ciclo(t('09:55'));
+    const noArAgora = async () => (await servico.teste.http.get('/api/no-ar')).body;
+
+    // Antes do primeiro item: a Rede Minas, que vem do começo do dia (início sem número: null).
+    expect(await noArAgora()).toEqual({
+      agora: t('09:55'),
+      data: SABADO,
+      manual: false,
+      noAr: 'Rede Minas no ar',
+      atual: { itemId: null, nome: null, fonte: 'redeMinas', inicio: null, fim: t('10:00') },
+      proximo: { itemId: 'abertura', nome: 'Abertura', inicio: t('10:00') },
+      sinais: [{ input: 'KEY-SRT', presente: null }],
+    });
+
+    servico.teste.relogio.avancar(40 * 60_000);
+    expect(await noArAgora()).toMatchObject({
+      agora: t('10:35'),
+      noAr: 'Jornal no ar',
+      atual: { itemId: 'jornal', nome: 'Jornal', fonte: 'gravado', inicio: t('10:30'), fim: t('10:50') },
+      proximo: { itemId: 'missa', nome: 'Missa', inicio: t('11:00') },
+    });
+
+    // A sobra antes do fixo não é item. Sem sinal da Missa ainda, a linha a espera na contingência até a reserva.
+    servico.teste.relogio.avancar(20 * 60_000);
+    expect(await noArAgora()).toMatchObject({
+      agora: t('10:55'),
+      noAr: 'contingência no ar até 11h05 (reserva de Missa)',
+      atual: { itemId: null, nome: null, fonte: 'contingencia', inicio: t('10:50'), fim: t('11:00') },
+      proximo: { itemId: 'missa', nome: 'Missa', inicio: t('11:00') },
+    });
+
+    // Com o sinal: a Missa no ar e nenhum item depois dela.
+    servico.rt.sinais.definir('KEY-SRT', true);
+    await servico.ler(t('11:00'));
+    servico.teste.relogio.avancar(10 * 60_000);
+    expect(await noArAgora()).toMatchObject({
+      agora: t('11:05'),
+      noAr: 'Missa no ar',
+      atual: { itemId: 'missa', nome: 'Missa', fonte: 'live', inicio: t('11:00'), fim: t('12:00') },
+      proximo: null,
+      sinais: [{ input: 'KEY-SRT', presente: true }],
+    });
+  });
+
+  it('GET /api/no-ar: o item que vai ser pulado não é o próximo', async () => {
+    const servico = await subir(iso(SABADO, '10:05:00'));
+    // O Jornal (em seguida) não cabe entre a Abertura e o Show das 10:30.
+    await armar(servico, SABADO, [
+      gravadoArmado('abertura', 'Abertura', 30, '10:00:00'),
+      gravadoArmado('jornal', 'Jornal', 20, null),
+      gravadoArmado('show', 'Show', 30, '10:30:00'),
+    ]);
+    await servico.ciclo(t('10:05'));
+    expect((await servico.teste.http.get('/api/no-ar')).body.proximo).toEqual({
+      itemId: 'show',
+      nome: 'Show',
+      inicio: t('10:30'),
+    });
+  });
+
+  it('gravação que falha vai para o log e não para as seguintes', async () => {
+    const linhas: string[] = [];
+    const servico = await subir(iso(SABADO, '09:55:00'), {
+      dependencias: { log: { info: (m) => linhas.push(`info: ${m}`), erro: (m) => linhas.push(`erro: ${m}`) } },
+    });
+    await armar(servico, SABADO, [missa()]);
+    await servico.ciclo(t('09:55'));
+    jest.spyOn(servico.fatos, 'insert').mockRejectedValueOnce(new Error('disco cheio'));
+
+    servico.rt.sinais.definir('KEY-SRT', true);
+    await servico.ler(t('10:00'));
+    servico.rt.sinais.definir('KEY-SRT', false);
+    await servico.ler(t('10:01'));
+    await servico.playout.esperarGravacoes();
+
+    expect(linhas).toEqual([`erro: Grade de ${SABADO}: falha ao guardar fatos no banco (disco cheio)`]);
+    expect((await servico.fatos.find({ order: { id: 'ASC' } })).map((f) => f.fato)).toEqual([
+      { tipo: 'sinal', input: 'KEY-SRT', presente: false, em: t('10:01') },
+    ]);
+    // O motor segue com os dois.
+    expect(servico.playout.runtime.motor?.fatos()).toHaveLength(2);
+  });
+
+  it('gravações em fila: a seguinte espera a anterior, e os fatos ficam na ordem do motor', async () => {
+    const servico = await subir(iso(SABADO, '09:55:00'));
+    await armar(servico, SABADO, [missa()]);
+    await servico.ciclo(t('09:55'));
+    const inserir = servico.fatos.insert.bind(servico.fatos);
+    let soltar!: () => void;
+    const presa = new Promise<void>((resolve) => (soltar = resolve));
+    const insert = jest.spyOn(servico.fatos, 'insert').mockImplementationOnce(async (linhas) => {
+      await presa;
+      return inserir(linhas);
+    });
+
+    servico.rt.sinais.definir('KEY-SRT', true);
+    await servico.ler(t('10:00'));
+    servico.rt.sinais.definir('KEY-SRT', false);
+    await servico.ler(t('10:01'));
+    await esvaziar();
+    expect(insert).toHaveBeenCalledTimes(1);
+
+    soltar();
+    await servico.playout.esperarGravacoes();
+    expect(insert).toHaveBeenCalledTimes(2);
+    expect((await servico.fatos.find({ order: { id: 'ASC' } })).map((f) => f.fato)).toEqual([
+      { tipo: 'sinal', input: 'KEY-SRT', presente: true, em: t('10:00') },
+      { tipo: 'sinal', input: 'KEY-SRT', presente: false, em: t('10:01') },
+    ]);
+  });
+
+  it('na partida carrega a grade armada de ontem, que ainda fecha depois da meia-noite', async () => {
+    const antes = await subir(iso(SEXTA, '12:00:00'));
+    await antes.grades.save({
+      data: SEXTA,
+      armada: true,
+      armadaEm: 1,
+      itens: [gravadoArmado('show', 'Show', 50, '23:00:00')],
+      gravacoes: [],
+      atualizadoEm: 1,
+    });
+    await fechar(antes);
+
+    // Sábado 00:05: a grade da sexta terminou às 23:50 e o motor dela ainda fecha o ar (até 00:20).
+    const servico = await subir(iso(SABADO, '00:05:00'));
+    await servico.ciclo(t('00:05'));
+    expect(noAr(servico.rt.vmix.chamadas)).toEqual(['00:05:00 noAr fixo:redeMinas corte pos:0']);
+  });
+
+  it('grade armada que o motor não lê: fica de fora, com o motivo no log, e o serviço sobe', async () => {
+    const antes = await subir(iso(SABADO, '08:00:00'));
+    const semCongelado = { ...gravadoArmado('abertura', 'Abertura', 30, '10:00:00'), congelado: null };
+    await antes.grades.save({
+      data: SABADO,
+      armada: true,
+      armadaEm: 1,
+      itens: [semCongelado],
+      gravacoes: [],
+      atualizadoEm: 1,
+    });
+    await fechar(antes);
+
+    const linhas: string[] = [];
+    const servico = await subir(iso(SABADO, '09:55:00'), {
+      dependencias: { log: { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) } },
+    });
+    await servico.ciclo(t('10:00'));
+    expect(servico.playout.dataEmAndamento).toBeNull();
+    expect(servico.rt.vmix.chamadas).toEqual([]);
+    expect(linhas).toEqual([
+      `Grade de ${SABADO}: armada, mas não pôde ser carregada (o item "Abertura" não está congelado (a grade ` +
+        'precisa estar armada)); ela não vai ao ar',
+    ]);
+  });
+
+  it('com laços: liga a fila e o runtime; ao fechar, para o runtime, espera as gravações e desliga a fila', async () => {
+    const ordem: string[] = [];
+    const rt = criarRuntimeDeTeste();
+    const config = lerConfig({ vmix: { inputs: { redeMinas: '2', contingencia: 'C', telaSeguranca: 'T' } } });
+    const criar = (lacos: boolean) =>
+      criarApp({
+        config,
+        banco,
+        lacos,
+        dependencias: {
+          relogio: () => t('09:00'),
+          log: { info: () => undefined, erro: () => undefined },
+          avisos: rt.avisos,
+          criarRuntime: (fonte, ganchos) => {
+            const runtime = rt.criarRuntime(fonte, ganchos);
+            jest.spyOn(runtime, 'iniciar').mockImplementation(() => void ordem.push('iniciar'));
+            jest.spyOn(runtime, 'parar').mockImplementation(() => void ordem.push('parar'));
+            return runtime;
+          },
+          ligar: () => void ordem.push('ligar'),
+          desligar: () => void ordem.push('desligar'),
+        },
+      });
+
+    const semLacos = await criar(false);
+    await semLacos.close();
+    expect(ordem).not.toContain('ligar');
+    expect(ordem).not.toContain('iniciar');
+    ordem.splice(0);
+
+    const app = await criar(true);
+    expect(ordem).toEqual(['ligar', 'iniciar']);
+    const playout = app.get(PlayoutService);
+    const dataSource = app.get(DataSource);
+    const esperar = playout.esperarGravacoes.bind(playout);
+    jest.spyOn(playout, 'esperarGravacoes').mockImplementation(async () => {
+      ordem.push(dataSource.isInitialized ? 'esperar (banco aberto)' : 'esperar (banco fechado)');
+      await esperar();
+    });
+    await app.close();
+    expect(ordem).toEqual(['ligar', 'iniciar', 'parar', 'esperar (banco aberto)', 'desligar']);
+    expect(dataSource.isInitialized).toBe(false);
+  });
+});

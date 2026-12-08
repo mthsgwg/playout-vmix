@@ -1,13 +1,7 @@
 import { readFile } from 'node:fs/promises';
-import { AdaptadorGc } from '../adaptadores/ntv-gc';
 import { escreverNoLog, Registrador, registradorConsole } from '../adaptadores/registrador';
-import { SinalDeVida } from '../adaptadores/sinal-de-vida';
-import { AvisosNoLog, AvisosTelegram } from '../adaptadores/telegram';
-import { AdaptadorVmix } from '../adaptadores/vmix/adaptador-vmix';
 import { ClienteVmix } from '../adaptadores/vmix/cliente-vmix';
-import { DetectorDeSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { acharInput, EstadoVmix } from '../adaptadores/vmix/estado-vmix';
-import { SnapshotsVmix } from '../adaptadores/vmix/snapshots-vmix';
 import {
   diaMes,
   GradeDoDia,
@@ -21,13 +15,10 @@ import {
 } from '../motor';
 import { ConfigPlayout, InputsFixosConfig, lerConfig } from './config';
 import { lerGradeJson } from './grade-json';
+import { montarAdaptadores, montarRuntime, TIMEOUT_VMIX_MS } from './montagem';
 import { Runtime } from './runtime';
 import { descreverProblema } from './textos-da-grade';
 
-const TIMEOUT_VMIX_MS = 2000;
-const TIMEOUT_GC_MS = 1000;
-const TIMEOUT_TELEGRAM_MS = 10_000;
-const TIMEOUT_SINAL_DE_VIDA_MS = 10_000;
 /** Depois de parar, quanto esperar o processo sair sozinho (chamadas em andamento) antes de forçar a saída. */
 const SAIDA_FORCADA_MS = 3000;
 /** Quanto antes do primeiro item o `Runtime` acorda (o padrão dele; só para o log da partida). */
@@ -186,37 +177,14 @@ function conferirGrade(grade: GradeDoDia, tempos: Tempos): Instante {
  */
 export function montarEnsaio(config: ConfigPlayout, grade: GradeDoDia, deps: DependenciasEnsaio = {}): Ensaio {
   const log = deps.log ?? registradorConsole;
-  const cliente = new ClienteVmix({ url: config.vmix.url, timeoutMs: TIMEOUT_VMIX_MS });
-  const vmix = new AdaptadorVmix(cliente, config.vmix.inputs, { log });
-  const gc = new AdaptadorGc({ url: config.ntvGc.url, timeoutMs: TIMEOUT_GC_MS });
-  const telegram = config.telegram
-    ? new AvisosTelegram({
-        token: config.telegram.token,
-        chatId: config.telegram.chatId,
-        urlBase: deps.telegramUrlBase,
-        timeoutMs: TIMEOUT_TELEGRAM_MS,
-        log,
-      })
-    : null;
-  const avisos: PortaAvisos = telegram ?? new AvisosNoLog(log);
-  const snapshots = new SnapshotsVmix(cliente, config.vmix.pastaSnapshots, { log });
-  const sinalDeVida = config.sinalDeVida
-    ? new SinalDeVida({ url: config.sinalDeVida.url, timeoutMs: TIMEOUT_SINAL_DE_VIDA_MS, log })
-    : null;
-
-  const runtime = new Runtime({
-    fonte: { gradeEm: () => grade },
-    portas: { vmix, gc, avisos },
-    vmix: { estado: () => cliente.estado(), removerOrfaos: () => vmix.removerOrfaos() },
-    criarDetector: (inputs, aoMudar) => new DetectorDeSinal(inputs, snapshots, aoMudar, { log }),
-    sinalDeVida,
-    log,
-    tempos: config.tempos,
-  });
+  const adaptadores = montarAdaptadores(config, { log, telegramUrlBase: deps.telegramUrlBase });
+  const { telegram } = adaptadores;
+  // Sem ganchos: o ensaio não guarda nada, e o motor nasce sem sementes.
+  const runtime = montarRuntime(config, adaptadores, { gradeEm: () => grade }, {}, log);
 
   return {
     runtime,
-    avisos,
+    avisos: adaptadores.avisos,
     iniciar() {
       telegram?.iniciar();
       runtime.iniciar();
