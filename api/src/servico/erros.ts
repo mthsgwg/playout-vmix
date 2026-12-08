@@ -77,6 +77,28 @@ function statusDoCliente(erro: unknown): number | null {
   return null;
 }
 
+/** Os métodos que só leem: vêm sem corpo, e sem `Content-Type`. */
+const SO_LEEM = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Middleware do Express, antes do parser de JSON e das rotas (`criarApp`): o pedido que muda alguma coisa (qualquer
+ * método fora GET, HEAD e OPTIONS) precisa vir com `Content-Type: application/json` (com ou sem parâmetros, como
+ * `; charset=utf-8`), mesmo sem corpo; senão, 415. Um navegador só manda esse tipo para outra origem depois de
+ * perguntar (o preflight do CORS), e o serviço não responde ao preflight: uma página qualquer aberta na rede interna
+ * não consegue armar, desarmar nem assumir o manual pelas costas do operador.
+ */
+export function exigirJson(
+  req: { method?: string; headers: Record<string, string | string[] | undefined> },
+  _res: unknown,
+  proximo: (erro?: unknown) => void,
+): void {
+  if (SO_LEEM.has((req.method ?? '').toUpperCase())) return proximo();
+  const tipo = req.headers['content-type'];
+  const essencia = typeof tipo === 'string' ? tipo.split(';')[0].trim().toLowerCase() : '';
+  if (essencia === 'application/json') return proximo();
+  proximo(new FalhaDoServico(415, ['tipo de conteúdo não aceito: envie application/json']));
+}
+
 /**
  * Middleware de erro do Express, logo depois do parser de JSON (`criarApp`). O Nest troca o `SyntaxError` do body-parser
  * por uma `BadRequestException` com a mensagem em inglês e sem o `type`, e daí o filtro não distingue mais um corpo que

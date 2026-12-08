@@ -18,7 +18,7 @@ import { RegistroService } from '../registro/registro.service';
 import { ConfigPlayout } from '../runtime/config';
 import { ENTIDADES } from './banco';
 import { CONFIG, criarDependencias, DEPENDENCIAS, DependenciasServico, LACOS } from './dependencias';
-import { corpoNaoEJson, FiltroDeErros } from './erros';
+import { corpoNaoEJson, exigirJson, FiltroDeErros } from './erros';
 import { EventosService } from './eventos.service';
 import { SaudeController } from './saude.controller';
 import { VmixController } from './vmix.controller';
@@ -93,7 +93,8 @@ function segredosDe(config: ConfigPlayout): string[] {
 
 /**
  * Monta o serviço e o deixa iniciado (`init`), sem ouvir porta: quem chama faz o `listen` (`main.ts`) ou usa
- * `getHttpServer()` (os testes). Prefixo `/api`; todo erro sai como `{ statusCode, message: string[] }`.
+ * `getHttpServer()` (os testes). Prefixo `/api`; todo erro sai como `{ statusCode, message: string[] }`; todo pedido
+ * fora GET, HEAD e OPTIONS vem com `Content-Type: application/json` (senão, 415).
  */
 export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   const log = opcoes.dependencias?.log ?? registradorConsole;
@@ -101,12 +102,14 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
 
   // Sem o logger do Nest: o serviço escreve pelo `Registrador`, e na partida que falha quem chamou conta o motivo.
   // `abortOnError: false`: sem ele o Nest dá `process.abort()` em vez de rejeitar a promessa.
-  // `bodyParser: false`: o parser de JSON entra à mão, para o `corpoNaoEJson` vir logo depois dele (a API só fala JSON).
+  // `bodyParser: false`: o parser de JSON entra à mão, com o `exigirJson` antes dele e o `corpoNaoEJson` logo depois
+  // (a API só fala JSON).
   const app = await NestFactory.create<NestExpressApplication>(AppModule.registrar(opcoes, dependencias), {
     logger: false,
     abortOnError: false,
     bodyParser: false,
   });
+  app.use(exigirJson);
   app.useBodyParser('json');
   app.use(corpoNaoEJson);
   app.setGlobalPrefix('api');

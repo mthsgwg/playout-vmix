@@ -210,7 +210,7 @@ describe('no ar (o runtime dentro do serviço)', () => {
     await primeiro.ciclo(t('09:55'));
     primeiro.teste.relogio.avancar(5 * 60_000);
 
-    const assumir = await primeiro.teste.http.post('/api/no-ar/assumir-manual');
+    const assumir = await primeiro.teste.http.post('/api/no-ar/assumir-manual').send({});
     expect(assumir.status).toBe(200);
     expect(assumir.body).toMatchObject({
       agora: t('10:00'),
@@ -230,7 +230,7 @@ describe('no ar (o runtime dentro do serviço)', () => {
     expect(segundo.rt.vmix.chamadas).toEqual([]);
     expect((await segundo.teste.http.get('/api/no-ar')).body).toMatchObject({ data: SABADO, manual: true });
 
-    const retomar = await segundo.teste.http.post('/api/no-ar/retomar');
+    const retomar = await segundo.teste.http.post('/api/no-ar/retomar').send({});
     expect(retomar.status).toBe(200);
     expect(retomar.body).toMatchObject({ data: SABADO, manual: false });
     await segundo.ciclo(t('10:11'));
@@ -255,12 +255,12 @@ describe('no ar (o runtime dentro do serviço)', () => {
     await servico.ciclo(t('09:55'));
     await servico.ciclo(t('10:00'));
     servico.teste.relogio.avancar(5 * 60_000);
-    expect((await servico.teste.http.post('/api/no-ar/assumir-manual')).status).toBe(200);
+    expect((await servico.teste.http.post('/api/no-ar/assumir-manual').send({})).status).toBe(200);
     await servico.ciclo(t('10:02'));
 
     servico.teste.relogio.avancar(3 * 60_000);
     const antes = servico.rt.vmix.chamadas.length;
-    expect((await servico.teste.http.post('/api/no-ar/retomar')).status).toBe(200);
+    expect((await servico.teste.http.post('/api/no-ar/retomar').send({})).status).toBe(200);
     await servico.ciclo(t('10:03'));
     await esvaziar();
     // A abertura volta ao ar na posição do relógio, e o que o operador carregou no manual é varrido depois.
@@ -307,20 +307,20 @@ describe('no ar (o runtime dentro do serviço)', () => {
     await servico.ciclo(t('10:00'));
     servico.teste.relogio.avancar(5 * 60_000);
 
-    expect((await servico.teste.http.post('/api/no-ar/assumir-manual')).status).toBe(200);
-    const assumirDeNovo = await servico.teste.http.post('/api/no-ar/assumir-manual');
+    expect((await servico.teste.http.post('/api/no-ar/assumir-manual').send({})).status).toBe(200);
+    const assumirDeNovo = await servico.teste.http.post('/api/no-ar/assumir-manual').send({});
     expect(assumirDeNovo.status).toBe(200);
     expect(assumirDeNovo.body).toMatchObject({ data: SABADO, manual: true });
 
     servico.teste.relogio.avancar(60_000);
-    expect((await servico.teste.http.post('/api/no-ar/retomar')).status).toBe(200);
+    expect((await servico.teste.http.post('/api/no-ar/retomar').send({})).status).toBe(200);
     await servico.ciclo(t('10:01'));
     await esvaziar();
 
     // Já no automático: o segundo retomar não refaz o ar nem varre os órfãos.
     const marcar = jest.spyOn(servico.playout.runtime, 'marcarEstadoDesconhecido');
     const antes = servico.rt.vmix.chamadas.length;
-    const retomarDeNovo = await servico.teste.http.post('/api/no-ar/retomar');
+    const retomarDeNovo = await servico.teste.http.post('/api/no-ar/retomar').send({});
     expect(retomarDeNovo.status).toBe(200);
     expect(retomarDeNovo.body).toMatchObject({ data: SABADO, manual: false });
     await servico.ciclo(t('10:01') + 250);
@@ -373,7 +373,7 @@ describe('no ar (o runtime dentro do serviço)', () => {
     });
 
     for (const rota of ['/api/no-ar/assumir-manual', '/api/no-ar/retomar']) {
-      const res = await servico.teste.http.post(rota);
+      const res = await servico.teste.http.post(rota).send({});
       expect(res.status).toBe(409);
       expect(res.body).toEqual({ statusCode: 409, message: ['nenhuma grade no ar'] });
     }

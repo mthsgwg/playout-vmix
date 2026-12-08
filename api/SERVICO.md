@@ -62,6 +62,11 @@ e fica no registro da data.
 Todas começam por `/api`, falam JSON e, no erro, respondem `{ "statusCode": 409, "message": ["texto em português"] }`.
 `:data` é `AAAA-MM-DD`; `:dia` é o dia da semana, de 0 (domingo) a 6 (sábado).
 
+Os pedidos que mudam alguma coisa (`POST`, `PUT`, `DELETE`) precisam do cabeçalho `Content-Type: application/json`,
+mesmo os que não levam corpo (mande `{}`); sem ele, a resposta é 415 (`tipo de conteúdo não aceito: envie
+application/json`). Assim uma página qualquer aberta num navegador da rede interna não consegue mandar o serviço armar,
+desarmar ou assumir o manual.
+
 | Método e rota | O que faz |
 | --- | --- |
 | `GET /api/saude` | O serviço está de pé, e a versão. |

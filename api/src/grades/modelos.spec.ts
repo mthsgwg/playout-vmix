@@ -287,16 +287,21 @@ describe('modelos (grade modelo por dia da semana)', () => {
     it.each([
       ['sem corpo', undefined],
       ['corpo que não é objeto (lista)', []],
-      ['corpo que é texto', 'itens'],
       ['sem itens', {}],
       ['itens que não é lista', { itens: 'x' }],
       ['itens null', { itens: null }],
     ])('%s: 400 com o caminho "itens"', async (_nome, corpo) => {
-      const pedido = teste.http.put('/api/modelos/6');
+      const pedido = teste.http.put('/api/modelos/6').set('Content-Type', 'application/json');
       const res = await (corpo === undefined ? pedido : pedido.send(corpo as object));
       expect(res.status).toBe(400);
       expect(res.body.message).toHaveLength(1);
       expect(res.body.message[0]).toMatch(/^itens: /);
+    });
+
+    it('corpo que é texto: 415, antes da leitura (a API só aceita JSON)', async () => {
+      const res = await teste.http.put('/api/modelos/6').send('itens');
+      expect(res.status).toBe(415);
+      expect(res.body).toEqual({ statusCode: 415, message: ['tipo de conteúdo não aceito: envie application/json'] });
     });
 
     it('corpo com JSON malformado: 400 com a dica do JSON', async () => {
@@ -359,7 +364,7 @@ describe('modelos (grade modelo por dia da semana)', () => {
 
   describe('outros métodos', () => {
     it('DELETE não existe: 404 no formato do serviço', async () => {
-      const res = await teste.http.delete('/api/modelos/6');
+      const res = await teste.http.delete('/api/modelos/6').send({});
       expect(res.status).toBe(404);
       expect(res.body).toEqual({ statusCode: 404, message: ['rota não encontrada'] });
     });

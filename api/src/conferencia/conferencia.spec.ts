@@ -1031,7 +1031,7 @@ describe('conferência da grade', () => {
     it('sem corpo: 400 pedindo a data', async () => {
       const servico = await subir();
 
-      const res = await servico.teste.http.post('/api/conferencia');
+      const res = await servico.teste.http.post('/api/conferencia').set('Content-Type', 'application/json');
 
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ statusCode: 400, message: ['data: obrigatório'] });

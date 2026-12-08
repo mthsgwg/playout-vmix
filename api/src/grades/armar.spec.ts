@@ -163,14 +163,14 @@ describe('armar, desarmar e editar a grade armada', () => {
   /** O rascunho do sábado, pelo caminho da tela: o modelo do sábado e a grade gerada dele. */
   async function rascunho(servico: Servico, itens: object[], gravacoes: object[] = []): Promise<GradeSalva> {
     expect((await servico.teste.http.put('/api/modelos/6').send({ itens, gravacoes })).status).toBe(200);
-    const gerar = await servico.teste.http.post(`/api/grades/${SABADO}/gerar`);
+    const gerar = await servico.teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
     expect(gerar.status).toBe(200);
     return gerar.body as GradeSalva;
   }
 
   async function armada(servico: Servico, itens: object[], gravacoes: object[] = []): Promise<GradeSalva> {
     await rascunho(servico, itens, gravacoes);
-    const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+    const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
     expect(res.status).toBe(200);
     return res.body.grade as GradeSalva;
   }
@@ -193,7 +193,7 @@ describe('armar, desarmar e editar a grade armada', () => {
         live('missa', 'Missa', '10:00', '11:30', 'srt  missa', arquivo('D:\\reserva.mp4')),
       ]);
 
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(200);
       expect(res.body.conflitos).toEqual([]);
       const { grade } = res.body;
@@ -233,7 +233,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       ]);
       const antes = await guardada(servico);
 
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(422);
       expect(res.body).toEqual({
         statusCode: 422,
@@ -254,7 +254,7 @@ describe('armar, desarmar e editar a grade armada', () => {
         gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal')),
         gravado('show', 'Show', null, arquivo('D:\\show.mp4')),
       ]);
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(422);
       expect(res.body.message).toEqual([
         '"Jornal": a pasta "D:\\Jornal" não tem nenhum vídeo',
@@ -267,7 +267,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       const servico = await subir();
       soltos = [arq('D:\\abertura.mp4')];
       await rascunho(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(200);
       expect(vmixEstado).toHaveBeenCalledTimes(0);
       expect(await textosDosEventos(servico)).toEqual(['armar: 12h00 — grade de sábado 12/12 armada (1 item)']);
@@ -277,7 +277,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       const servico = await subir();
       vmixEstado.mockRejectedValue(new Error('vMix estado: sem resposta em 2000 ms'));
       await rascunho(servico, [live('missa', 'Missa', '10:00', '11:30', 'SRT Missa', null)]);
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(422);
       expect(res.body).toEqual({
         statusCode: 422,
@@ -295,7 +295,7 @@ describe('armar, desarmar e editar a grade armada', () => {
         live('missa', 'Missa', '10:00', '11:00', 'SRT Outra', null),
         live('culto', 'Culto', '11:00', '12:00', '3', null),
       ]);
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(422);
       expect(res.body.message).toEqual([
         '"Missa": não achei o input "SRT Outra" no vMix',
@@ -309,7 +309,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       const servico = await subir(noSabado('06:00:00'));
       soltos = [arq('D:\\abertura.mp4')];
       await rascunho(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
         statusCode: 409,
@@ -330,7 +330,7 @@ describe('armar, desarmar e editar a grade armada', () => {
         servico.teste.relogio.avancar(5_000);
         return 30 * MIN;
       });
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(409);
       expect(res.body.message[0]).toMatch(/^a grade de 12\/12 já começou às 06h00/);
       expect((await guardada(servico)).armada).toBe(false);
@@ -338,25 +338,25 @@ describe('armar, desarmar e editar a grade armada', () => {
 
     it('sem grade: 404; já armada: 409; sem itens: 400', async () => {
       const servico = await subir();
-      const semGrade = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const semGrade = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(semGrade.status).toBe(404);
       expect(semGrade.body).toEqual({ statusCode: 404, message: ['não há grade de sábado 12/12'] });
 
       soltos = [arq('D:\\abertura.mp4')];
       await armada(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
-      const deNovo = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const deNovo = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(deNovo.status).toBe(409);
       expect(deNovo.body).toEqual({ statusCode: 409, message: ['a grade já está armada'] });
 
       await servico.grades.update({ data: SABADO }, { armada: false, armadaEm: null, itens: [] });
-      const vazia = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const vazia = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(vazia.status).toBe(400);
       expect(vazia.body).toEqual({ statusCode: 400, message: ['a grade não tem itens para armar'] });
     });
 
     it(':data inválida: 400', async () => {
       const servico = await subir();
-      const res = await servico.teste.http.post('/api/grades/2026-02-30/armar');
+      const res = await servico.teste.http.post('/api/grades/2026-02-30/armar').send({});
       expect(res.status).toBe(400);
       expect(res.body.message[0]).toMatch(/^data: data inválida "2026-02-30"/);
     });
@@ -369,7 +369,7 @@ describe('armar, desarmar e editar a grade armada', () => {
         await servico.grades.update({ data: SABADO }, { armada: true, armadaEm: 1 });
         return 30 * MIN;
       });
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(409);
       expect(res.body.message).toEqual(['a grade já está armada']);
       expect(await guardada(servico)).toMatchObject({ armada: true, armadaEm: 1 });
@@ -386,7 +386,7 @@ describe('armar, desarmar e editar a grade armada', () => {
         expect((await servico.teste.http.put(`/api/grades/${SABADO}`).send(editado)).status).toBe(200);
         return 30 * MIN;
       });
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(409);
       expect(res.body.message).toEqual(['a grade de sábado 12/12 mudou enquanto era armada; confira e arme de novo']);
       expect(await guardada(servico)).toMatchObject({ armada: false, itens: [{ nome: 'Abertura nova' }] });
@@ -401,7 +401,7 @@ describe('armar, desarmar e editar a grade armada', () => {
         [gravado('a', 'A', '13:00', arquivo('D:\\a.mp4')), gravado('b', 'B', '13:30', arquivo('D:\\b.mp4'))],
         [{ horario: '12:55', comando: 'iniciar' }],
       );
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
       expect(res.status).toBe(200);
       expect(res.body.conflitos).toEqual([
         '"A" passa das 13h30 em 6 min',
@@ -419,7 +419,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       await servico.ciclo(t('09:50'));
       expect(servico.playout.dataEmAndamento).toBe(SABADO);
 
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({});
       expect(res.status).toBe(409);
       expect(res.body).toEqual({ statusCode: 409, message: ['a grade está no ar; use Assumir manual'] });
       expect((await guardada(servico)).armada).toBe(true);
@@ -432,7 +432,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       // Sem ciclo do runtime: o motor não nasceu, então não é a recusa do "no ar".
       servico.teste.relogio.agora = t('10:00');
 
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({});
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
         statusCode: 409,
@@ -448,7 +448,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
       servico.teste.relogio.agora = t('10:00') - 1;
 
-      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`)).status).toBe(200);
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({})).status).toBe(200);
       expect((await guardada(servico)).armada).toBe(false);
     });
 
@@ -460,7 +460,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       await servico.ciclo(t('10:00'));
       expect(servico.playout.dataEmAndamento).toBe(SABADO);
 
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({});
       expect(res.status).toBe(409);
       expect(res.body).toEqual({ statusCode: 409, message: ['a grade está no ar; use Assumir manual'] });
     });
@@ -471,7 +471,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       const grade = await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
       servico.teste.relogio.avancar(60_000);
 
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({});
       expect(res.status).toBe(200);
       const rascunhoDeVolta = {
         ...grade,
@@ -490,7 +490,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(servico.playout.dataEmAndamento).toBeNull();
       expect(servico.rt.vmix.chamadas).toEqual([]);
 
-      const deNovo = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      const deNovo = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({});
       expect(deNovo.status).toBe(409);
       expect(deNovo.body).toEqual({ statusCode: 409, message: ['a grade de sábado 12/12 não está armada'] });
     });
@@ -745,7 +745,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       const grade = await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
       let desarmar!: Promise<{ status: number }>;
       midia.duracaoMs.mockImplementationOnce(async () => {
-        desarmar = servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).then((r) => r);
+        desarmar = servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({}).then((r) => r);
         // Tempo para o desarmar chegar ao serviço e esperar a vez.
         await new Promise((resolve) => setTimeout(resolve, 20));
         return 30 * MIN;
@@ -836,7 +836,7 @@ describe('armar, desarmar e editar a grade armada', () => {
     it('desarmar: com a gravação presa, o ciclo do preparo já não cria o motor', async () => {
       const { servico } = await antesDoPreparo();
       const { chegou, soltar } = prenderGravacao(servico);
-      const pedido = servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).then((r) => r);
+      const pedido = servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({}).then((r) => r);
       await chegou;
       await servico.ciclo(t('09:50'));
       expect(servico.playout.dataEmAndamento).toBeNull();
@@ -860,7 +860,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       const { servico } = await antesDoPreparo();
       pastas['D:\\Jornal'].push(arq('D:\\Jornal\\ep-2.mp4'));
       const { chegou, soltar } = prenderGravacao(servico);
-      const pedido = servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`).then((r) => r);
+      const pedido = servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`).send({}).then((r) => r);
       await chegou;
       await servico.ciclo(t('09:50'));
       expect(caminhoDoJornal(servico)).toBe('D:\\Jornal\\ep-2.mp4');
@@ -871,7 +871,7 @@ describe('armar, desarmar e editar a grade armada', () => {
     it('gravação que falha: 500, e o runtime volta ao que o banco tem', async () => {
       const { servico, grade } = await antesDoPreparo();
       jest.spyOn(servico.grades, 'update').mockRejectedValueOnce(new Error('disco cheio'));
-      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`)).status).toBe(500);
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({})).status).toBe(500);
       jest.spyOn(servico.grades, 'update').mockRejectedValueOnce(new Error('disco cheio'));
       expect((await editar(servico, comJornal2(grade))).status).toBe(500);
 
@@ -912,7 +912,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       jest.clearAllMocks();
       servico.teste.relogio.avancar(2 * MIN);
 
-      const res = await servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`).send({});
       expect(res.status).toBe(200);
       expect(res.body.itens[0].congelado).toEqual({
         tipo: 'gravado',
@@ -923,7 +923,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect((await textosDosEventos(servico)).at(-1)).toBe('edicao: 12h02 — grade de 12/12 editada');
 
       // A live: só a reserva da pasta muda; a key do input fica, sem ler o vMix.
-      const daLive = await servico.teste.http.post(`/api/grades/${SABADO}/itens/missa/reescolher`);
+      const daLive = await servico.teste.http.post(`/api/grades/${SABADO}/itens/missa/reescolher`).send({});
       expect(daLive.status).toBe(200);
       expect(daLive.body.itens[1].congelado).toEqual({
         tipo: 'live',
@@ -942,7 +942,8 @@ describe('armar, desarmar e editar a grade armada', () => {
         gravado('show', 'Show', null, arquivo('D:\\show.mp4')),
         live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', arquivo('D:\\show.mp4')),
       ]);
-      const reescolher = (id: string) => servico.teste.http.post(`/api/grades/${SABADO}/itens/${id}/reescolher`);
+      const reescolher = (id: string) =>
+        servico.teste.http.post(`/api/grades/${SABADO}/itens/${id}/reescolher`).send({});
 
       for (const id of ['show', 'missa']) {
         const res = await reescolher(id);
@@ -958,7 +959,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(vazia.status).toBe(422);
       expect(vazia.body.message).toEqual(['"Jornal": a pasta "D:\\Jornal" não tem nenhum vídeo']);
 
-      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`)).status).toBe(200);
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({})).status).toBe(200);
       const desarmada = await reescolher('jornal');
       expect(desarmada.status).toBe(409);
       expect(desarmada.body.message).toEqual(['a grade de sábado 12/12 não está armada']);

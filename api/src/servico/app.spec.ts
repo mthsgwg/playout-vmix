@@ -87,6 +87,61 @@ describe('serviço', () => {
     });
   });
 
+  describe('pedido que muda algo só com Content-Type application/json', () => {
+    const SO_JSON = { statusCode: 415, message: ['tipo de conteúdo não aceito: envie application/json'] };
+
+    it('POST em text/plain: 415, e a rota nem roda', async () => {
+      teste = await criarAppDeTeste();
+      const res = await teste.http.post('/api/no-ar/assumir-manual').set('Content-Type', 'text/plain').send('{}');
+      expect(res.status).toBe(415);
+      expect(res.body).toEqual(SO_JSON);
+    });
+
+    it('POST, PUT e DELETE sem Content-Type: 415', async () => {
+      teste = await criarAppDeTeste();
+      for (const pedido of [
+        teste.http.post('/api/no-ar/assumir-manual'),
+        teste.http.post('/api/grades/2026-12-12/armar'),
+        teste.http.put('/api/modelos/6'),
+        teste.http.delete('/api/grades/2026-12-12'),
+      ]) {
+        const res = await pedido;
+        expect(res.status).toBe(415);
+        expect(res.body).toEqual(SO_JSON);
+      }
+    });
+
+    it('formulário (o que uma página de outra origem manda sem perguntar): 415', async () => {
+      teste = await criarAppDeTeste();
+      const res = await teste.http.post('/api/grades/2026-12-12/gerar').type('form').send({ substituir: 'true' });
+      expect(res.status).toBe(415);
+      expect(res.body).toEqual(SO_JSON);
+    });
+
+    it('application/json, com corpo vazio ou com charset: o pedido segue normalmente', async () => {
+      teste = await criarAppDeTeste();
+      const nenhumaGrade = { statusCode: 409, message: ['nenhuma grade no ar'] };
+      const vazio = await teste.http.post('/api/no-ar/assumir-manual').send({});
+      expect(vazio.status).toBe(409);
+      expect(vazio.body).toEqual(nenhumaGrade);
+      const semCorpo = await teste.http.post('/api/no-ar/retomar').set('Content-Type', 'application/json');
+      expect(semCorpo.status).toBe(409);
+      expect(semCorpo.body).toEqual(nenhumaGrade);
+      const comCharset = await teste.http
+        .post('/api/no-ar/assumir-manual')
+        .set('Content-Type', 'Application/JSON; charset=utf-8')
+        .send('{}');
+      expect(comCharset.status).toBe(409);
+      expect(comCharset.body).toEqual(nenhumaGrade);
+    });
+
+    it('GET e HEAD não precisam de Content-Type', async () => {
+      teste = await criarAppDeTeste();
+      expect((await teste.http.get('/api/saude')).status).toBe(200);
+      expect((await teste.http.head('/api/saude')).status).toBe(200);
+    });
+  });
+
   describe('eventos', () => {
     it('registrar e ler em ordem', async () => {
       teste = await criarAppDeTeste();

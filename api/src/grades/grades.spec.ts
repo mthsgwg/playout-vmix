@@ -134,7 +134,7 @@ describe('grades (a grade de cada data)', () => {
 
     it('gerar não muda o modelo, e uma edição do modelo depois não muda a grade', async () => {
       const modelo = await modeloDoSabado();
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
       await teste.http.put('/api/modelos/6').send({ itens: [jornal({ id: 'outro', nome: 'Outro' })] });
       expect((await teste.http.get(`/api/grades/${SABADO}`)).body.grade.itens.map((i: ItemDia) => i.id)).toEqual(
         modelo.itens.map((i) => i.id),
@@ -143,9 +143,9 @@ describe('grades (a grade de cada data)', () => {
 
     it('o dia da semana vem da data: o mesmo modelo serve a todo sábado, e domingo é outro modelo', async () => {
       await modeloDoSabado([jornal({ id: 'sab' })]);
-      expect((await teste.http.post('/api/grades/2026-12-19/gerar')).body.itens[0].id).toBe('sab');
-      expect((await teste.http.post('/api/grades/2027-01-02/gerar')).body.itens[0].id).toBe('sab');
-      const domingo = await teste.http.post('/api/grades/2026-12-13/gerar');
+      expect((await teste.http.post('/api/grades/2026-12-19/gerar').send({})).body.itens[0].id).toBe('sab');
+      expect((await teste.http.post('/api/grades/2027-01-02/gerar').send({})).body.itens[0].id).toBe('sab');
+      const domingo = await teste.http.post('/api/grades/2026-12-13/gerar').send({});
       expect(domingo.status).toBe(404);
     });
 
@@ -181,7 +181,7 @@ describe('grades (a grade de cada data)', () => {
 
     it('substituir também volta a copiar o modelo sobre um rascunho editado', async () => {
       await modeloDoSabado([jornal({ id: 'a' })]);
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
       await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [jornal({ id: 'editado' })] });
       const res = await teste.http.post(`/api/grades/${SABADO}/gerar`).send({ substituir: true });
       expect(res.body.itens.map((i: ItemDia) => i.id)).toEqual(['a']);
@@ -203,7 +203,7 @@ describe('grades (a grade de cada data)', () => {
 
     it('guarda a hora do serviço em atualizadoEm', async () => {
       await modeloDoSabado();
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
       expect((await repositorio.findOneByOrFail({ data: SABADO })).atualizadoEm).toBe(
         Date.parse('2026-12-10T12:00:00-03:00'),
       );
@@ -215,7 +215,7 @@ describe('grades (a grade de cada data)', () => {
       ['substituir false', { substituir: false }],
     ])('%s: gera (o corpo é opcional)', async (_nome, corpo) => {
       await modeloDoSabado();
-      const pedido = teste.http.post(`/api/grades/${SABADO}/gerar`);
+      const pedido = teste.http.post(`/api/grades/${SABADO}/gerar`).set('Content-Type', 'application/json');
       const res = await (corpo === undefined ? pedido : pedido.send(corpo));
       expect(res.status).toBe(200);
     });
@@ -256,7 +256,7 @@ describe('grades (a grade de cada data)', () => {
       pastas['D:\\Programas\\Jornal'] = [arq('D:\\Programas\\Jornal\\ep-10.mp4', RECENTE, 321)];
       soltos = [arq('D:\\reserva.mp4', RECENTE, 654)];
       await modeloDoSabado();
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
 
       const res = await teste.http.get(`/api/grades/${SABADO}`);
       expect(res.status).toBe(200);
@@ -291,7 +291,7 @@ describe('grades (a grade de cada data)', () => {
         arq('D:\\Programas\\Jornal\\ep-07.mp4', '2026-11-10T10:00:00-03:00'),
       ];
       await modeloDoSabado([jornal({ id: 'jornal' })]);
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
 
       const res = await teste.http.get(`/api/grades/${SABADO}`);
       expect(res.status).toBe(200);
@@ -310,7 +310,7 @@ describe('grades (a grade de cada data)', () => {
     it('a prévia lê o arquivo de uma origem "arquivo" pelo info, e sem o ffprobe', async () => {
       soltos = [arq('D:\\Filmes\\filme.mp4', RECENTE, 5)];
       await modeloDoSabado([jornal({ id: 'filme', origem: { tipo: 'arquivo', caminho: 'D:\\Filmes\\filme.mp4' } })]);
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
 
       const res = await teste.http.get(`/api/grades/${SABADO}`);
       expect(res.body.previa[0]).toMatchObject({
@@ -332,7 +332,7 @@ describe('grades (a grade de cada data)', () => {
         jornal({ id: 'a', origem: { tipo: 'pasta', caminho: 'A' } }),
         jornal({ id: 'b', inicio: { tipo: 'fixo', horario: '07:00' }, origem: { tipo: 'pasta', caminho: 'B' } }),
       ]);
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
       const { previa } = (await teste.http.get(`/api/grades/${SABADO}`)).body;
       expect(previa.map((p: { antigo: boolean }) => p.antigo)).toEqual([false, true]);
     });
@@ -340,7 +340,7 @@ describe('grades (a grade de cada data)', () => {
     it('prévia com pasta vazia: erro no item, GET 200', async () => {
       pastas['D:\\Programas\\Jornal'] = [];
       await modeloDoSabado([jornal({ id: 'jornal' })]);
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
 
       const res = await teste.http.get(`/api/grades/${SABADO}`);
       expect(res.status).toBe(200);
@@ -368,7 +368,7 @@ describe('grades (a grade de cada data)', () => {
         }),
         missa({ id: 'missa' }),
       ]);
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
 
       const res = await teste.http.get(`/api/grades/${SABADO}`);
       expect(res.status).toBe(200);
@@ -407,7 +407,7 @@ describe('grades (a grade de cada data)', () => {
           reserva: { tipo: 'pasta', caminho: 'D:\\Reservas' },
         }),
       ]);
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
 
       const { previa } = (await teste.http.get(`/api/grades/${SABADO}`)).body;
       expect(previa[0]).toEqual({ itemId: 'sem', arquivo: null, antigo: false, erro: null, reserva: null });
@@ -508,7 +508,7 @@ describe('grades (a grade de cada data)', () => {
 
     async function comRascunho(): Promise<void> {
       await modeloDoSabado();
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
     }
 
     it('PUT do rascunho valida como o modelo', async () => {
@@ -629,8 +629,8 @@ describe('grades (a grade de cada data)', () => {
   describe('DELETE /api/grades/:data', () => {
     it('apaga o rascunho (204), e o GET passa a dar 404', async () => {
       await modeloDoSabado();
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
-      const res = await teste.http.delete(`/api/grades/${SABADO}`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      const res = await teste.http.delete(`/api/grades/${SABADO}`).send({});
       expect(res.status).toBe(204);
       expect(res.text).toBe('');
       expect((await teste.http.get(`/api/grades/${SABADO}`)).status).toBe(404);
@@ -639,21 +639,21 @@ describe('grades (a grade de cada data)', () => {
 
     it('só apaga a grade da data', async () => {
       await modeloDoSabado([jornal({ id: 'a' })]);
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
-      await teste.http.post('/api/grades/2026-12-19/gerar');
-      await teste.http.delete(`/api/grades/${SABADO}`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      await teste.http.post('/api/grades/2026-12-19/gerar').send({});
+      await teste.http.delete(`/api/grades/${SABADO}`).send({});
       expect((await repositorio.find()).map((g) => g.data)).toEqual(['2026-12-19']);
     });
 
     it('sem grade: 404', async () => {
-      const res = await teste.http.delete(`/api/grades/${SABADO}`);
+      const res = await teste.http.delete(`/api/grades/${SABADO}`).send({});
       expect(res.status).toBe(404);
       expect(res.body).toEqual({ statusCode: 404, message: ['não há grade de sábado 12/12'] });
     });
 
     it('DELETE de grade armada: 409', async () => {
       await gravarArmada(SABADO, [jornalCongelado()]);
-      const res = await teste.http.delete(`/api/grades/${SABADO}`);
+      const res = await teste.http.delete(`/api/grades/${SABADO}`).send({});
       expect(res.status).toBe(409);
       expect(res.body).toEqual({
         statusCode: 409,
@@ -663,7 +663,7 @@ describe('grades (a grade de cada data)', () => {
     });
 
     it(':data que não existe: 400', async () => {
-      const res = await teste.http.delete('/api/grades/2027-02-29');
+      const res = await teste.http.delete('/api/grades/2027-02-29').send({});
       expect(res.status).toBe(400);
       expect(res.body.message[0]).toMatch(/^data: data inválida/);
     });
@@ -679,11 +679,11 @@ describe('grades (a grade de cada data)', () => {
         .put('/api/modelos/0')
         .send({ itens: [missa({ id: 'dom', inicio: { tipo: 'fixo', horario: '08:15:30' } })] });
       // geradas fora de ordem
-      await teste.http.post('/api/grades/2026-12-20/gerar'); // domingo, depois do intervalo
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
-      await teste.http.post('/api/grades/2026-12-13/gerar'); // domingo
-      await teste.http.post('/api/grades/2026-12-11/gerar'); // sexta
-      await teste.http.post('/api/grades/2026-12-04/gerar'); // sexta, antes do intervalo
+      await teste.http.post('/api/grades/2026-12-20/gerar').send({}); // domingo, depois do intervalo
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      await teste.http.post('/api/grades/2026-12-13/gerar').send({}); // domingo
+      await teste.http.post('/api/grades/2026-12-11/gerar').send({}); // sexta
+      await teste.http.post('/api/grades/2026-12-04/gerar').send({}); // sexta, antes do intervalo
       await gravarArmada('2026-12-13', [jornalCongelado()]); // a de domingo, armada, com 1 item
 
       const res = await teste.http.get('/api/grades?de=2026-12-11&ate=2026-12-13');
@@ -697,7 +697,7 @@ describe('grades (a grade de cada data)', () => {
 
     it('primeiro é o horário fixo do primeiro item, ou null se a grade ficou sem itens', async () => {
       await modeloDoSabado();
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
       await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [] });
       const res = await teste.http.get(`/api/grades?de=${SABADO}&ate=${SABADO}`);
       expect(res.body).toEqual([{ data: SABADO, armada: false, itens: 0, primeiro: null }]);
@@ -705,14 +705,14 @@ describe('grades (a grade de cada data)', () => {
 
     it('as duas pontas entram, e sem grade nenhuma a lista é vazia', async () => {
       await modeloDoSabado();
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
       expect((await teste.http.get(`/api/grades?de=${SABADO}&ate=${SABADO}`)).body).toHaveLength(1);
       expect((await teste.http.get('/api/grades?de=2026-12-13&ate=2026-12-20')).body).toEqual([]);
     });
 
     it('não lê o disco (a lista não tem prévia)', async () => {
       await modeloDoSabado();
-      await teste.http.post(`/api/grades/${SABADO}/gerar`);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
       await teste.http.get(`/api/grades?de=${SABADO}&ate=${SABADO}`);
       expect(arquivos.listar).not.toHaveBeenCalled();
       expect(arquivos.info).not.toHaveBeenCalled();
