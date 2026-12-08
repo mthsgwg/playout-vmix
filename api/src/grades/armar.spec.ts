@@ -425,6 +425,46 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect((await guardada(servico)).armada).toBe(true);
     });
 
+    it('desarmar a grade que já começou: 409, e ela segue armada', async () => {
+      const servico = await subir(noSabado('09:00:00'));
+      soltos = [arq('D:\\abertura.mp4')];
+      await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      // Sem ciclo do runtime: o motor não nasceu, então não é a recusa do "no ar".
+      servico.teste.relogio.agora = t('10:00');
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        statusCode: 409,
+        message: ['a grade de sábado 12/12 já começou; desarmar apagaria o registro dela'],
+      });
+      expect((await guardada(servico)).armada).toBe(true);
+      expect(await textosDosEventos(servico)).toEqual(['armar: 09h00 — grade de sábado 12/12 armada (1 item)']);
+    });
+
+    it('desarmar um milissegundo antes do primeiro item ainda pode', async () => {
+      const servico = await subir(noSabado('09:00:00'));
+      soltos = [arq('D:\\abertura.mp4')];
+      await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      servico.teste.relogio.agora = t('10:00') - 1;
+
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`)).status).toBe(200);
+      expect((await guardada(servico)).armada).toBe(false);
+    });
+
+    it('desarmar a grade no ar e já começada: o motivo é o do "no ar"', async () => {
+      const servico = await subir(noSabado('09:00:00'));
+      soltos = [arq('D:\\abertura.mp4')];
+      await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      servico.teste.relogio.agora = t('10:00');
+      await servico.ciclo(t('10:00'));
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ statusCode: 409, message: ['a grade está no ar; use Assumir manual'] });
+    });
+
     it('desarmar volta ao rascunho sem congelado, com evento, e o runtime não a usa mais', async () => {
       const servico = await subir();
       soltos = [arq('D:\\abertura.mp4')];

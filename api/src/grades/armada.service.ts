@@ -47,6 +47,16 @@ function recusarSeJaComecou(data: string, itens: ItemModelo[], agora: Instante):
   );
 }
 
+/**
+ * Desarmar a grade que já começou apagaria o `congelado` dela, e sem ele o registro do que foi ao ar vira 404: 409.
+ * No ar, quem recusa antes é o `PlayoutService.aplicar` (o caminho é "Assumir manual"), então aqui nunca se chega.
+ */
+function recusarDesarmarSeJaComecou(data: string, itens: ItemModelo[], agora: Instante): void {
+  const primeiro = itens[0]?.inicio;
+  if (primeiro?.tipo !== 'fixo' || agora < instante(data, primeiro.horario)) return;
+  falhar(409, `a grade de ${textoDaData(data)} já começou; desarmar apagaria o registro dela`);
+}
+
 /** O item como o banco o devolve (`simple-json`): só o que o JSON guarda. */
 const comoJson = (valor: unknown): unknown => JSON.parse(JSON.stringify(valor));
 
@@ -103,7 +113,10 @@ export class ArmadaService {
     return this.umaPorVez(data, () => this.armarJa(data));
   }
 
-  /** Volta a grade a rascunho, sem nada congelado. Não armada 409; no ar 409 (lá o caminho é "Assumir manual"). */
+  /**
+   * Volta a grade a rascunho, sem nada congelado. Não armada 409; no ar 409 (lá o caminho é "Assumir manual"); que já
+   * começou 409 (o registro dela vem do congelado).
+   */
   desarmar(data: string): Promise<GradeSalva> {
     return this.umaPorVez(data, () => this.desarmarJa(data));
   }
@@ -159,6 +172,8 @@ export class ArmadaService {
     if (!linha.armada) falhar(409, naoArmada(data));
 
     const agora = this.agora();
+    // No ar o motivo é o do `aplicar` (abaixo); fora do ar, a grade que já começou também não se desarma.
+    if (this.playout.dataEmAndamento !== data) recusarDesarmarSeJaComecou(data, linha.itens, agora);
     const itens = linha.itens.map((item) => ({ ...item, congelado: null }));
     // Sai do runtime antes de gravar (no ar, 409): daqui em diante nenhum motor nasce dela.
     this.playout.aplicar(data, null, agora);
