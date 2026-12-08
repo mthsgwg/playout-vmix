@@ -268,6 +268,62 @@ describe('no ar (o runtime dentro do serviço)', () => {
     expect(depois.at(-1)).toBe('10:03:00 removerOrfaos');
   });
 
+  it('assumir e retomar repetidos não mexem no ar nem gravam outro evento', async () => {
+    const servico = await subir(iso(SABADO, '09:55:00'));
+    await armar(servico, SABADO, [gravadoArmado('abertura', 'Abertura', 30, '10:00:00')]);
+    await servico.ciclo(t('09:55'));
+    await servico.ciclo(t('10:00'));
+    servico.teste.relogio.avancar(5 * 60_000);
+
+    expect((await servico.teste.http.post('/api/no-ar/assumir-manual')).status).toBe(200);
+    const assumirDeNovo = await servico.teste.http.post('/api/no-ar/assumir-manual');
+    expect(assumirDeNovo.status).toBe(200);
+    expect(assumirDeNovo.body).toMatchObject({ data: SABADO, manual: true });
+
+    servico.teste.relogio.avancar(60_000);
+    expect((await servico.teste.http.post('/api/no-ar/retomar')).status).toBe(200);
+    await servico.ciclo(t('10:01'));
+    await esvaziar();
+
+    // Já no automático: o segundo retomar não refaz o ar nem varre os órfãos.
+    const marcar = jest.spyOn(servico.playout.runtime, 'marcarEstadoDesconhecido');
+    const antes = servico.rt.vmix.chamadas.length;
+    const retomarDeNovo = await servico.teste.http.post('/api/no-ar/retomar');
+    expect(retomarDeNovo.status).toBe(200);
+    expect(retomarDeNovo.body).toMatchObject({ data: SABADO, manual: false });
+    await servico.ciclo(t('10:01') + 250);
+    await esvaziar();
+    expect(marcar).not.toHaveBeenCalled();
+    expect(servico.rt.vmix.chamadas.slice(antes)).toEqual([]);
+
+    await servico.playout.esperarGravacoes();
+    expect((await servico.eventos.find({ order: { id: 'ASC' } })).map((e) => e.texto)).toEqual([
+      '10h00 — operador assumiu o manual',
+      '10h01 — automação retomada pelo relógio',
+    ]);
+  });
+
+  it('na partida, o manual vem do último manual/retomar gravado (pela ordem de gravação, não pelo "em")', async () => {
+    const itens = [gravadoArmado('abertura', 'Abertura', 30, '10:00:00')];
+    const evento = (tipo: 'manual' | 'retomar', em: Instante) => ({ data: SABADO, em, tipo, chave: null, texto: tipo });
+    const primeiro = await subir(iso(SABADO, '09:00:00'));
+    await armar(primeiro, SABADO, itens);
+    // O mesmo "em": vale o gravado por último.
+    await primeiro.eventos.insert([evento('manual', t('10:00')), evento('retomar', t('10:00'))]);
+    await fechar(primeiro);
+
+    const segundo = await subir(iso(SABADO, '10:05:00'));
+    await segundo.ciclo(t('10:05'));
+    expect(segundo.playout.runtime.motor?.manual).toBe(false);
+    // Um "em" menor gravado depois (o relógio da máquina voltou): ainda vale o gravado por último.
+    await segundo.eventos.insert(evento('manual', t('09:59')));
+    await fechar(segundo);
+
+    const terceiro = await subir(iso(SABADO, '10:10:00'));
+    await terceiro.ciclo(t('10:10'));
+    expect(terceiro.playout.runtime.motor?.manual).toBe(true);
+  });
+
   it('sem grade: GET /api/no-ar com data null; assumir-manual 409', async () => {
     const servico = await subir(iso(SABADO, '10:00:00'));
     await servico.ciclo(t('10:00'));

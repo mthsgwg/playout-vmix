@@ -110,17 +110,25 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
     else this.gradesNoAr.definir(data, null, VAZIAS);
   }
 
-  /** "Assumir manual" na grade em andamento: o motor para de comandar o ar. Sem grade no ar, 409. */
+  /**
+   * "Assumir manual" na grade em andamento: o motor para de comandar o ar. Sem grade no ar, 409. Já no manual, nada
+   * muda (nem outro evento).
+   */
   async assumirManual(agora: Instante): Promise<void> {
     const { motor, data } = this.emAndamento();
+    if (motor.manual) return;
     motor.assumirManual();
     this.gradesNoAr.definirManual(data, true);
     await this.registrar(data, agora, 'manual', `${horaDoEvento(agora)} — operador assumiu o manual`);
   }
 
-  /** Volta à automação: o motor refaz o ar pelo relógio (o estado do vMix passa a ser desconhecido). Sem grade, 409. */
+  /**
+   * Volta à automação: o motor refaz o ar pelo relógio (o estado do vMix passa a ser desconhecido). Sem grade, 409. Já
+   * no automático, nada muda: um segundo clique não corta o ar de novo.
+   */
   async retomar(agora: Instante): Promise<void> {
     const { motor, data } = this.emAndamento();
+    if (!motor.manual) return;
     motor.retomar();
     this.runtime.marcarEstadoDesconhecido();
     this.gradesNoAr.definirManual(data, false);
@@ -161,13 +169,17 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
 
   /**
    * O que foi guardado da data: os fatos, na ordem; as chaves dos avisos já emitidos; e o manual, se o último evento
-   * `manual`/`retomar` é `manual`. Espera antes a fila de gravações, para ler tudo o que já está na memória.
+   * `manual`/`retomar` gravado (pelo `id`: o `em` vem do relógio da máquina, que pode voltar) é `manual`. Espera antes a
+   * fila de gravações, para ler tudo o que já está na memória.
    */
   private async sementesDoBanco(data: string): Promise<SementesMotor> {
     await this.esperarGravacoes();
     const fatos = await this.fatos.find({ where: { data }, order: { id: 'ASC' } });
     const eventos = await this.eventos.daData(data);
-    const ultimo = eventos.filter((e) => e.tipo === 'manual' || e.tipo === 'retomar').at(-1);
+    const ultimo = eventos
+      .filter((e) => e.tipo === 'manual' || e.tipo === 'retomar')
+      .sort((a, b) => a.id - b.id)
+      .at(-1);
     return {
       fatos: fatos.map((linha) => linha.fato),
       avisosEmitidos: eventos.flatMap((e) => (e.tipo === 'aviso' && e.chave !== null ? [e.chave] : [])),
