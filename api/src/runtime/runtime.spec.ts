@@ -1,10 +1,10 @@
 import { AoMudarSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
-import { GradeDoDia, Instante } from '../motor';
-import { grade, gravado, live, programaG, sinal } from '../motor/testes/fabricas';
+import { Aviso, EdicaoRecusada, Fato, GradeDoDia, Instante } from '../motor';
+import { grade, gravado, live, programaG, reserva, sinal } from '../motor/testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso, esvaziar, terminou } from '../motor/testes/portas-falsas';
 import { h, hms } from '../motor/testes/tempo';
-import { Runtime } from './runtime';
+import { DependenciasRuntime, Runtime } from './runtime';
 
 // Jest falha o teste em qualquer rejeição sem dono: todos os testes daqui também conferem que ciclo, leitura,
 // pulso e varredura nunca deixam uma escapar.
@@ -139,7 +139,7 @@ class FonteFalsa {
 }
 
 /** Runtime com tudo falso; `ciclo(t)` acerta o relógio das portas antes (as chamadas saem com a hora). */
-function montar(g: GradeDoDia | null = null) {
+function montar(g: GradeDoDia | null = null, extras: Partial<DependenciasRuntime> = {}) {
   const vmix = new VmixFalso();
   const gc = new GcFalso();
   const avisos = new AvisosFalsos();
@@ -159,6 +159,7 @@ function montar(g: GradeDoDia | null = null) {
     },
     sinalDeVida,
     log: { info: (msg) => linhas.push(`info: ${msg}`), erro: (msg) => linhas.push(`erro: ${msg}`) },
+    ...extras,
   });
   const ciclo = (agora: Instante) => {
     vmix.agora = agora;
@@ -655,6 +656,347 @@ describe('Runtime — sinal de vida', () => {
     });
     await runtime.ciclo(h('09:00'));
     await expect(runtime.pulsar(h('09:00:01'))).resolves.toBeUndefined();
+  });
+});
+
+describe('Runtime — sementes, fatos e avisos guardados', () => {
+  const liveComReserva = () => grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('R', 30) })]);
+
+  it('motor nasce com as sementes da data', async () => {
+    const consultas: string[] = [];
+    const { runtime, vmix, detectores, ciclo } = montar(liveComReserva(), {
+      sementes: (data) => {
+        consultas.push(data);
+        return {
+          fatos: [sinal('SRT-1', true, '10:00')],
+          avisosEmitidos: [],
+          manual: false,
+        };
+      },
+    });
+    await ciclo(h('10:30'));
+    // A decisão do detector repete o sinal da semente: não vira fato novo.
+    detectores[0].decidir('SRT-1', true, h('10:30'));
+    await ciclo(h('10:30') + 250);
+
+    expect(consultas).toEqual(['2026-11-29']);
+    expect(runtime.motor!.fatos()).toEqual([sinal('SRT-1', true, '10:00')]);
+    expect(noAr(vmix.chamadas)).toEqual(['10:30:00 noAr srt:SRT-1 corte pos:0']);
+  });
+
+  it('sementes ausentes, nulas ou que lançam: o motor nasce sem elas (e o erro vai para o log)', async () => {
+    const ausente = montar(liveComReserva());
+    await ausente.ciclo(h('10:30'));
+    expect(ausente.runtime.motor!.fatos()).toEqual([]);
+
+    const nula = montar(liveComReserva(), { sementes: () => null });
+    await nula.ciclo(h('10:30'));
+    expect(nula.runtime.motor!.fatos()).toEqual([]);
+    expect(nula.linhas.filter((l) => l.startsWith('erro'))).toEqual([]);
+
+    const quebrada = montar(liveComReserva(), {
+      sementes: () => {
+        throw new Error('banco fora');
+      },
+    });
+    await quebrada.ciclo(h('10:30'));
+    expect(quebrada.runtime.motor).not.toBeNull();
+    expect(quebrada.runtime.motor!.fatos()).toEqual([]);
+    expect(quebrada.runtime.motor!.manual).toBe(false);
+    expect(quebrada.linhas).toContain(
+      'erro: Grade de 2026-11-29: sementes não puderam ser lidas (banco fora); o motor nasce sem elas',
+    );
+  });
+
+  it('ganchos que são métodos do objeto de dependências mantêm o `this` desse objeto', async () => {
+    const vmix = new VmixFalso();
+    const deps = {
+      consultas: [] as string[],
+      fonte: new FonteFalsa(liveComReserva()),
+      portas: { vmix, gc: new GcFalso(), avisos: new AvisosFalsos() },
+      vmix: new LeitorVmixFalso(vmix),
+      criarDetector: (inputs: readonly string[], aoMudar: AoMudarSinal) => new DetectorFalso(inputs, aoMudar),
+      sinalDeVida: null,
+      log: { info: () => undefined, erro: () => undefined },
+      sementes(data: string) {
+        this.consultas.push(data);
+        return null;
+      },
+    };
+    await new Runtime(deps).ciclo(h('10:30'));
+    expect(deps.consultas).toEqual(['2026-11-29']);
+  });
+
+  it('manual nas sementes: o motor nasce em manual e não comanda o vMix', async () => {
+    const { runtime, vmix, gc, leitor, ciclo } = montar(grade([gravado('A', 30, '10:00')]), {
+      sementes: () => ({ fatos: [], avisosEmitidos: [], manual: true }),
+    });
+    await ciclo(h('10:00'));
+    await ciclo(h('10:00') + 250);
+    await ciclo(h('10:05'));
+
+    expect(runtime.motor!.manual).toBe(true);
+    expect(vmix.chamadas).toEqual([]);
+    expect(gc.chamadas).toEqual([]);
+    expect(leitor.varreduras).toBe(0);
+  });
+
+  it('fatos novos vão para aoAcrescentarFatos com a data', async () => {
+    const recebidos: Array<{ data: string; fatos: readonly Fato[] }> = [];
+    const { detectores, ciclo } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+      aoAcrescentarFatos: (data, fatos) => recebidos.push({ data, fatos }),
+    });
+    await ciclo(h('09:58'));
+    detectores[0].decidir('SRT-1', true, h('09:58:01'));
+    // A mesma decisão de novo não é fato.
+    detectores[0].decidir('SRT-1', true, h('09:58:02'));
+    detectores[0].decidir('SRT-1', false, h('09:58:03'));
+
+    expect(recebidos).toEqual([
+      { data: '2026-11-29', fatos: [sinal('SRT-1', true, '09:58:01')] },
+      { data: '2026-11-29', fatos: [sinal('SRT-1', false, '09:58:03')] },
+    ]);
+  });
+
+  it('fato que nasce do tick (arquivo que falhou) também vai para aoAcrescentarFatos', async () => {
+    const recebidos: Array<{ data: string; fatos: readonly Fato[] }> = [];
+    const { vmix, ciclo } = montar(grade([gravado('A', 30, '10:00')]), {
+      aoAcrescentarFatos: (data, fatos) => recebidos.push({ data, fatos }),
+    });
+    vmix.falharCarregar('C:/videos/A.mp4');
+    await ciclo(h('09:58'));
+    await ciclo(h('09:58:01'));
+    expect(recebidos).toEqual([
+      {
+        data: '2026-11-29',
+        fatos: [
+          {
+            tipo: 'arquivoFalhou',
+            itemId: 'A',
+            alvo: 'item',
+            caminho: 'C:/videos/A.mp4',
+            em: h('09:58:01'),
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('aoAcrescentarFatos que lança: log uma vez por sequência e uma na volta; o fato fica no motor', async () => {
+    let falhar = true;
+    const { runtime, detectores, linhas, ciclo } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+      aoAcrescentarFatos: () => {
+        if (falhar) throw new Error('disco cheio');
+      },
+    });
+    await ciclo(h('09:58'));
+    const doGancho = () => linhas.filter((l) => l.includes('Gancho de fatos'));
+
+    // A decisão do detector (e o sinal que ela alimenta) não pode lançar por causa do gancho.
+    expect(() => detectores[0].decidir('SRT-1', true, h('09:58:01'))).not.toThrow();
+    expect(() => detectores[0].decidir('SRT-1', false, h('09:58:02'))).not.toThrow();
+    expect(doGancho()).toEqual(['erro: Gancho de fatos falhou: disco cheio']);
+    expect(runtime.motor!.fatos()).toEqual([sinal('SRT-1', true, '09:58:01'), sinal('SRT-1', false, '09:58:02')]);
+
+    falhar = false;
+    detectores[0].decidir('SRT-1', true, h('09:58:03'));
+    expect(doGancho().slice(1)).toEqual(['info: Gancho de fatos voltou a funcionar']);
+  });
+
+  it('aoAcrescentarFatos que lança dentro do tick: o tick conclui e o ar segue', async () => {
+    const { runtime, vmix, sinalDeVida, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00'), gravado('B', 30)]), {
+      aoAcrescentarFatos: () => {
+        throw new Error('disco cheio');
+      },
+    });
+    vmix.falharCarregar('C:/videos/A.mp4');
+    await ciclo(h('09:58'));
+    await ciclo(h('09:58:01'));
+    await ciclo(h('10:00'));
+
+    expect(runtime.motor!.fatos()).toHaveLength(1);
+    expect(linhas.filter((l) => l.includes('Tick do motor'))).toEqual([]);
+    expect(linhas.filter((l) => l.includes('Gancho de fatos'))).toEqual(['erro: Gancho de fatos falhou: disco cheio']);
+    // O tick das 10:00 aconteceu: sem A, B entra.
+    expect(noAr(vmix.chamadas).slice(-1)).toEqual(['10:00:00 noAr carregado:B:item corte pos:0']);
+    await runtime.pulsar(h('10:00:01'));
+    expect(sinalDeVida.pulsos).toBe(1);
+  });
+
+  it('avisos passam por aoAvisar antes da porta; aoAvisar que lança não impede o aviso', async () => {
+    const aoAvisar = jest.fn((_data: string, _aviso: Aviso): void => {
+      throw new Error('banco fora');
+    });
+    const { vmix, avisos, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00', { gravar: true })]), { aoAvisar });
+    const enviar = jest.spyOn(avisos, 'enviar');
+    vmix.falharGravacao();
+    await ciclo(h('10:00'));
+    await ciclo(h('10:30'));
+
+    // Três avisos (a gravação que não respondeu ao iniciar e ao parar, e o resumo do fim): todos chegam à porta,
+    // cada um depois do gancho, que lança em todos.
+    const chaves = [`gravacao:${h('10:00')}`, `gravacao:${h('10:30')}`, 'resumo:2026-11-29'];
+    expect(avisos.avisos.map((a) => a.chave)).toEqual(chaves);
+    expect(aoAvisar.mock.calls.map(([data, aviso]) => [data, aviso.chave])).toEqual(
+      chaves.map((chave) => ['2026-11-29', chave]),
+    );
+    expect(enviar).toHaveBeenCalledTimes(3);
+    for (let i = 0; i < 3; i++) {
+      expect(aoAvisar.mock.invocationCallOrder[i]).toBeLessThan(enviar.mock.invocationCallOrder[i]);
+    }
+    // Uma linha só para a sequência de falhas.
+    expect(linhas.filter((l) => l.includes('Gancho de avisos'))).toEqual(['erro: Gancho de avisos falhou: banco fora']);
+    expect(linhas.filter((l) => l.includes('Tick do motor'))).toEqual([]);
+  });
+
+  it('aviso entregue ao gancho que não lança: a porta recebe o mesmo aviso, e a falha da porta segue ignorada', async () => {
+    const recebidos: Aviso[] = [];
+    const { vmix, avisos, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00', { gravar: true })]), {
+      aoAvisar: (_data, aviso) => recebidos.push(aviso),
+    });
+    avisos.falharEnvio();
+    vmix.falharGravacao();
+    await ciclo(h('10:00'));
+    await esvaziar();
+    expect(recebidos).toEqual(avisos.avisos);
+    expect(recebidos).toHaveLength(1);
+    expect(linhas.filter((l) => l.startsWith('erro'))).toEqual([]);
+  });
+});
+
+describe('Runtime — troca de grade em andamento', () => {
+  const duasLives = () => grade([live('L1', 'SRT-1', '10:00', '11:00'), live('L2', 'SRT-2', '11:00', '12:00')]);
+
+  it('trocarGrade sem motor da data: erro', async () => {
+    const { runtime, gc, leitor, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
+    const nova = grade([gravado('A', 40, '10:00')]);
+    // Antes do preparo (sem motor).
+    expect(() => runtime.trocarGrade(nova, h('09:00'))).toThrow('nenhuma grade de 2026-11-29 em andamento');
+
+    // Motor de outra data.
+    await ciclo(h('09:50'));
+    const deOutraData = grade([gravado('A', 30, '2026-11-30 10:00')], [], '2026-11-30');
+    expect(() => runtime.trocarGrade(deOutraData, h('09:55'))).toThrow('nenhuma grade de 2026-11-30 em andamento');
+    expect(runtime.motor!.grade.itens[0]).toEqual(gravado('A', 30, '10:00'));
+
+    // Depois do fim (a data encerrou).
+    await ciclo(h('10:30'));
+    expect(runtime.motor).toBeNull();
+    expect(() => runtime.trocarGrade(nova, h('10:31'))).toThrow('nenhuma grade de 2026-11-29 em andamento');
+    expect(leitor.leituras).toBe(0);
+    expect(gc.chamadas).toEqual([]);
+  });
+
+  it('trocarGrade com live nova: detector refeito com o input novo', async () => {
+    const { runtime, leitor, detectores, ciclo, ler } = montar(grade([live('L1', 'SRT-1', '10:00', '11:00')]));
+    await ciclo(h('09:50'));
+    expect(detectores.map((d) => d.inputs)).toEqual([['SRT-1']]);
+
+    runtime.trocarGrade(duasLives(), h('09:55'));
+    expect(runtime.motor!.grade).toEqual(duasLives());
+    expect(detectores.map((d) => d.inputs)).toEqual([['SRT-1'], ['SRT-1', 'SRT-2']]);
+
+    // A leitura seguinte vai para o detector novo, que alimenta o mesmo motor.
+    await ler(h('09:56'));
+    expect(detectores[0].observacoes).toEqual([]);
+    expect(detectores[1].observacoes).toEqual([{ estado: leitor.estadoAtual, agora: h('09:56') }]);
+    detectores[1].decidir('SRT-2', true, h('09:56:01'));
+    expect(runtime.motor!.fatos()).toEqual([sinal('SRT-2', true, '09:56:01')]);
+    expect(runtime.motor!.sinais()).toEqual([
+      { input: 'SRT-1', presente: null },
+      { input: 'SRT-2', presente: true },
+    ]);
+  });
+
+  it('trocarGrade com os mesmos inputs, em outra ordem: o detector fica', async () => {
+    const { runtime, detectores, ciclo } = montar(duasLives());
+    await ciclo(h('09:50'));
+    const invertida = grade([live('L2', 'SRT-2', '10:00', '11:00'), live('L1', 'SRT-1', '11:00', '12:00')]);
+    runtime.trocarGrade(invertida, h('09:55'));
+    expect(runtime.motor!.grade).toEqual(invertida);
+    expect(detectores).toHaveLength(1);
+  });
+
+  it('trocarGrade que tira as lives: detector novo sem inputs, e os ticks não esperam por ele', async () => {
+    const { runtime, vmix, detectores, ciclo } = montar(
+      grade([live('L1', 'SRT-1', '10:00', '11:00'), gravado('A', 30)]),
+    );
+    await ciclo(h('09:50'));
+    // O detector antigo nunca decide: o primeiro tick espera (a varredura de órfãos só sai depois dele).
+    await ciclo(h('09:50:01'));
+    expect(vmix.chamadas).toEqual([]);
+
+    runtime.trocarGrade(grade([gravado('A', 30, '10:00')]), h('09:50:02'));
+    expect(detectores.map((d) => d.inputs)).toEqual([['SRT-1'], []]);
+    // O detector novo, sem inputs, já está pronto: o tick sai antes dos 5 s da espera.
+    await ciclo(h('09:50:03'));
+    expect(vmix.chamadas).toEqual(['09:50:03 removerOrfaos']);
+  });
+
+  it('trocarGrade: os ticks já liberados não voltam a esperar o detector novo', async () => {
+    const { runtime, detectores, ciclo } = montar(grade([live('L1', 'SRT-1', '10:00', '11:00')]));
+    await ciclo(h('09:50'));
+    const tick = jest.spyOn(runtime.motor!, 'tick');
+    detectores[0].decidir('SRT-1', true, h('09:50:01'));
+    await ciclo(h('09:50:01'));
+    expect(tick).toHaveBeenCalledTimes(1);
+
+    runtime.trocarGrade(duasLives(), h('09:50:02'));
+    expect(detectores[1].pronto).toBe(false);
+    // Dentro dos 5 s desde a criação, sem decisão do detector novo: se os ticks voltassem a esperar, não sairiam.
+    await ciclo(h('09:50:03'));
+    await ciclo(h('09:50:04'));
+    expect(tick).toHaveBeenCalledTimes(3);
+  });
+
+  it('trocarGrade recusada pelo motor: o erro passa para quem chamou e o detector fica', async () => {
+    const { runtime, detectores, linhas, ciclo } = montar(duasLives());
+    await ciclo(h('10:30'));
+    const antes = runtime.motor!.grade;
+
+    // L1 já começou: a edição mexeria no que está no ar.
+    const mexe = grade([live('L1', 'SRT-1', '10:00', '10:50'), live('L3', 'SRT-3', '11:00', '12:00')]);
+    expect(() => runtime.trocarGrade(mexe, h('10:30'))).toThrow(EdicaoRecusada);
+    // Grade inválida.
+    expect(() => runtime.trocarGrade(grade([gravado('A', 30)]), h('10:30'))).toThrow(/^grade inválida: /);
+
+    expect(runtime.motor!.grade).toBe(antes);
+    expect(detectores).toHaveLength(1);
+    expect(linhas.filter((l) => l.startsWith('erro'))).toEqual([]);
+  });
+
+  it('trocarGrade com uma leitura em andamento no detector antigo: ela termina sozinha e a seguinte usa o novo', async () => {
+    const { runtime, detectores, ciclo, ler } = montar(grade([live('L1', 'SRT-1', '10:00', '11:00')]));
+    await ciclo(h('09:50'));
+    detectores[0].segurar = true;
+    const lenta = ler(h('09:50:01'));
+    await esvaziar();
+    expect(detectores[0].observacoes).toHaveLength(1);
+
+    runtime.trocarGrade(duasLives(), h('09:50:02'));
+    expect(detectores).toHaveLength(2);
+    // Com a leitura antiga ainda presa, a nova não sai (nunca duas leituras juntas).
+    expect(await terminou(ler(h('09:50:02')))).toBe(true);
+    expect(detectores[1].observacoes).toEqual([]);
+
+    detectores[0].retidas[0].resolver();
+    await lenta;
+    await ler(h('09:50:03'));
+    expect(detectores[0].observacoes).toHaveLength(1);
+    expect(detectores[1].observacoes).toHaveLength(1);
+  });
+
+  it('dataEmAndamento: a data do motor corrente, ou null fora da grade', async () => {
+    const { runtime, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
+    expect(runtime.dataEmAndamento).toBeNull();
+    await ciclo(h('09:49'));
+    expect(runtime.dataEmAndamento).toBeNull();
+    await ciclo(h('09:50'));
+    expect(runtime.dataEmAndamento).toBe('2026-11-29');
+    await ciclo(h('10:00'));
+    await ciclo(h('10:30'));
+    expect(runtime.motor).toBeNull();
+    expect(runtime.dataEmAndamento).toBeNull();
   });
 });
 

@@ -1,7 +1,18 @@
 import { escreverNoLog, Registrador } from '../adaptadores/registrador';
 import { AoMudarSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
-import { GradeDoDia, hora, Instante, Motor, PortasMotor, TEMPOS_PADRAO, Tempos } from '../motor';
+import {
+  Aviso,
+  Fato,
+  GradeDoDia,
+  hora,
+  Instante,
+  Motor,
+  PortasMotor,
+  SementesMotor,
+  TEMPOS_PADRAO,
+  Tempos,
+} from '../motor';
 
 /** Ciclo do relógio e leitura do estado do vMix: cada um a cada 250 ms, sem se sobrepor a si mesmo. */
 const INTERVALO_CICLO_MS = 250;
@@ -43,6 +54,12 @@ export interface DependenciasRuntime {
   preparoMs?: number;
   /** Espera máxima pela primeira decisão de sinal das lives antes do primeiro tick. Padrão: 5_000. */
   esperaSinaisMs?: number;
+  /** Sementes da data, lidas quando o motor nasce. `null` ou ausente = nenhuma. */
+  sementes?(data: string): SementesMotor | null;
+  /** Fatos novos do motor da data (passado como `aoAcrescentarFatos`). */
+  aoAcrescentarFatos?(data: string, fatos: readonly Fato[]): void;
+  /** Cada aviso do motor, antes de ir para a porta de avisos. */
+  aoAvisar?(data: string, aviso: Aviso): void;
 }
 
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
@@ -100,6 +117,11 @@ function inputsDasLives(grade: GradeDoDia): string[] {
   return [...new Set(grade.itens.flatMap((item) => (item.tipo === 'live' ? [item.inputSrt] : [])))];
 }
 
+/** Os mesmos inputs, em qualquer ordem (as duas listas vêm de `inputsDasLives`: sem repetição). */
+function mesmosInputs(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && b.every((input) => a.includes(input));
+}
+
 /**
  * Põe o motor para rodar: cria um `Motor` só para a grade em andamento (do preparo, 10 min antes do primeiro item, até
  * `encerrado`), dá os ticks, alimenta os sinais das lives, varre os inputs órfãos e pulsa o sinal de vida. Fora de
@@ -119,6 +141,9 @@ export class Runtime {
   private readonly tempos: Tempos;
   private readonly preparoMs: number;
   private readonly esperaSinaisMs: number;
+  private readonly sementes: DependenciasRuntime['sementes'];
+  private readonly aoAcrescentarFatos: DependenciasRuntime['aoAcrescentarFatos'];
+  private readonly aoAvisar: DependenciasRuntime['aoAvisar'];
 
   private corrente: Corrente | null = null;
   /** Datas cuja grade encerrou (ou não pôde ser usada): a fonte pode seguir devolvendo a grade, que não volta. */
@@ -139,6 +164,8 @@ export class Runtime {
   private readonly falhaLeitura: SequenciaDeFalhas;
   private readonly falhaDetector: SequenciaDeFalhas;
   private readonly pulsoSuspenso: SequenciaDeFalhas;
+  private readonly falhaGanchoDeFatos: SequenciaDeFalhas;
+  private readonly falhaGanchoDeAvisos: SequenciaDeFalhas;
 
   constructor(deps: DependenciasRuntime) {
     this.fonte = deps.fonte;
@@ -150,6 +177,10 @@ export class Runtime {
     this.tempos = deps.tempos ?? TEMPOS_PADRAO;
     this.preparoMs = deps.preparoMs ?? 600_000;
     this.esperaSinaisMs = deps.esperaSinaisMs ?? 5_000;
+    // Presos a `deps`: um método passado solto continua com o `this` de quem o definiu.
+    this.sementes = deps.sementes?.bind(deps);
+    this.aoAcrescentarFatos = deps.aoAcrescentarFatos?.bind(deps);
+    this.aoAvisar = deps.aoAvisar?.bind(deps);
     this.falhaCiclo = new SequenciaDeFalhas(
       this.log,
       (motivo) => `Ciclo do relógio falhou: ${motivo}`,
@@ -175,11 +206,44 @@ export class Runtime {
       (motivo) => `Sinal de vida suspenso: ${motivo} nos últimos ${CICLO_RECENTE_MS / 1000} s`,
       'Sinal de vida retomado',
     );
+    this.falhaGanchoDeFatos = new SequenciaDeFalhas(
+      this.log,
+      (motivo) => `Gancho de fatos falhou: ${motivo}`,
+      'Gancho de fatos voltou a funcionar',
+    );
+    this.falhaGanchoDeAvisos = new SequenciaDeFalhas(
+      this.log,
+      (motivo) => `Gancho de avisos falhou: ${motivo}`,
+      'Gancho de avisos voltou a funcionar',
+    );
   }
 
   /** O motor da grade em andamento; `null` fora dela. */
   get motor(): Motor | null {
     return this.corrente?.motor ?? null;
+  }
+
+  /** A data da grade em andamento (a do motor corrente); `null` fora dela. */
+  get dataEmAndamento(): string | null {
+    return this.corrente?.data ?? null;
+  }
+
+  /**
+   * Edição da grade armada em andamento: o motor da data aceita ou recusa (`Error('grade inválida: ...')` ou
+   * `EdicaoRecusada`, que passam para quem chamou, e nada muda). Aceita, se os inputs das lives mudaram (como
+   * conjunto), o detector é refeito com os novos, ligado ao mesmo motor; uma leitura em andamento no antigo termina
+   * sozinha. `ticksLiberados` não volta a fechar: o detector novo não segura os ticks que já saíam.
+   */
+  trocarGrade(grade: GradeDoDia, agora: Instante): void {
+    const corrente = this.corrente;
+    if (!corrente || corrente.data !== grade.data) throw new Error(`nenhuma grade de ${grade.data} em andamento`);
+    corrente.motor.trocarGrade(grade, agora);
+    const inputs = inputsDasLives(grade);
+    if (mesmosInputs(corrente.inputs, inputs)) return;
+    corrente.detector = this.criarDetector(inputs, (input, presente, em) =>
+      corrente.motor.observarSinal(input, presente, em),
+    );
+    corrente.inputs = inputs;
   }
 
   /**
@@ -299,7 +363,10 @@ export class Runtime {
 
     let motor: Motor;
     try {
-      motor = new Motor(grade, this.portas, this.tempos);
+      motor = new Motor(grade, this.portasDeAvisos(grade.data), this.tempos, {
+        sementes: this.lerSementes(grade.data),
+        aoAcrescentarFatos: (fatos) => this.entregarFatos(grade.data, fatos),
+      });
     } catch (erro) {
       this.datasEncerradas.add(grade.data);
       const motivo = motivoDe(erro);
@@ -330,6 +397,51 @@ export class Runtime {
       inputs,
       ticksLiberados: inputs.length === 0,
       ultimoTickOk: null,
+    };
+  }
+
+  /** As sementes da data; sem o gancho, `null` ou com o gancho lançando (vai para o log), o motor nasce sem elas. */
+  private lerSementes(data: string): SementesMotor | undefined {
+    try {
+      return this.sementes?.(data) ?? undefined;
+    } catch (erro) {
+      escreverNoLog(
+        this.log,
+        'erro',
+        `Grade de ${data}: sementes não puderam ser lidas (${motivoDe(erro)}); o motor nasce sem elas`,
+      );
+      return undefined;
+    }
+  }
+
+  /** Fato novo do motor da data para o gancho; um gancho que lança não chega ao tick nem ao sinal (vai para o log). */
+  private entregarFatos(data: string, fatos: readonly Fato[]): void {
+    if (!this.aoAcrescentarFatos) return;
+    try {
+      this.aoAcrescentarFatos(data, fatos);
+      this.falhaGanchoDeFatos.passou();
+    } catch (erro) {
+      this.falhaGanchoDeFatos.falhou(erro);
+    }
+  }
+
+  /** As portas do motor da data: cada aviso passa por `aoAvisar` antes da porta de avisos, que o recebe mesmo assim. */
+  private portasDeAvisos(data: string): PortasMotor {
+    const aoAvisar = this.aoAvisar;
+    if (!aoAvisar) return this.portas;
+    return {
+      ...this.portas,
+      avisos: {
+        enviar: (aviso) => {
+          try {
+            aoAvisar(data, aviso);
+            this.falhaGanchoDeAvisos.passou();
+          } catch (erro) {
+            this.falhaGanchoDeAvisos.falhou(erro);
+          }
+          return this.portas.avisos.enviar(aviso);
+        },
+      },
     };
   }
 
@@ -416,5 +528,7 @@ export class Runtime {
     this.falhaLeitura.esquecer();
     this.falhaDetector.esquecer();
     this.falhaTick.esquecer();
+    this.falhaGanchoDeFatos.esquecer();
+    this.falhaGanchoDeAvisos.esquecer();
   }
 }
