@@ -206,11 +206,12 @@ O tipo de fonte deve ser extensível (no futuro: link do YouTube, outros protoco
   tiver reserva, entra o programa reserva. Se o sinal da live chegar durante a reserva, corta
   para a live (a live tem prioridade) depois de **10 s** de sinal contínuo, ou no fim da
   reserva, se ela acabar ou falhar antes: um pisco não tira a reserva do ar, que segue de onde
-  está, sem novo corte (decisão do usuário, 2026-12-08). A queda do sinal só é percebida 1 a 2 s
-  depois de acontecer (o detector a data de quando o áudio zerou): um pisco que acaba nos últimos
-  instantes antes dos 10 s, dentro desse tempo de detecção, ainda pode chegar ao ar. A imagem
-  parada fica no ar pelo tempo da detecção e então a reserva volta na posição do relógio (o ponto
-  em que estaria sem o pisco). A live que entra assim conta os 10 s desde a chegada do sinal. A
+  está, sem novo corte (decisão do usuário, 2026-12-08). A queda do sinal só é percebida depois
+  de acontecer (o detector a data de quando o áudio zerou): em geral 1 a 2 s, e até 10 s
+  (`semImagemAusenteAposMs`) quando o detector não consegue snapshots utilizáveis. Um pisco que
+  acaba antes dos 10 s, dentro desse tempo de detecção, ainda pode chegar ao ar. A imagem parada
+  fica no ar pelo tempo da detecção mais o da recarga da reserva, e então a reserva volta na
+  posição do relógio (o ponto em que estaria sem o pisco). A live que entra assim conta os 10 s desde a chegada do sinal. A
   reserva sai no que vier primeiro: fim do arquivo, horário limite da live, ou próximo fixo; se
   sobrar tempo, contingência. Sem reserva cadastrada, segue em contingência até o próximo fixo.
 - A reserva vale só para a live que **não começou**. Live que começou e caiu de vez segue a

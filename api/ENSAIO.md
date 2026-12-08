@@ -368,8 +368,9 @@ interessa. Mande as anotações junto com o texto do log.
    2. **Reserva:** às 14:20 (fim da paciência) entra a reserva.
    3. **Sinal:** ligue o envio durante a reserva. Deve cortar para a live cerca de **10 s** depois (anote quanto
       levou). Antes, para conferir o pisco, ligue o envio por 2 ou 3 s e desligue: a reserva deve seguir no ar, sem
-      corte e sem voltar ao começo. Um envio desligado **perto dos 10 s** (a 1 ou 2 s deles, o tempo que o playout
-      leva para perceber a queda) ainda pode cortar para a live: a imagem parada fica no ar por 1 ou 2 s e a reserva
+      corte e sem voltar ao começo. Um envio desligado **perto dos 10 s** (dentro do tempo que o playout leva para
+      perceber a queda: em geral 1 ou 2 s, e até cerca de 10 s quando ele não consegue imagens da live) ainda pode
+      cortar para a live: a imagem parada fica no ar por esse tempo mais o de recarregar a reserva, e a reserva
       volta, no ponto em que estaria. É o esperado; anote se aconteceu e quanto tempo a imagem parada ficou.
    4. **Queda depois das 14:20:** pare o envio. A imagem fica parada e sem som por cerca de 15 s (é o combinado) e
       então entra a contingência. Anote quanto tempo levou.
