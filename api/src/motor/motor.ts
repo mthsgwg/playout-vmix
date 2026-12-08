@@ -1,5 +1,6 @@
 import { Avisador, Aviso } from './avisador';
 import { planoNominal } from './conflitos';
+import { conferirEdicao, EdicaoRecusada } from './edicao';
 import { estadoDesejado } from './estado-desejado';
 import { Executor } from './executor';
 import { linhaDoTempo } from './linha-do-tempo';
@@ -22,37 +23,103 @@ export interface PortasMotor extends Portas {
   avisos: PortaAvisos;
 }
 
+/** O que o serviço guardou de uma grade em andamento, para o motor que nasce depois de um reinício continuar dela. */
+export interface SementesMotor {
+  fatos: readonly Fato[];
+  avisosEmitidos: readonly string[];
+  manual: boolean;
+}
+
+export interface OpcoesMotor {
+  sementes?: SementesMotor;
+  /** Chamado a cada fato novo (não para as sementes), na ordem. */
+  aoAcrescentarFatos?: (fatos: readonly Fato[]) => void;
+}
+
+/** Lança o erro de grade inválida (`validarGrade`), com os tipos dos problemas. */
+function exigirGradeValida(grade: GradeDoDia): void {
+  const problemas = validarGrade(grade);
+  if (problemas.length > 0) {
+    throw new Error(`grade inválida: ${[...new Set(problemas.map((p) => p.tipo))].join(', ')}`);
+  }
+}
+
+/** Inputs SRT das lives da grade, sem repetição. */
+function inputsSrtDa(grade: GradeDoDia): string[] {
+  return [...new Set(grade.itens.flatMap((item) => (item.tipo === 'live' ? [item.inputSrt] : [])))];
+}
+
+/** GCs que a grade pode pôr no ar, sem repetição. */
+function gcsDa(grade: GradeDoDia): string[] {
+  return [...new Set(grade.itens.flatMap((item) => item.gcs.map((gc) => gc.gcPadraoId)))];
+}
+
 /**
  * Orquestra um dia de grade: guarda os fatos observados, projeta a linha do tempo e, a cada tick, aplica nas
  * portas o que deve estar no ar e envia os avisos da situação. Uma instância por grade do dia.
+ *
+ * Nasce das `sementes` quando o serviço reinicia no meio da grade: os fatos guardados (o sinal de cada input volta a
+ * ser o último guardado, então a live que já estava no ar continua e a reserva não entra por cima), os avisos já
+ * enviados (não saem de novo) e o manual. A grade armada pode ser editada em andamento (`trocarGrade`).
  */
 export class Motor {
   private readonly _fatos: Fato[] = [];
   /** Último sinal registrado de cada input SRT (para não registrar repetição). */
   private readonly ultimoSinal = new Map<string, boolean>();
+  private _grade: GradeDoDia;
   /** Inputs SRT das lives da grade. */
-  private readonly inputsSrt: readonly string[];
-  /** Linha do tempo com os fatos atuais; `null` depois que um fato novo a invalidou. */
+  private inputsSrt: readonly string[];
+  /** Linha do tempo com os fatos atuais; `null` depois que um fato novo (ou a grade nova) a invalidou. */
   private linhaEmCache: Linha | null = null;
-  private readonly nominal: Linha;
+  private nominal: Linha;
   private readonly executor: Executor;
   private readonly avisador: Avisador;
+  private readonly aoAcrescentarFatos?: (fatos: readonly Fato[]) => void;
   private tickEmAndamento = false;
 
   constructor(
-    private readonly grade: GradeDoDia,
+    grade: GradeDoDia,
     private readonly portas: PortasMotor,
     private readonly tempos: Tempos = TEMPOS_PADRAO,
+    opcoes: OpcoesMotor = {},
   ) {
-    const problemas = validarGrade(grade);
-    if (problemas.length > 0) {
-      throw new Error(`grade inválida: ${[...new Set(problemas.map((p) => p.tipo))].join(', ')}`);
-    }
+    exigirGradeValida(grade);
+    this._grade = grade;
     this.nominal = planoNominal(grade, tempos);
-    this.inputsSrt = [...new Set(grade.itens.flatMap((item) => (item.tipo === 'live' ? [item.inputSrt] : [])))];
-    const gcsDaGrade = [...new Set(grade.itens.flatMap((item) => item.gcs.map((gc) => gc.gcPadraoId)))];
-    this.executor = new Executor(portas, tempos, gcsDaGrade);
-    this.avisador = new Avisador(grade, tempos);
+    this.inputsSrt = inputsSrtDa(grade);
+    this.executor = new Executor(portas, tempos, gcsDa(grade));
+    const sementes = opcoes.sementes;
+    this.avisador = new Avisador(grade, tempos, sementes?.avisosEmitidos ?? []);
+    this.aoAcrescentarFatos = opcoes.aoAcrescentarFatos;
+    if (sementes) {
+      this._fatos.push(...sementes.fatos);
+      for (const fato of sementes.fatos) if (fato.tipo === 'sinal') this.ultimoSinal.set(fato.input, fato.presente);
+      if (sementes.manual) this.executor.assumirManual();
+    }
+  }
+
+  /** A grade em vigor (a do construtor ou a da última edição aceita). */
+  get grade(): GradeDoDia {
+    return this._grade;
+  }
+
+  /**
+   * Edição da grade armada em andamento: só muda o que ainda não começou (`conferirEdicao`, com os fatos até aqui).
+   * Grade inválida lança o erro do construtor; a edição com problemas lança `EdicaoRecusada`; nos dois casos nada muda.
+   * Aceita, a linha passa a ser a da grade nova, e o próximo tick a aplica: o executor troca o arquivo que mudou (mesmo
+   * já pré-carregado), e a falha de um arquivo antigo não vale para o novo. Os fatos ficam (só se acrescentam), e o
+   * executor não é redefinido: o que está no ar não é mexido.
+   */
+  trocarGrade(nova: GradeDoDia, agora: Instante): void {
+    exigirGradeValida(nova);
+    const problemas = conferirEdicao(this._grade, nova, this._fatos, this.tempos, agora);
+    if (problemas.length > 0) throw new EdicaoRecusada(problemas);
+    this._grade = nova;
+    this.nominal = planoNominal(nova, this.tempos);
+    this.inputsSrt = inputsSrtDa(nova);
+    this.avisador.trocarGrade(nova);
+    this.executor.acrescentarGcsDaGrade(gcsDa(nova));
+    this.linhaEmCache = null;
   }
 
   /** Registra o sinal do input como fato, só se mudou em relação ao último registrado desse input. */
@@ -71,7 +138,7 @@ export class Motor {
     if (this.tickEmAndamento) return;
     this.tickEmAndamento = true;
     try {
-      const desejado = estadoDesejado(this.grade, this.linha(), agora, this.tempos, this.inputsSemSinal());
+      const desejado = estadoDesejado(this._grade, this.linha(), agora, this.tempos, this.inputsSemSinal());
       const { fatos, ocorrencias } = await this.executor.aplicar(desejado, agora);
       this.acrescentar(fatos);
       for (const aviso of this.avisador.avaliar(this.linha(), this._fatos, agora, ocorrencias)) this.enviar(aviso);
@@ -118,7 +185,7 @@ export class Motor {
 
   /** Linha do tempo com os fatos até aqui; recalculada só quando há fato novo. */
   linha(): Linha {
-    this.linhaEmCache ??= linhaDoTempo(this.grade, this._fatos, this.tempos);
+    this.linhaEmCache ??= linhaDoTempo(this._grade, this._fatos, this.tempos);
     return this.linhaEmCache;
   }
 
@@ -128,7 +195,7 @@ export class Motor {
   }
 
   registro(agora: Instante): LinhaRegistro[] {
-    return montarRegistro(this.grade, this.linha(), this.nominal, agora);
+    return montarRegistro(this._grade, this.linha(), this.nominal, agora);
   }
 
   /** Inputs SRT da grade cujo último sinal observado não é presente (nunca observado conta como sem sinal). */
@@ -136,10 +203,12 @@ export class Motor {
     return new Set(this.inputsSrt.filter((input) => this.ultimoSinal.get(input) !== true));
   }
 
+  /** Fatos novos: entram no fim (nunca se apagam), invalidam a linha em cache e vão para `aoAcrescentarFatos`. */
   private acrescentar(fatos: readonly Fato[]): void {
     if (fatos.length === 0) return;
     this._fatos.push(...fatos);
     this.linhaEmCache = null;
+    this.aoAcrescentarFatos?.(fatos);
   }
 
   /**

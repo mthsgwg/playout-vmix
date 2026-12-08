@@ -1,18 +1,19 @@
-import { Motor } from './motor';
-import { GradeDoDia } from './tipos';
-import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
+import { EdicaoRecusada } from './edicao';
+import { Motor, OpcoesMotor, SementesMotor } from './motor';
+import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
+import { falha, gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso, esvaziar, terminou } from './testes/portas-falsas';
 import { simular } from './testes/simulador';
-import { h } from './testes/tempo';
+import { h, hms } from './testes/tempo';
 
 function portas() {
   return { vmix: new VmixFalso(), gc: new GcFalso(), avisos: new AvisosFalsos() };
 }
 
 /** Motor com portas falsas; `tick(hora)` acerta o relógio das portas antes de cada tick. */
-function montar(g: GradeDoDia) {
+function montar(g: GradeDoDia, opcoes: OpcoesMotor = {}) {
   const p = portas();
-  const motor = new Motor(g, p);
+  const motor = new Motor(g, p, TEMPOS_PADRAO, opcoes);
   const tick = (agora: number) => {
     p.vmix.agora = agora;
     p.gc.agora = agora;
@@ -109,7 +110,7 @@ describe('Motor', () => {
     vmix.falharCarregar('C:/videos/B.mp4');
     await tick(h('10:38')); // pré-carga de B: a falha vira fato no tick seguinte
     await tick(h('10:38:01'));
-    expect(motor.fatos()).toEqual([{ tipo: 'arquivoFalhou', itemId: 'B', alvo: 'item', em: h('10:38:01') }]);
+    expect(motor.fatos()).toEqual([{ tipo: 'arquivoFalhou', itemId: 'B', alvo: 'item', caminho: 'C:/videos/B.mp4', em: h('10:38:01') }]);
     // Com a linha anterior à falha, a contingência iria só até 10h40 (B).
     expect(avisos.avisos.map((a) => a.texto)).toEqual([
       '10h38 — arquivo de B falhou → contingência no ar até 11h30 (C)',
@@ -331,6 +332,191 @@ describe('Motor', () => {
     await tick(h('10:11'));
     expect(motor.encerrado(h('10:10:59'))).toBe(false);
     expect(motor.encerrado(h('10:11'))).toBe(true);
+  });
+});
+
+// Plano 3: o serviço que reinicia no meio da grade volta com o que já aconteceu (foco de revisão 1).
+describe('Motor — sementes', () => {
+  const sementes = (extra: Partial<SementesMotor>): SementesMotor => ({
+    fatos: [],
+    avisosEmitidos: [],
+    manual: false,
+    ...extra,
+  });
+
+  it('sementes: a live que já estava no ar continua; a reserva não entra', async () => {
+    const g = grade([live('L', 'SRT1', '10:00', '11:00', { reserva: reserva('R', 40) })]);
+    const { vmix, avisos, tick } = montar(g, { sementes: sementes({ fatos: [sinal('SRT1', true, '10:00')] }) });
+    await tick(h('10:30'));
+    await tick(h('10:30:01'));
+    expect(noAr(vmix.chamadas)).toEqual(['10:30:00 noAr srt:SRT1 corte pos:0']);
+    expect(vmix.chamadas.filter((c) => c.includes('L:reserva'))).toEqual([]);
+    expect(avisos.avisos.map((a) => a.chave)).not.toContain('reserva:L');
+  });
+
+  it('sementes: aviso já emitido não sai de novo', async () => {
+    const g = grade([live('L', 'SRT1', '10:00', '11:00')]);
+    // Sem a semente, a live sem sinal há 3 min avisa.
+    const sem = montar(g);
+    await sem.tick(h('10:03'));
+    expect(sem.avisos.avisos.map((a) => a.chave)).toContain('semSinal:L');
+
+    const com = montar(g, { sementes: sementes({ avisosEmitidos: ['semSinal:L'] }) });
+    await com.tick(h('10:03'));
+    await com.tick(h('10:04'));
+    expect(com.avisos.avisos.map((a) => a.chave)).not.toContain('semSinal:L');
+  });
+
+  it('sementes: manual', async () => {
+    const { vmix, motor, tick } = montar(grade([gravado('A', 30, '10:00')]), { sementes: sementes({ manual: true }) });
+    expect(motor.manual).toBe(true);
+    await tick(h('10:00'));
+    expect(vmix.chamadas).toEqual([]);
+  });
+
+  it('aoAcrescentarFatos recebe os fatos novos, não as sementes', async () => {
+    const recebidos: Fato[][] = [];
+    const g = grade([live('L', 'SRT1', '10:00', '11:00'), gravado('B', 30, '11:00')]);
+    const { vmix, motor, tick } = montar(g, {
+      sementes: sementes({ fatos: [sinal('SRT1', true, '09:59')] }),
+      aoAcrescentarFatos: (fatos) => recebidos.push([...fatos]),
+    });
+    motor.observarSinal('SRT1', true, h('10:00')); // igual ao último sinal das sementes: não é fato novo
+    motor.observarSinal('SRT1', false, h('10:10'));
+    vmix.falharCarregar('C:/videos/B.mp4');
+    await tick(h('10:58')); // pré-carga de B: a falha vira fato no tick seguinte
+    await tick(h('10:58:01'));
+    expect(recebidos).toEqual([[sinal('SRT1', false, '10:10')], [falha('B', 'item', '10:58:01')]]);
+    expect(motor.fatos()).toEqual([
+      sinal('SRT1', true, '09:59'),
+      sinal('SRT1', false, '10:10'),
+      falha('B', 'item', '10:58:01'),
+    ]);
+  });
+});
+
+// Plano 3: o operador edita a grade armada (foco de revisão 2).
+describe('Motor — trocarGrade', () => {
+  /** A fixo 10:00 de 20 min e B em seguida (10:20), de 30 min, com o arquivo `caminho`. */
+  const comB = (caminho: string) =>
+    grade([gravado('A', 20, '10:00'), gravado('B', 30, undefined, { arquivo: { caminho, duracaoMs: 30 * 60_000 } })]);
+  const X = 'C:/videos/X.mp4';
+  const Y = 'C:/videos/Y.mp4';
+
+  it('trocarGrade: arquivo novo de um item futuro já pré-carregado vai ao ar', async () => {
+    const { vmix, motor, tick } = montar(comB(X));
+    await tick(h('10:00'));
+    await tick(h('10:18')); // pré-carga de B, com X
+    expect(vmix.chamadas).toContain(`10:18:00 carregar B:item ${X}`);
+
+    const nova = comB(Y);
+    motor.trocarGrade(nova, h('10:19'));
+    expect(motor.grade).toBe(nova);
+    await tick(h('10:19'));
+    expect(vmix.chamadas.filter((c) => c.startsWith('10:19'))).toEqual([
+      '10:19:00 descarregar B:item',
+      `10:19:00 carregar B:item ${Y}`,
+    ]);
+    await tick(h('10:20'));
+    expect(noAr(vmix.chamadas).slice(-1)).toEqual(['10:20:00 noAr carregado:B:item corte pos:0']);
+    expect(vmix.chamadas.filter((c) => c.includes(' carregar B:item '))).toHaveLength(2);
+  });
+
+  it('trocarGrade: a falha do arquivo antigo não vale para o novo', async () => {
+    const { vmix, motor, tick } = montar(comB(X));
+    vmix.falharCarregar(X);
+    await tick(h('10:00'));
+    await tick(h('10:18')); // pré-carga de B: X falha
+    await tick(h('10:18:01'));
+    expect(motor.fatos()).toEqual([falha('B', 'item', '10:18:01', X)]);
+    expect(motor.linha().janelas[1].desfecho).toBe('falhou');
+
+    motor.trocarGrade(comB(Y), h('10:19'));
+    expect(motor.linha().janelas[1].desfecho).toBe('ok');
+    expect(motor.fatos()).toEqual([falha('B', 'item', '10:18:01', X)]); // os fatos ficam
+    await tick(h('10:19'));
+    await tick(h('10:20'));
+    expect(vmix.chamadas.filter((c) => c.includes(' carregar B:item '))).toEqual([
+      `10:18:00 carregar B:item ${X}`,
+      `10:19:00 carregar B:item ${Y}`,
+    ]);
+    expect(noAr(vmix.chamadas).slice(-1)).toEqual(['10:20:00 noAr carregado:B:item corte pos:0']);
+  });
+
+  it('trocarGrade recusada: a grade continua a antiga', async () => {
+    const antiga = comB(X);
+    const { motor, tick } = montar(antiga);
+    await tick(h('10:10'));
+    const linha = motor.linha();
+
+    // A já começou: não muda.
+    const mudaA = grade([gravado('A', 25, '10:00'), gravado('B', 30)]);
+    let erro: unknown;
+    try {
+      motor.trocarGrade(mudaA, h('10:10'));
+    } catch (e) {
+      erro = e;
+    }
+    expect(erro).toBeInstanceOf(EdicaoRecusada);
+    expect((erro as EdicaoRecusada).problemas).toEqual([{ tipo: 'mudaOQueJaComecou', itemId: 'A' }]);
+    expect(motor.grade).toBe(antiga);
+    expect(motor.linha()).toBe(linha);
+
+    // Grade inválida: o mesmo erro do construtor.
+    expect(() => motor.trocarGrade(grade([gravado('A', 30)]), h('10:10'))).toThrow('grade inválida: primeiroNaoFixo');
+    expect(motor.grade).toBe(antiga);
+  });
+
+  it('trocarGrade: GC novo conta como GC da grade', async () => {
+    const gc3 = { gcPadraoId: 'gc3', referencia: 'inicio' as const, deslocamentoMs: 5_000, duracaoMs: 8_000 };
+    const { gc, motor, tick } = montar(comB(X));
+    await tick(h('10:05'));
+    const comGc3 = comB(X);
+    comGc3.itens[1].gcs = [gc3];
+    motor.trocarGrade(comGc3, h('10:10'));
+    motor.estadoDesconhecido();
+    await tick(h('10:11'));
+    expect(gc.chamadas).toEqual(['10:11:00 gc sair gc3']);
+  });
+
+  it('trocarGrade: o input da live nova conta como sem sinal (uma tela congelada nunca vai ao ar)', async () => {
+    // A live entra na grade pela edição. O sinal chega e some entre dois ticks: a linha ainda pede a live (15 s de
+    // imagem parada), mas o executor não corta para ela.
+    const { vmix, motor, tick } = montar(grade([gravado('A', 20, '10:00'), gravado('C', 30, '11:00')]));
+    await tick(h('10:00'));
+    motor.trocarGrade(
+      grade([gravado('A', 20, '10:00'), live('L', 'SRT9', undefined, '11:00'), gravado('C', 30, '11:00')]),
+      h('10:10'),
+    );
+    await tick(h('10:20'));
+    motor.observarSinal('SRT9', true, h('10:20') + 200);
+    motor.observarSinal('SRT9', false, h('10:20') + 500);
+    await tick(h('10:20:01'));
+    expect(noAr(vmix.chamadas)).toEqual([
+      '10:00:00 noAr carregado:A:item corte pos:0',
+      '10:20:00 noAr fixo:contingencia corte pos:0',
+    ]);
+  });
+
+  it('trocarGrade: a live nova avisa sem sinal, com o nome dela (o avisador conhece a grade nova)', async () => {
+    const { avisos, motor, tick } = montar(grade([gravado('A', 20, '10:00'), gravado('C', 30, '11:00')]));
+    await tick(h('10:00'));
+    const jogo = live('L', 'SRT9', undefined, '11:00', { nome: 'Jogo' });
+    motor.trocarGrade(grade([gravado('A', 20, '10:00'), jogo, gravado('C', 30, '11:00')]), h('10:10'));
+    await tick(h('10:22'));
+    expect(avisos.avisos.map((a) => a.texto)).toEqual([
+      '10h22 — live Jogo sem sinal há 2 min → contingência no ar até 11h00 (C)',
+    ]);
+  });
+
+  it('trocarGrade: o registro usa o previsto da grade nova', () => {
+    const { motor } = montar(grade([gravado('A', 20, '10:00'), gravado('C', 30, '11:00')]));
+    motor.trocarGrade(grade([gravado('A', 20, '10:00'), gravado('X', 10), gravado('C', 30, '11:00')]), h('10:10'));
+    expect(motor.registro(h('11:30')).map((r) => [r.itemId, hms(r.previstoInicio), hms(r.previstoFim)])).toEqual([
+      ['A', '10:00:00', '10:20:00'],
+      ['X', '10:20:00', '10:30:00'],
+      ['C', '11:00:00', '11:30:00'],
+    ]);
   });
 });
 

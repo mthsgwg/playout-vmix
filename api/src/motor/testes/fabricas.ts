@@ -66,6 +66,7 @@ export function sinal(input: string, presente: boolean, hora: string): Fato {
   return { tipo: 'sinal', input, presente, em: h(hora) };
 }
 
-export function falha(itemId: string, alvo: 'item' | 'reserva', hora: string): Fato {
-  return { tipo: 'arquivoFalhou', itemId, alvo, em: h(hora) };
+/** Falha do arquivo `caminho` do item (o padrão é o arquivo de `gravado(itemId)`; o da reserva vem explícito). */
+export function falha(itemId: string, alvo: 'item' | 'reserva', hora: string, caminho = `C:/videos/${itemId}.mp4`): Fato {
+  return { tipo: 'arquivoFalhou', itemId, alvo, caminho, em: h(hora) };
 }

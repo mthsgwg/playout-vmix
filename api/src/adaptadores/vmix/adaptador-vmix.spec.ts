@@ -1212,7 +1212,7 @@ describe('AdaptadorVmix com o motor: vMix fora atravessando um fixo', () => {
     falso.inputs = falso.inputs.filter((i) => i.title !== titulo('H'));
     for (let t = h('12:45'); t <= h('12:45:10'); t += 1000) await motor.tick(t);
 
-    expect(motor.fatos()).toEqual([{ tipo: 'arquivoFalhou', itemId: 'H', alvo: 'item', em: h('12:45:10') }]);
+    expect(motor.fatos()).toEqual([{ tipo: 'arquivoFalhou', itemId: 'H', alvo: 'item', caminho: 'C:/videos/H.mp4', em: h('12:45:10') }]);
     expect(falso.chamadas.filter((c) => c.nome === 'Cut').map((c) => c.params.Input)).toEqual([keyDeG, 'k-ct']);
     // A grade segue: I sobe para o lugar de H (carrega e entra), em vez de a grade acabar.
     await motor.tick(h('12:45:11'));

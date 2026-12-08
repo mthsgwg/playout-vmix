@@ -93,15 +93,24 @@ interface Contexto {
 
 /**
  * Transforma a situação em `agora` em avisos informativos. Cada chave é emitida no máximo uma vez
- * por instância; chamar de novo com a mesma situação (ticks seguintes) devolve [].
+ * por instância; chamar de novo com a mesma situação (ticks seguintes) devolve []. `emitidas` são as chaves já
+ * emitidas antes (o serviço que reinicia no meio da grade não repete aviso).
  */
 export class Avisador {
-  private readonly emitidas = new Set<string>();
+  private readonly emitidas: Set<string>;
 
   constructor(
-    private readonly grade: GradeDoDia,
+    private grade: GradeDoDia,
     private readonly tempos: Tempos,
-  ) {}
+    emitidas: Iterable<string> = [],
+  ) {
+    this.emitidas = new Set(emitidas);
+  }
+
+  /** A grade armada foi editada: as situações e os textos passam a ser os da nova. As chaves já emitidas continuam. */
+  trocarGrade(grade: GradeDoDia): void {
+    this.grade = grade;
+  }
 
   avaliar(linha: Linha, fatos: readonly Fato[], agora: Instante, ocorrencias: readonly Ocorrencia[]): Aviso[] {
     const ctx: Contexto = { linha, agora, hora: hora(agora), noAr: descreverNoAr(this.grade, linha, agora) };

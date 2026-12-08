@@ -53,9 +53,13 @@ export interface GradeDoDia {
   acoesGravacao: AcaoGravacao[];
 }
 
+/**
+ * O que foi observado no ar. A falha de arquivo leva o `caminho` do arquivo que falhou: a grade armada pode trocar o
+ * arquivo de um item que ainda não começou, e a falha do arquivo antigo não vale para o novo.
+ */
 export type Fato =
   | { tipo: 'sinal'; input: string; presente: boolean; em: Instante }
-  | { tipo: 'arquivoFalhou'; itemId: string; alvo: 'item' | 'reserva'; em: Instante };
+  | { tipo: 'arquivoFalhou'; itemId: string; alvo: 'item' | 'reserva'; caminho: string; em: Instante };
 
 export interface Tempos {
   avisoSemSinalMs: number;

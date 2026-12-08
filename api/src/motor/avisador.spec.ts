@@ -223,7 +223,7 @@ describe('Avisador', () => {
 
   it('arquivo da reserva falhou', () => {
     const g = grade([live('I', 'SRT-1', '13:30', '14:30', { reserva: reserva('R', 20) })]);
-    const fatos = [falha('I', 'reserva', '13:40')];
+    const fatos = [falha('I', 'reserva', '13:40', 'C:/videos/R.mp4')];
     const l = linhaDoTempo(g, fatos, T);
     const avisos = new Avisador(g, T).avaliar(l, fatos, h('13:40'), []);
     expect(avisos).toContainEqual({

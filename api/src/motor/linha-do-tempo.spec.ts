@@ -54,6 +54,13 @@ describe('linhaDoTempo — gravados e horários', () => {
     expect(l.janelas[0].desfecho).toBe('falhou');
   });
 
+  it('falha de outro caminho não derruba o item', () => {
+    // A falha é de um arquivo que o item já não usa (a grade armada trocou o arquivo): não vale para o atual.
+    const l = linhaDoTempo(grade([gravado('A', 30, '10:00')]), [falha('A', 'item', '10:10', 'C:/videos/velho.mp4')], T);
+    expect(l.janelas[0].desfecho).toBe('ok');
+    expect(faixas(l.segmentos)).toContain('10:00:00-10:30:00 gravado A');
+  });
+
   it('falha antes do início: duração zero e contingência até o próximo fixo', () => {
     const l = linhaDoTempo(
       grade([gravado('B', 30, '10:00'), gravado('C', 30, '11:00')]),
@@ -165,8 +172,18 @@ describe('linhaDoTempo — lives SRT', () => {
   it('nunca chega, sem reserva: semSinal', () =>
     expect(linhaDoTempo(grade([L()]), [], T).janelas[0]).toMatchObject({ inicioNoAr: null, desfecho: 'semSinal' }));
 
+  it('falha de outro caminho não derruba a reserva', () => {
+    const l = linhaDoTempo(
+      grade([L('11:00', { reserva: reserva('R', 40) })]),
+      [falha('L', 'reserva', '10:05', 'C:/videos/R-velho.mp4')],
+      T,
+    );
+    expect(faixas(l.segmentos)).toContain('10:05:00-10:45:00 reserva L');
+    expect(l.janelas[0].desfecho).toBe('reserva');
+  });
+
   it('reserva que falha: contingência no lugar', () => {
-    const l = linhaDoTempo(grade([L('11:00', { reserva: reserva('R', 40) })]), [falha('L', 'reserva', '10:05')], T);
+    const l = linhaDoTempo(grade([L('11:00', { reserva: reserva('R', 40) })]), [falha('L', 'reserva', '10:05', 'C:/videos/R.mp4')], T);
     expect(faixas(l.segmentos)).toContain('10:00:00-11:00:00 contingencia L');
     expect(l.janelas[0].desfecho).toBe('semSinal');
   });
@@ -367,7 +384,7 @@ describe('linhaDoTempo — lives SRT', () => {
     it('a reserva que falha durante a confirmação corta na falha', () => {
       const l = linhaDoTempo(
         grade([comReserva()]),
-        [sinal('SRT-1', true, '10:06'), falha('L', 'reserva', '10:06:05')],
+        [sinal('SRT-1', true, '10:06'), falha('L', 'reserva', '10:06:05', 'C:/videos/R.mp4')],
         T,
       );
       expect(faixas(l.segmentos).slice(1, 4)).toEqual([
@@ -534,7 +551,7 @@ describe('linhaDoTempo — lives SRT', () => {
       // Com reservaAposMs > 0 a contingência inicial cobre o trecho e a fusão esconderia o erro.
       const l = linhaDoTempo(
         grade([L('11:00', { reserva: reserva('R', 40) })]),
-        [falha('L', 'reserva', '09:58')],
+        [falha('L', 'reserva', '09:58', 'C:/videos/R.mp4')],
         { ...T, reservaAposMs: 0 },
       );
       expect(faixas(l.segmentos)).toEqual(['…-10:00:00 redeMinas', '10:00:00-11:00:00 contingencia L', '11:00:00-… redeMinas']);

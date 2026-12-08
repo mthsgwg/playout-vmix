@@ -10,4 +10,5 @@ export * from './executor';
 export * from './avisador';
 export * from './hora';
 export * from './registro';
+export * from './edicao';
 export * from './motor';

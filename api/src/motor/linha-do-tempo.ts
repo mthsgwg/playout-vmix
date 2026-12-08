@@ -40,16 +40,21 @@ function proximosFixos(itens: readonly Item[]): Instante[] {
   return proximos;
 }
 
-/** Primeira (a mais antiga) falha do arquivo `alvo` do item anterior a `antes`. */
+/**
+ * Primeira (a mais antiga) falha do arquivo `alvo` do item anterior a `antes`. Só conta a falha do `caminho` atual
+ * desse arquivo: a de um arquivo que a edição da grade trocou não vale para o novo.
+ */
 function primeiraFalha(
   itemId: string,
   alvo: 'item' | 'reserva',
+  caminho: string,
   antes: Instante,
   fatos: readonly Fato[],
 ): Instante | null {
   let primeira: Instante | null = null;
   for (const fato of fatos) {
     if (fato.tipo !== 'arquivoFalhou' || fato.itemId !== itemId || fato.alvo !== alvo) continue;
+    if (fato.caminho !== caminho) continue;
     if (fato.em < antes && (primeira === null || fato.em < primeira)) primeira = fato.em;
   }
   return primeira;
@@ -59,7 +64,7 @@ function trechoGravado(item: ItemGravado, inicio: Instante, proximoFixo: Instant
   const fimNatural = inicio + item.arquivo.duracaoMs;
   let fim = Math.min(fimNatural, proximoFixo);
 
-  const falhouEm = primeiraFalha(item.id, 'item', fim, fatos);
+  const falhouEm = primeiraFalha(item.id, 'item', item.arquivo.caminho, fim, fatos);
   if (falhouEm !== null) fim = Math.max(inicio, falhouEm);
 
   const desfecho: Desfecho = falhouEm !== null ? 'falhou' : fimNatural > proximoFixo ? 'cortadoPorFixo' : 'ok';
@@ -275,7 +280,7 @@ function planoDeEspera(
   if (!reserva) return [{ de, a: ate, fonte: CONTINGENCIA }];
 
   const fimNatural = Math.min(reservaEm + reserva.duracaoMs, ate);
-  const falhouEm = primeiraFalha(item.id, 'reserva', fimNatural, fatos);
+  const falhouEm = primeiraFalha(item.id, 'reserva', reserva.caminho, fimNatural, fatos);
   const reservaAte = falhouEm === null ? fimNatural : Math.max(reservaEm, falhouEm);
   return [
     { de, a: reservaEm, fonte: CONTINGENCIA },

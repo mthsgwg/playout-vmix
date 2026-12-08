@@ -39,11 +39,11 @@ function chaveDoArquivo(fonte: FonteArquivo): string {
   return chaveCarga(fonte.itemId, fonte.tipo === 'gravado' ? 'item' : 'reserva');
 }
 
-/** Fato de falha a partir da chave `<itemId>:<alvo>` (inverso de `chaveCarga`). */
-function falhaDaChave(chave: string, em: Instante): Fato {
+/** Fato de falha do arquivo `caminho` a partir da chave `<itemId>:<alvo>` (inverso de `chaveCarga`). */
+function falhaDaChave(chave: string, caminho: string, em: Instante): Fato {
   const separador = chave.lastIndexOf(':');
   const alvo = chave.slice(separador + 1) === 'reserva' ? 'reserva' : 'item';
-  return { tipo: 'arquivoFalhou', itemId: chave.slice(0, separador), alvo, em };
+  return { tipo: 'arquivoFalhou', itemId: chave.slice(0, separador), alvo, caminho, em };
 }
 
 function fonteVmix(fonte: Fonte): FonteVmix {
@@ -74,6 +74,10 @@ export function rotulo(fonte: Fonte): string {
  * `retentarArquivoMs` (o vMix pode responder a umas chamadas e não a outras), a camada de segurança é tentada a cada
  * tick até ele entrar: a contingência no lugar de um arquivo ou de uma live (a reserva da live no ar também serve), a
  * tela no lugar de uma fixa (com a ocorrência de falha da fixa). Se ela também não responde, nada vira ocorrência.
+ *
+ * As cargas valem pelo caminho: a edição da grade armada pode trocar o arquivo de uma chave que ainda não foi ao ar. A
+ * chave carregada com outro caminho é descarregada antes de carregar o novo, e a falha de um caminho não impede a
+ * carga de outro; o fato de falha leva o caminho da carga que falhou.
  */
 export class Executor {
   private _manual = false;
@@ -107,23 +111,32 @@ export class Executor {
   private semRespostaDesde: { pedido: string; desde: Instante } | null = null;
   /** O que o executor colocou no ar por último com sucesso (inclui contingência e tela de segurança). */
   private noAr: FonteVmix | null = null;
-  /** Chaves carregadas com sucesso nesta época (nunca as em andamento: as duas coleções são disjuntas). */
-  private readonly carregadas = new Set<string>();
-  private readonly cargasFalhas = new Set<string>();
+  /** Chave → caminho carregado com sucesso nesta época (nunca as em andamento: as duas coleções são disjuntas). */
+  private readonly carregadas = new Map<string, string>();
+  /** Chave → caminho que virou o fato `arquivoFalhou` (esse caminho não é tentado de novo; outro, sim). */
+  private readonly cargasFalhas = new Map<string, string>();
   /**
    * Época do que o executor sabe do vMix: `redefinir` começa outra, e o que uma carga de época anterior concluir é
    * ignorado (não entra em `carregadas` nem vira fato).
    */
   private epoca = 0;
-  /** Cargas desta época disparadas e não terminadas: chave → promessa que termina (nunca rejeita) com a carga. */
-  private readonly emAndamento = new Map<string, Promise<void>>();
-  /** Cargas desta época que falharam e ainda não viraram fato: o próximo `aplicar` as drena no começo. */
-  private readonly falhasADrenar = new Set<string>();
+  /**
+   * Cargas desta época disparadas e não terminadas: chave → caminho e promessa que termina (nunca rejeita) com a
+   * carga.
+   */
+  private readonly emAndamento = new Map<string, { caminho: string; carga: Promise<void> }>();
+  /**
+   * Cargas desta época que falharam e ainda não viraram fato (chave → caminho): o próximo `aplicar` as drena no
+   * começo.
+   */
+  private readonly falhasADrenar = new Map<string, string>();
   /**
    * Cargas descartadas porque o vMix não respondeu, desde o começo do `aplicar` atual: não são disparadas de novo nele
    * (o próximo `aplicar` as dispara).
    */
   private readonly semResposta = new Set<string>();
+  /** GCs da grade (os do construtor e os de cada edição, `acrescentarGcsDaGrade`). */
+  private readonly gcsDaGrade = new Set<string>();
   private readonly gcsNoAr = new Set<string>();
   private readonly gcsFalhos = new Set<string>();
   /** GCs cuja saída falhou → instante da última tentativa (`gcPreso` sai uma vez por sequência de falhas). */
@@ -137,8 +150,18 @@ export class Executor {
   constructor(
     private readonly portas: Portas,
     private readonly tempos: Tempos,
-    private readonly gcsDaGrade: readonly string[] = [],
-  ) {}
+    gcsDaGrade: readonly string[] = [],
+  ) {
+    this.acrescentarGcsDaGrade(gcsDaGrade);
+  }
+
+  /**
+   * A grade foi editada: os GCs dela também contam como da grade (depois de `redefinir`, podem estar no ar). Os de
+   * antes continuam: um deles pode ainda estar no ar.
+   */
+  acrescentarGcsDaGrade(ids: readonly string[]): void {
+    for (const id of ids) this.gcsDaGrade.add(id);
+  }
 
   get manual(): boolean {
     return this._manual;
@@ -252,7 +275,7 @@ export class Executor {
    * descartadas por falta de resposta do vMix voltam a poder ser disparadas.
    */
   private drenarFalhas(agora: Instante, resultado: ResultadoAplicacao): void {
-    for (const chave of this.falhasADrenar) this.darComoFalho(chave, agora, resultado);
+    for (const [chave, caminho] of this.falhasADrenar) this.darComoFalho(chave, caminho, agora, resultado);
     this.falhasADrenar.clear();
     this.semResposta.clear();
   }
@@ -287,7 +310,9 @@ export class Executor {
    * Só o arquivo (gravado ou reserva) do segmento atual, se ainda não carregado nem falho; o corte precisa dele, então
    * é esperado. Se já está em andamento (disparado como pré-carga), espera essa mesma carga, sem disparar outra. A
    * falha vira fato neste tick; com o vMix sem resposta, a carga só é descartada (o corte espera o próximo tick) e
-   * conta para `semRespostaDesde`.
+   * conta para `semRespostaDesde`. Com a carga de outro caminho da mesma chave em andamento (a grade trocou o arquivo
+   * depois do disparo), não espera nem dispara: sem corte neste tick, e o tick seguinte, com ela terminada, descarrega
+   * o antigo e carrega o novo.
    */
   private async carregarArquivoDoSegmento(
     segmento: Segmento,
@@ -297,21 +322,29 @@ export class Executor {
     const fonte = segmento.fonte;
     if (!ehArquivo(fonte)) return;
     const chave = chaveDoArquivo(fonte);
-    if (this.carregadas.has(chave) || this.cargasFalhas.has(chave)) return;
+    if (this.carregadas.get(chave) === fonte.caminho || this.cargasFalhas.get(chave) === fonte.caminho) return;
+    const andamento = this.emAndamento.get(chave);
+    if (andamento !== undefined && andamento.caminho !== fonte.caminho) return;
     // `falhasADrenar` foi drenado no começo do tick: o que estiver nele depois do `await` é a falha desta carga.
-    await (this.emAndamento.get(chave) ?? this.disparar(chave, fonte.caminho));
-    if (this.falhasADrenar.delete(chave)) this.darComoFalho(chave, agora, resultado);
-    else if (this.semResposta.has(chave)) this.registrarSemResposta(rotulo(fonte), agora);
+    await (andamento?.carga ?? this.disparar(chave, fonte.caminho));
+    const falhou = this.falhasADrenar.get(chave);
+    if (falhou !== undefined) {
+      this.falhasADrenar.delete(chave);
+      this.darComoFalho(chave, falhou, agora, resultado);
+    } else if (this.semResposta.has(chave)) {
+      this.registrarSemResposta(rotulo(fonte), agora);
+    }
   }
 
   /**
    * Dispara a carga do que falta, sem esperar: ao terminar, a chave entra em `carregadas` ou, se falhou, vira fato no
-   * começo do próximo `aplicar`. Uma chave em andamento, carregada ou falha não é disparada de novo, nem uma que o vMix
-   * deixou sem resposta neste `aplicar`.
+   * começo do próximo `aplicar`. Uma chave já carregada ou falha com o mesmo caminho não é disparada de novo, nem uma
+   * em andamento (com qualquer caminho: a de outro caminho termina antes, e um tick seguinte troca), nem uma que o
+   * vMix deixou sem resposta neste `aplicar`.
    */
   private preCarregar(cargas: readonly Carga[]): void {
     for (const { chave, caminho } of cargas) {
-      if (this.carregadas.has(chave) || this.cargasFalhas.has(chave)) continue;
+      if (this.carregadas.get(chave) === caminho || this.cargasFalhas.get(chave) === caminho) continue;
       if (this.emAndamento.has(chave) || this.falhasADrenar.has(chave) || this.semResposta.has(chave)) continue;
       void this.disparar(chave, caminho);
     }
@@ -320,23 +353,37 @@ export class Executor {
   /**
    * Chama `carregar` (já, na ordem das chamadas) e acompanha a carga em `emAndamento` até terminar. A promessa
    * devolvida nunca rejeita (nem se a porta lançar na hora); o resultado fica em `carregadas` ou `falhasADrenar`, se a
-   * época ainda for a do disparo. Com o vMix sem resposta não fica em nenhum: a chave é disparada de novo depois.
+   * época ainda for a do disparo. Com o vMix sem resposta não fica em nenhum: a chave é disparada de novo depois. A
+   * chave carregada com outro caminho é descarregada antes (sem esperar, erro ignorado): no adaptador, a descarga tira
+   * todo input da chave e entra na fila antes da carga.
    */
   private disparar(chave: string, caminho: string): Promise<void> {
+    const anterior = this.carregadas.get(chave);
+    if (anterior !== undefined && anterior !== caminho) {
+      this.carregadas.delete(chave);
+      // Ignorado: no pior caso o arquivo antigo fica carregado no vMix.
+      void (async () => this.portas.vmix.descarregar(chave))().catch(() => undefined);
+    }
     const epoca = this.epoca;
     const carga = (async () => this.portas.vmix.carregar(chave, caminho))().then(
-      () => this.concluirCarga(chave, epoca, 'carregou'),
-      (erro: unknown) => this.concluirCarga(chave, epoca, erro instanceof VmixSemResposta ? 'semResposta' : 'falhou'),
+      () => this.concluirCarga(chave, caminho, epoca, 'carregou'),
+      (erro: unknown) =>
+        this.concluirCarga(chave, caminho, epoca, erro instanceof VmixSemResposta ? 'semResposta' : 'falhou'),
     );
-    this.emAndamento.set(chave, carga);
+    this.emAndamento.set(chave, { caminho, carga });
     return carga;
   }
 
-  private concluirCarga(chave: string, epoca: number, resultado: 'carregou' | 'falhou' | 'semResposta'): void {
+  private concluirCarga(
+    chave: string,
+    caminho: string,
+    epoca: number,
+    resultado: 'carregou' | 'falhou' | 'semResposta',
+  ): void {
     if (epoca !== this.epoca) return; // disparada antes de `redefinir`: ignorada
     this.emAndamento.delete(chave);
-    if (resultado === 'carregou') this.carregadas.add(chave);
-    else if (resultado === 'falhou') this.falhasADrenar.add(chave);
+    if (resultado === 'carregou') this.carregadas.set(chave, caminho);
+    else if (resultado === 'falhou') this.falhasADrenar.set(chave, caminho);
     else this.semResposta.add(chave); // descartada, sem virar fato; o próximo `aplicar` a dispara de novo
   }
 
@@ -360,10 +407,11 @@ export class Executor {
     // e depois de `retomar()` também (o estado do vMix é desconhecido).
     const antesDaGrade = segmento.inicio === -Infinity;
     if (fonte.tipo === 'redeMinas' && antesDaGrade && this.aplicada === null && !this.forcarReentrada) return;
-    if (ehArquivo(fonte) && this.cargasFalhas.has(chaveDoArquivo(fonte))) return;
-    // Arquivo que não carregou porque o vMix não respondeu: sem corte; o próximo tick carrega de novo (a camada de
-    // segurança, só depois de `retentarArquivoMs` sem resposta, já veio no começo do tick).
-    if (ehArquivo(fonte) && !this.carregadas.has(chaveDoArquivo(fonte))) return;
+    if (ehArquivo(fonte) && this.cargasFalhas.get(chaveDoArquivo(fonte)) === fonte.caminho) return;
+    // Arquivo que não carregou porque o vMix não respondeu (ou cuja carga de outro caminho ainda não terminou): sem
+    // corte; o próximo tick carrega de novo (a camada de segurança, só depois de `retentarArquivoMs` sem resposta, já
+    // veio no começo do tick).
+    if (ehArquivo(fonte) && this.carregadas.get(chaveDoArquivo(fonte)) !== fonte.caminho) return;
 
     const natural = agora - segmento.inicio < TOLERANCIA_NATURAL_MS;
     const transicao = natural ? segmento.entrada : CORTE;
@@ -429,7 +477,7 @@ export class Executor {
         // O corte para este arquivo já vinha falhando: a contingência não esconde a falha, o arquivo vira fato (a
         // linha encerra o item e o registro mostra "falhou"). Sem isto, `marcarAplicada` zeraria a sequência.
         this.arquivoEmFalha = null;
-        this.darComoFalho(chave, agora, resultado);
+        this.darComoFalho(chave, fonte.caminho, agora, resultado);
       } else if (contingenciaNoAr) {
         this.marcarAplicada(pedido);
         this.quaseNoFimAte = segmento.fim;
@@ -451,7 +499,7 @@ export class Executor {
         this.registrarSemResposta(pedido, agora);
         return;
       }
-      await this.arquivoNaoEntrou(chave, agora, resultado);
+      await this.arquivoNaoEntrou(chave, fonte.caminho, agora, resultado);
     }
   }
 
@@ -460,9 +508,14 @@ export class Executor {
    * segue não aplicado e é tentado de novo a cada tick; só depois de `retentarArquivoMs` de recusas seguidas vira o
    * fato `arquivoFalhou` (uma vez). Não carregado (só se um `redefinir` chegou durante o corte): vira o fato na hora.
    */
-  private async arquivoNaoEntrou(chave: string, agora: Instante, resultado: ResultadoAplicacao): Promise<void> {
-    if (!this.carregadas.has(chave)) {
-      this.darComoFalho(chave, agora, resultado);
+  private async arquivoNaoEntrou(
+    chave: string,
+    caminho: string,
+    agora: Instante,
+    resultado: ResultadoAplicacao,
+  ): Promise<void> {
+    if (this.carregadas.get(chave) !== caminho) {
+      this.darComoFalho(chave, caminho, agora, resultado);
       return;
     }
     const falha = this.arquivoEmFalha?.chave === chave ? this.arquivoEmFalha : { chave, desde: agora };
@@ -470,14 +523,14 @@ export class Executor {
     if (!this.camadaDeSegurancaNoAr()) await this.colocarFixo('contingencia', CORTE, agora, resultado);
     if (agora - falha.desde >= this.tempos.retentarArquivoMs) {
       this.arquivoEmFalha = null;
-      this.darComoFalho(chave, agora, resultado);
+      this.darComoFalho(chave, caminho, agora, resultado);
     }
   }
 
-  /** A chave não é mais tentada (nem carga nem corte) e vira o fato `arquivoFalhou`. */
-  private darComoFalho(chave: string, agora: Instante, resultado: ResultadoAplicacao): void {
-    this.cargasFalhas.add(chave);
-    resultado.fatos.push(falhaDaChave(chave, agora));
+  /** A chave não é mais tentada com este caminho (nem carga nem corte) e vira o fato `arquivoFalhou` dele. */
+  private darComoFalho(chave: string, caminho: string, agora: Instante, resultado: ResultadoAplicacao): void {
+    this.cargasFalhas.set(chave, caminho);
+    resultado.fatos.push(falhaDaChave(chave, caminho, agora));
   }
 
   /** Contingência ou tela de segurança já no ar (posta pelo executor). */
@@ -575,7 +628,7 @@ export class Executor {
     if (this.emAndamento.size > 0) return;
     const necessarias = new Set(cargas.map((c) => c.chave));
     const chaveNoAr = this.noAr?.tipo === 'carregado' ? this.noAr.chave : null;
-    for (const chave of [...this.carregadas]) {
+    for (const chave of [...this.carregadas.keys()]) {
       if (necessarias.has(chave) || chave === chaveNoAr) continue;
       this.carregadas.delete(chave);
       try {

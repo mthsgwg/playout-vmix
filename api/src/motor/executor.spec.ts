@@ -16,7 +16,8 @@ const G = programaG();
  * iniciais e os devolvidos; com `realimentar: false` a linha só vê os iniciais (prova uma garantia do próprio
  * executor, sem a ajuda da linha recalculada). `gcsDaGrade` são os GCs que a grade pode pôr no ar (o `Motor`
  * os tira dos itens): só importa depois de `redefinir`. `filaDeCargas`: `carregar` e `descarregar` numa fila só,
- * como no adaptador real.
+ * como no adaptador real. `trocarGrade(nova)`: os `aplicar` seguintes projetam a grade nova (a edição da grade
+ * armada, como o `Motor` faz).
  */
 function montar(
   g: GradeDoDia,
@@ -27,18 +28,22 @@ function montar(
   const executor = new Executor({ vmix, gc }, T, gcsDaGrade);
   const fatos: Fato[] = [...iniciais];
   const ocorrencias: Ocorrencia[] = [];
+  let atual = g;
+  const trocarGrade = (nova: GradeDoDia) => {
+    atual = nova;
+  };
   const aplicar = async (hora: string, inputsSemSinal: string[] = []) => {
     const agora = h(hora);
     vmix.agora = agora;
     gc.agora = agora;
-    const linha = linhaDoTempo(g, realimentar ? fatos : iniciais, T);
-    const desejado = estadoDesejado(g, linha, agora, T, new Set(inputsSemSinal));
+    const linha = linhaDoTempo(atual, realimentar ? fatos : iniciais, T);
+    const desejado = estadoDesejado(atual, linha, agora, T, new Set(inputsSemSinal));
     const resultado = await executor.aplicar(desejado, agora);
     fatos.push(...resultado.fatos);
     ocorrencias.push(...resultado.ocorrencias);
     return resultado;
   };
-  return { vmix, gc, executor, fatos, ocorrencias, aplicar };
+  return { vmix, gc, executor, fatos, ocorrencias, aplicar, trocarGrade };
 }
 
 const noAr = (chamadas: string[]) => chamadas.filter((c) => c.includes(' noAr '));
@@ -109,7 +114,7 @@ describe('Executor', () => {
     vmix.falharCarregar('C:/videos/A.mp4');
     await aplicar('10:20');
     await aplicar('10:20:01');
-    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:20') }]);
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', caminho: 'C:/videos/A.mp4', em: h('10:20') }]);
     expect(noAr(vmix.chamadas)).toEqual(['10:20:01 noAr fixo:redeMinas corte pos:0']);
   });
 
@@ -121,7 +126,7 @@ describe('Executor', () => {
     await aplicar('09:58');
     await aplicar('09:58:01');
     await aplicar('09:58:02');
-    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('09:58:01') }]);
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', caminho: 'C:/videos/A.mp4', em: h('09:58:01') }]);
     expect(vmix.chamadas.filter((c) => c.includes(' carregar '))).toEqual(['09:58:00 carregar A:item C:/videos/A.mp4']);
   });
 
@@ -130,7 +135,7 @@ describe('Executor', () => {
     vmix.falharCarregar('C:/videos/RB.mp4');
     await aplicar('10:03'); // pré-carga: a falha vira fato no tick seguinte
     await aplicar('10:03:01');
-    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'L', alvo: 'reserva', em: h('10:03:01') }]);
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'L', alvo: 'reserva', caminho: 'C:/videos/RB.mp4', em: h('10:03:01') }]);
   });
 
   it('contingência que falha vai para a tela de segurança', async () => {
@@ -380,7 +385,7 @@ describe('Executor', () => {
       '10:00:09 noAr carregado:A:item corte pos:9000',
       '10:00:10 noAr carregado:A:item corte pos:10000',
     ]);
-    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:00:10') }]);
+    expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', caminho: 'C:/videos/A.mp4', em: h('10:00:10') }]);
   });
 
   it('corte para arquivo carregado que falha uma vez: contingência por baixo e nova tentativa em corte (I5)', async () => {
@@ -721,7 +726,7 @@ describe('Executor', () => {
       await aplicar('12:06:09');
       expect(fatos).toEqual([]);
       await aplicar('12:06:10');
-      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'G', alvo: 'item', em: h('12:06:10') }]);
+      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'G', alvo: 'item', caminho: 'C:/videos/G.mp4', em: h('12:06:10') }]);
     });
 
     it('fonteAplicada: rótulo da fonte dada como aplicada; null depois de redefinir', async () => {
@@ -776,9 +781,9 @@ describe('Executor', () => {
       expect(fatos).toEqual([]);
 
       // O fato sai no tick que drena a falha, com a hora dele.
-      expect((await aplicar('09:58:05')).fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('09:58:05') }]);
+      expect((await aplicar('09:58:05')).fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', caminho: 'C:/videos/A.mp4', em: h('09:58:05') }]);
       for (const hora of ['09:58:06', '09:59', '10:00']) await aplicar(hora);
-      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('09:58:05') }]);
+      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', caminho: 'C:/videos/A.mp4', em: h('09:58:05') }]);
       expect(cargasDe(vmix.chamadas, 'A:item')).toEqual(['09:58:00 carregar A:item C:/videos/A.mp4']);
       expect(noAr(vmix.chamadas)).toEqual([]);
 
@@ -795,7 +800,7 @@ describe('Executor', () => {
       meio.vmix.retida('noAr carregado:Y:item').resolver();
       expect((await corte).fatos).toEqual([]);
       expect((await meio.aplicar('10:00:01')).fatos).toEqual([
-        { tipo: 'arquivoFalhou', itemId: 'Z', alvo: 'item', em: h('10:00:01') },
+        { tipo: 'arquivoFalhou', itemId: 'Z', alvo: 'item', caminho: 'C:/videos/Z.mp4', em: h('10:00:01') },
       ]);
       expect(cargasDe(meio.vmix.chamadas, 'Z:item')).toEqual(['09:59:00 carregar Z:item C:/videos/Z.mp4']);
     });
@@ -825,7 +830,7 @@ describe('Executor', () => {
       const corteFalho = falha.aplicar('10:30');
       expect(await terminou(corteFalho)).toBe(false);
       falha.vmix.retida('carregar B:item').rejeitar();
-      expect((await corteFalho).fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'B', alvo: 'item', em: h('10:30') }]);
+      expect((await corteFalho).fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'B', alvo: 'item', caminho: 'C:/videos/B.mp4', em: h('10:30') }]);
       await falha.aplicar('10:30:01');
       expect(falha.fatos).toHaveLength(1);
       expect(cargasDe(falha.vmix.chamadas, 'B:item')).toEqual(['10:28:00 carregar B:item C:/videos/B.mp4']);
@@ -1004,6 +1009,104 @@ describe('Executor', () => {
     });
   });
 
+  // Plano 3: a edição da grade armada pode trocar o arquivo de um item que ainda não começou.
+  describe('caminho das cargas', () => {
+    /** Só A, fixo às 10:00, de 30 min, com o arquivo `caminho`. */
+    const soA = (caminho: string) => grade([gravado('A', 30, '10:00', { arquivo: { caminho, duracaoMs: 30 * 60_000 } })]);
+    const X = 'C:/videos/X.mp4';
+    const Y = 'C:/videos/Y.mp4';
+
+    it('caminho trocado de um arquivo carregado: descarrega o antigo e carrega o novo', async () => {
+      // Na pré-carga: a descarga vem antes da carga (no adaptador, a descarga tira todo input da chave).
+      const { vmix, aplicar, trocarGrade } = montar(soA(X));
+      await aplicar('09:58');
+      trocarGrade(soA(Y));
+      await aplicar('09:59');
+      await aplicar('10:00');
+      expect(vmix.chamadas).toEqual([
+        `09:58:00 carregar A:item ${X}`,
+        '09:59:00 descarregar A:item',
+        `09:59:00 carregar A:item ${Y}`,
+        '10:00:00 noAr carregado:A:item corte pos:0',
+      ]);
+
+      // No arquivo do segmento atual: a troca chega no tick do corte, que descarrega, carrega o novo e corta.
+      const noCorte = montar(soA(X));
+      await noCorte.aplicar('09:58');
+      noCorte.trocarGrade(soA(Y));
+      await noCorte.aplicar('10:00');
+      expect(noCorte.vmix.chamadas).toEqual([
+        `09:58:00 carregar A:item ${X}`,
+        '10:00:00 descarregar A:item',
+        `10:00:00 carregar A:item ${Y}`,
+        '10:00:00 noAr carregado:A:item corte pos:0',
+      ]);
+    });
+
+    it('carga que falhou é tentada de novo com outro caminho', async () => {
+      // Sem realimentar: a linha não vê a falha de X, então quem decide tentar Y é o executor.
+      const { vmix, fatos, aplicar, trocarGrade } = montar(soA(X), { realimentar: false });
+      vmix.falharCarregar(X);
+      await aplicar('09:58');
+      await aplicar('09:58:01'); // a falha de X vira fato; X não é tentado de novo
+      await aplicar('09:58:30');
+      trocarGrade(soA(Y));
+      await aplicar('09:59');
+      await aplicar('10:00');
+      expect(vmix.chamadas).toEqual([
+        `09:58:00 carregar A:item ${X}`,
+        `09:59:00 carregar A:item ${Y}`, // X nunca carregou: nada a descarregar
+        '10:00:00 noAr carregado:A:item corte pos:0',
+      ]);
+      expect(fatos).toHaveLength(1);
+    });
+
+    it('o fato de falha leva o caminho da carga', async () => {
+      // A pré-carga de X ainda está em andamento quando a grade troca A para Y, e falha depois: o fato é de X, e a
+      // linha (realimentada) não o conta contra Y.
+      const { vmix, fatos, aplicar, trocarGrade } = montar(soA(X));
+      vmix.segurar(`carregar A:item ${X}`);
+      expect(await terminou(aplicar('09:58'))).toBe(true);
+      trocarGrade(soA(Y));
+      expect(await terminou(aplicar('09:58:30'))).toBe(true); // X segue em andamento: Y espera
+      vmix.retida(`carregar A:item ${X}`).rejeitar();
+      await esvaziar();
+      await aplicar('09:59');
+      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', caminho: X, em: h('09:59') }]);
+      await aplicar('10:00');
+      expect(vmix.chamadas).toEqual([
+        `09:58:00 carregar A:item ${X}`,
+        `09:59:00 carregar A:item ${Y}`,
+        '10:00:00 noAr carregado:A:item corte pos:0',
+      ]);
+
+      // O corte que falha por 10 s também vira fato com o caminho do arquivo que não entrou.
+      const corte = montar(soA(Y), { realimentar: false });
+      corte.vmix.falharNoAr('carregado:A:item');
+      for (const hora of ['09:58', '10:00', '10:00:10']) await corte.aplicar(hora);
+      expect(corte.fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', caminho: Y, em: h('10:00:10') }]);
+    });
+
+    it('carga do caminho antigo em andamento no corte: sem corte nem carga por cima; o tick seguinte descarrega e carrega o novo', async () => {
+      const { vmix, aplicar, trocarGrade } = montar(soA(X));
+      vmix.segurar(`carregar A:item ${X}`);
+      expect(await terminou(aplicar('09:58'))).toBe(true);
+      trocarGrade(soA(Y));
+      // O tick do corte não espera a carga de X (que não é mais a do segmento) nem põe X no ar.
+      expect(await terminou(aplicar('10:00'))).toBe(true);
+      expect(vmix.chamadas).toEqual([`09:58:00 carregar A:item ${X}`]);
+
+      vmix.retida(`carregar A:item ${X}`).resolver();
+      await esvaziar();
+      await aplicar('10:00:01');
+      expect(vmix.chamadas.slice(1)).toEqual([
+        '10:00:01 descarregar A:item',
+        `10:00:01 carregar A:item ${Y}`,
+        '10:00:01 noAr carregado:A:item corte pos:0',
+      ]);
+    });
+  });
+
   // Revisão final, I1: o vMix que não responde (`VmixSemResposta`) não é falha do arquivo nem do input.
   describe('vMix sem resposta', () => {
     it('corte para arquivo carregado: não conta para os 10 s; depois deles a camada de segurança é tentada em silêncio; entra na posição do relógio quando o vMix volta', async () => {
@@ -1128,7 +1231,7 @@ describe('Executor', () => {
         '10:00:14 noAr carregado:A:item corte pos:14000',
         '10:00:15 noAr carregado:A:item corte pos:15000',
       ]);
-      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', em: h('10:00:15') }]);
+      expect(fatos).toEqual([{ tipo: 'arquivoFalhou', itemId: 'A', alvo: 'item', caminho: 'C:/videos/A.mp4', em: h('10:00:15') }]);
     });
 
     // Correções do Plano 2, N1: o vMix que não responde só a uma chamada não segura a camada de segurança.
