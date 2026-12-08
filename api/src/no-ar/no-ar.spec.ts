@@ -14,6 +14,7 @@ import { ConfigPlayout, lerConfig } from '../runtime/config';
 import { criarApp } from '../servico/app';
 import { DependenciasServico } from '../servico/dependencias';
 import { Evento } from '../servico/evento.entity';
+import { EventosService } from '../servico/eventos.service';
 import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
 import { criarRuntimeDeTeste, RuntimeDeTeste } from '../servico/testes/runtime-de-teste';
 import { FatoSalvo } from './fato.entity';
@@ -298,6 +299,59 @@ describe('no ar (o runtime dentro do serviço)', () => {
     await segundo.ler(t('10:30'));
     await segundo.ciclo(t('10:30') + 250);
     expect(noAr(segundo.rt.vmix.chamadas)).toEqual(['10:30:00 noAr srt:KEY-SRT corte pos:0']);
+  });
+
+  it('assumir e retomar respondem o mesmo que o GET /api/no-ar', async () => {
+    const servico = await subir(iso(SABADO, '09:55:00'));
+    await armar(servico, SABADO, [gravadoArmado('abertura', 'Abertura', 30, '10:00:00')]);
+    await servico.ciclo(t('09:55'));
+    await servico.ciclo(t('10:00'));
+    servico.teste.relogio.avancar(5 * 60_000);
+
+    for (const rota of ['/api/no-ar/assumir-manual', '/api/no-ar/retomar']) {
+      const res = await servico.teste.http.post(rota).send({});
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual((await servico.teste.http.get('/api/no-ar')).body);
+    }
+  });
+
+  it('manual e retomar que não gravam: 500 dizendo o que um reinício faria, e o modo vale assim mesmo', async () => {
+    const linhas: string[] = [];
+    const servico = await subir(iso(SABADO, '09:55:00'), {
+      dependencias: { log: { info: (m) => linhas.push(`info: ${m}`), erro: (m) => linhas.push(`erro: ${m}`) } },
+    });
+    await armar(servico, SABADO, [gravadoArmado('abertura', 'Abertura', 30, '10:00:00')]);
+    await servico.ciclo(t('09:55'));
+    await servico.ciclo(t('10:00'));
+    servico.teste.relogio.avancar(5 * 60_000);
+    const registrar = jest.spyOn(servico.teste.app.get(EventosService), 'registrar');
+    const discoCheio = (tipo: string) =>
+      `erro: Grade de ${SABADO}: falha ao guardar o evento ${tipo} no banco (SQLITE_FULL: database or disk is full)`;
+    const noArAgora = async () => (await servico.teste.http.get('/api/no-ar')).body;
+
+    registrar.mockRejectedValueOnce(new Error('SQLITE_FULL: database or disk is full'));
+    const assumir = await servico.teste.http.post('/api/no-ar/assumir-manual').send({});
+    expect(assumir.status).toBe(500);
+    expect(assumir.body).toEqual({
+      statusCode: 500,
+      message: ['o manual vale agora, mas não foi gravado: se o serviço reiniciar, ele volta ao automático'],
+    });
+    expect(await noArAgora()).toMatchObject({ data: SABADO, manual: true });
+    expect(servico.playout.runtime.motor?.manual).toBe(true);
+    expect(linhas).toEqual([discoCheio('manual')]);
+
+    registrar.mockRejectedValueOnce(new Error('SQLITE_FULL: database or disk is full'));
+    const retomar = await servico.teste.http.post('/api/no-ar/retomar').send({});
+    expect(retomar.status).toBe(500);
+    expect(retomar.body).toEqual({
+      statusCode: 500,
+      message: [
+        'a automação foi retomada agora, mas isso não foi gravado: se o serviço reiniciar, ele volta ao manual',
+      ],
+    });
+    expect(await noArAgora()).toMatchObject({ data: SABADO, manual: false });
+    expect(linhas).toEqual([discoCheio('manual'), discoCheio('retomar')]);
+    expect(await servico.eventos.find()).toEqual([]);
   });
 
   it('assumir e retomar repetidos não mexem no ar nem gravam outro evento', async () => {

@@ -11,8 +11,11 @@ export class FalhaDoServico extends HttpException {
   }
 }
 
-/** Recusa o pedido com `status` e as linhas que a tela vai mostrar ao operador. */
-export function falhar(status: 400 | 404 | 409 | 422, linhas: string | string[]): never {
+/**
+ * Recusa o pedido com `status` e as linhas que a tela vai mostrar ao operador. O 500 é para a falha nossa que o
+ * operador precisa entender (o manual que valeu mas não foi gravado); o bug que ninguém previu é o `FiltroDeErros`.
+ */
+export function falhar(status: 400 | 404 | 409 | 422 | 500, linhas: string | string[]): never {
   throw new FalhaDoServico(status, Array.isArray(linhas) ? linhas : [linhas]);
 }
 

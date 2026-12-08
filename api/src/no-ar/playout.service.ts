@@ -30,14 +30,15 @@ function horaDoEvento(agora: Instante): string {
  *
  * As gravações passam por uma fila só: cada uma começa quando a anterior termina, então os fatos chegam à tabela na
  * ordem em que o motor os produziu. Uma gravação que falha vai para o log e a fila segue. Os ganchos do runtime são
- * síncronos: põem na memória na hora e deixam a gravação na fila, sem esperar.
+ * síncronos: põem na memória na hora e deixam a gravação na fila, sem esperar. O manual e o retomar esperam a vez da
+ * gravação deles: o evento é o único registro do modo.
  */
 @Injectable()
 export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, OnApplicationShutdown {
   readonly runtime: Runtime;
   private readonly gradesNoAr: GradesNoAr;
   /** O fim da fila de gravações. Nunca rejeita. */
-  private gravacoes: Promise<void> = Promise.resolve();
+  private gravacoes: Promise<unknown> = Promise.resolve();
 
   constructor(
     @InjectRepository(FatoSalvo) private readonly fatos: Repository<FatoSalvo>,
@@ -165,19 +166,23 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
 
   /**
    * "Assumir manual" na grade em andamento: o motor para de comandar o ar. Sem grade no ar, 409. Já no manual, nada
-   * muda (nem outro evento).
+   * muda (nem outro evento). O evento é o único registro do modo: se ele não grava, o manual vale assim mesmo, e a
+   * resposta é 500 dizendo que um reinício volta ao automático.
    */
   async assumirManual(agora: Instante): Promise<void> {
     const { motor, data } = this.emAndamento();
     if (motor.manual) return;
     motor.assumirManual();
     this.gradesNoAr.definirManual(data, true);
-    await this.registrar(data, agora, 'manual', `${horaDoEvento(agora)} — operador assumiu o manual`);
+    const texto = `${horaDoEvento(agora)} — operador assumiu o manual`;
+    if (await this.registrar(data, agora, 'manual', texto)) return;
+    falhar(500, 'o manual vale agora, mas não foi gravado: se o serviço reiniciar, ele volta ao automático');
   }
 
   /**
    * Volta à automação: o motor refaz o ar pelo relógio (o estado do vMix passa a ser desconhecido). Sem grade, 409. Já
-   * no automático, nada muda: um segundo clique não corta o ar de novo.
+   * no automático, nada muda: um segundo clique não corta o ar de novo. Se o evento não grava, a automação vale assim
+   * mesmo, e a resposta é 500 dizendo que um reinício volta ao manual.
    */
   async retomar(agora: Instante): Promise<void> {
     const { motor, data } = this.emAndamento();
@@ -185,12 +190,17 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
     motor.retomar();
     this.runtime.marcarEstadoDesconhecido();
     this.gradesNoAr.definirManual(data, false);
-    await this.registrar(data, agora, 'retomar', `${horaDoEvento(agora)} — automação retomada pelo relógio`);
+    const texto = `${horaDoEvento(agora)} — automação retomada pelo relógio`;
+    if (await this.registrar(data, agora, 'retomar', texto)) return;
+    falhar(
+      500,
+      'a automação foi retomada agora, mas isso não foi gravado: se o serviço reiniciar, ele volta ao manual',
+    );
   }
 
   /** Espera a fila de gravações terminar, inclusive o que entrar nela enquanto espera. */
   async esperarGravacoes(): Promise<void> {
-    let pendentes: Promise<void>;
+    let pendentes: Promise<unknown>;
     do {
       pendentes = this.gravacoes;
       await pendentes;
@@ -240,20 +250,26 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
     };
   }
 
-  private registrar(data: string, em: Instante, tipo: TipoEvento, texto: string): Promise<void> {
+  /** O evento, pela fila de gravações: `true` se gravou. */
+  private registrar(data: string, em: Instante, tipo: TipoEvento, texto: string): Promise<boolean> {
     return this.gravar(data, `o evento ${tipo}`, () => this.eventos.registrar({ data, em, tipo, texto }));
   }
 
-  /** Põe a gravação no fim da fila. A promessa devolvida é a dessa vez: resolve quando ela termina, e nunca rejeita. */
-  private gravar(data: string, oQue: string, gravacao: () => Promise<unknown>): Promise<void> {
+  /**
+   * Põe a gravação no fim da fila. A promessa devolvida é a dessa vez: resolve quando ela termina, com `true` se gravou
+   * (`false`: falhou, e o log já disse), e nunca rejeita.
+   */
+  private gravar(data: string, oQue: string, gravacao: () => Promise<unknown>): Promise<boolean> {
     const vez = this.gravacoes.then(gravacao).then(
-      () => undefined,
-      (erro: unknown) =>
+      () => true,
+      (erro: unknown) => {
         escreverNoLog(
           this.dependencias.log,
           'erro',
           `Grade de ${data}: falha ao guardar ${oQue} no banco (${motivoDe(erro)})`,
-        ),
+        );
+        return false;
+      },
     );
     this.gravacoes = vez;
     return vez;
