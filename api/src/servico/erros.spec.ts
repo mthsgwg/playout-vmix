@@ -1,6 +1,6 @@
 import { ArgumentsHost, BadRequestException, HttpException, NotFoundException } from '@nestjs/common';
 import { Registrador } from '../adaptadores/registrador';
-import { corpoNaoEJson, falhar, FalhaDoServico, FiltroDeErros } from './erros';
+import { corpoNaoEJson, falhar, FalhaDoServico, FiltroDeErros, lerOuFalhar } from './erros';
 
 /** Um registrador que guarda as linhas, para conferir o que foi (e o que não foi) para o log. */
 function registradorDeTeste(): Registrador & { linhas: string[] } {
@@ -46,6 +46,26 @@ describe('falhar', () => {
   it('aceita várias linhas', () => {
     const lancado = capturar(() => falhar(422, ['a', 'b'])) as HttpException;
     expect(lancado.getResponse()).toEqual({ statusCode: 422, message: ['a', 'b'] });
+  });
+});
+
+describe('lerOuFalhar', () => {
+  it('devolve o que a leitura devolve', () => {
+    expect(lerOuFalhar(() => ({ itens: [] }))).toEqual({ itens: [] });
+  });
+
+  it('o Error da leitura vira o 400 com a linha dele', () => {
+    const lancado = capturar(() =>
+      lerOuFalhar(() => {
+        throw new Error('itens[1].limite: o limite precisa ser depois do início');
+      }),
+    ) as HttpException;
+    expect(lancado).toBeInstanceOf(FalhaDoServico);
+    expect(lancado.getStatus()).toBe(400);
+    expect(lancado.getResponse()).toEqual({
+      statusCode: 400,
+      message: ['itens[1].limite: o limite precisa ser depois do início'],
+    });
   });
 });
 

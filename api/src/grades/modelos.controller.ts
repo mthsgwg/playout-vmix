@@ -1,0 +1,36 @@
+import { Body, Controller, Get, Param, Put } from '@nestjs/common';
+import { falhar, lerOuFalhar } from '../servico/erros';
+import { lerCorpoDeItens } from './leitura';
+import { ModelosService } from './modelos.service';
+import { ModeloDoDia } from './tipos';
+import { problemasDosItens } from './validacao';
+
+/** O texto de um dia da semana (`:dia`): um inteiro de 0 a 6 escrito assim, sem sinal, zero à esquerda nem ponto. */
+function lerDia(texto: string): number {
+  if (!/^[0-6]$/.test(texto)) falhar(400, 'dia da semana inválido: use 0 (domingo) a 6 (sábado)');
+  return Number(texto);
+}
+
+@Controller('modelos')
+export class ModelosController {
+  constructor(private readonly modelos: ModelosService) {}
+
+  @Get()
+  todos(): Promise<ModeloDoDia[]> {
+    return this.modelos.todos();
+  }
+
+  @Get(':dia')
+  doDia(@Param('dia') dia: string): Promise<ModeloDoDia> {
+    return this.modelos.doDia(lerDia(dia));
+  }
+
+  @Put(':dia')
+  async salvar(@Param('dia') dia: string, @Body() corpo: unknown): Promise<ModeloDoDia> {
+    const diaSemana = lerDia(dia);
+    const { itens, gravacoes } = lerOuFalhar(() => lerCorpoDeItens(corpo));
+    const problemas = problemasDosItens(itens, gravacoes);
+    if (problemas.length > 0) falhar(400, problemas);
+    return this.modelos.salvar(diaSemana, itens, gravacoes);
+  }
+}

@@ -16,6 +16,18 @@ export function falhar(status: 400 | 404 | 409 | 422, linhas: string | string[])
   throw new FalhaDoServico(status, Array.isArray(linhas) ? linhas : [linhas]);
 }
 
+/**
+ * Roda a leitura de um corpo (`runtime/campos.ts`, `grades/leitura.ts`): o `Error` dela, cuja mensagem começa pelo
+ * caminho do campo (`itens[1].limite: ...`), vira o 400 com essa linha.
+ */
+export function lerOuFalhar<T>(ler: () => T): T {
+  try {
+    return ler();
+  } catch (erro) {
+    return falhar(400, erro instanceof Error ? erro.message : String(erro));
+  }
+}
+
 const ERRO_INTERNO = 'erro interno do serviço';
 
 /** O que o Nest e o Express dizem em inglês, trocado por um texto em português que não repete o que o cliente mandou. */
