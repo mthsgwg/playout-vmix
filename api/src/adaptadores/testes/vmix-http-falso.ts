@@ -25,6 +25,12 @@ export class VmixHttpFalso {
   ativo: number | null = null;
   externo = true;
   gravando = false;
+  /**
+   * Chamado a cada função que chega, antes do efeito (o vMix que responde a umas chamadas e não a outras): devolve um
+   * status HTTP para responder sem aplicar o efeito (ex.: 500 só no `Play` de um input) ou nada para seguir normalmente.
+   * Pode mexer no falso (ex.: `travar` no `AddInput` de um arquivo).
+   */
+  aoReceber?: (nome: string, params: Record<string, string>) => number | undefined;
 
   private servidor: Server | null = null;
   private readonly duracoes = new Map<string, number | null>();
@@ -129,6 +135,11 @@ export class VmixHttpFalso {
     for (const [chave, valor] of url.searchParams) if (chave !== 'Function') params[chave] = valor;
     this.chamadas.push({ nome, params, em: Date.now() });
 
+    const status = this.aoReceber?.(nome, params);
+    if (status !== undefined) {
+      this.responder(res, status, `Function ${nome} failed`);
+      return;
+    }
     if (this.falhas.has(nome)) {
       this.responder(res, 500, `Function ${nome} failed`);
       return;

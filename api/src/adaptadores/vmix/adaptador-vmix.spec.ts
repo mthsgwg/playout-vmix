@@ -317,7 +317,7 @@ describe('AdaptadorVmix', () => {
         expect(falso.chamadas).toEqual([]);
       });
 
-      it('AddInput sem resposta e o vMix travado até o fim da espera: VmixSemResposta; quando ele volta, a mesma carga carrega', async () => {
+      it('AddInput sem resposta e o vMix travado até o fim da espera: VmixSemResposta; quando ele volta, a carga seguinte adota o input que o AddInput criou, sem outro AddInput (N2)', async () => {
         const caminho = '/media/a.mp4';
         travarDepoisDaLeitura(1); // a leitura de antes do AddInput responde; o AddInput já não
 
@@ -328,10 +328,60 @@ describe('AdaptadorVmix', () => {
         falso.travar(0);
         await adaptador.carregar('G:item', caminho);
 
-        const carregado = porTitulo(tituloCarga('G:item', caminho));
-        expect(carregado).toBeDefined();
-        expect(carregado?.key).not.toBe(tardio?.key);
-        // O input da carga sem resposta não é tocado (não tem `PO·` e não se sabe de quem é).
+        expect(nomes()).toEqual(['AddInput', 'SetInputName']);
+        expect(porTitulo(tituloCarga('G:item', caminho))?.key).toBe(tardio?.key);
+        expect(falso.inputs.filter((i) => i.title === 'a.mp4')).toEqual([]);
+      });
+
+      it('dois inputs novos com o nome do arquivo desde o AddInput sem resposta: não adota nenhum e rejeita sem mexer neles (N2)', async () => {
+        const caminho = '/media/a.mp4';
+        travarDepoisDaLeitura(1);
+        await expect(adaptador.carregar('G:item', caminho)).rejects.toBeInstanceOf(VmixSemResposta);
+        falso.travar(0);
+        // Outro input com o mesmo nome aparece (o operador o carregou, ou outro AddInput chegou atrasado).
+        falso.inputs.push(input({ key: 'k-outro', number: 30, title: 'a.mp4', duracaoMs: 60_000 }));
+
+        const erro = await adaptador.carregar('G:item', caminho).catch((e: unknown) => e);
+
+        expect(erro).toBeInstanceOf(Error);
+        expect(erro).not.toBeInstanceOf(VmixSemResposta);
+        expect((erro as Error).message).toMatch(/outra carga/);
+        expect(nomes()).toEqual(['AddInput']);
+        expect(falso.inputs.filter((i) => i.title === 'a.mp4')).toHaveLength(2);
+      });
+
+      it('AddInput sem resposta que não criou input: a carga seguinte manda o AddInput de novo (N2)', async () => {
+        const caminho = '/media/a.mp4';
+        travarDepoisDaLeitura(1);
+        falso.falhar('AddInput'); // o vMix perdeu o pedido: nenhum input novo
+        await expect(adaptador.carregar('G:item', caminho)).rejects.toBeInstanceOf(VmixSemResposta);
+        falso.travar(0);
+        falso.falhar('AddInput', false);
+
+        await adaptador.carregar('G:item', caminho);
+
+        expect(nomes()).toEqual(['AddInput', 'AddInput', 'SetInputName']);
+        expect(porTitulo(tituloCarga('G:item', caminho))).toBeDefined();
+      });
+
+      it('a lembrança do AddInput sem resposta vale por lembrarAbandonoMs: depois, AddInput de novo e o input antigo fica (N2)', async () => {
+        const caminho = '/media/a.mp4';
+        const curto = travarDepoisDaLeitura(1);
+        adaptador = new AdaptadorVmix(curto, FIXOS, {
+          esperaCargaMs: 300,
+          intervaloMs: 10,
+          lembrarAbandonoMs: 150,
+          log: registrador,
+        });
+        await expect(adaptador.carregar('G:item', caminho)).rejects.toBeInstanceOf(VmixSemResposta);
+        const tardio = falso.inputs.find((i) => i.title === 'a.mp4');
+        falso.travar(0);
+        await new Promise((r) => setTimeout(r, 250));
+
+        await adaptador.carregar('G:item', caminho);
+
+        expect(nomes()).toEqual(['AddInput', 'AddInput', 'SetInputName']);
+        expect(porTitulo(tituloCarga('G:item', caminho))?.key).not.toBe(tardio?.key);
         expect(falso.chamadas.filter((c) => c.params.Input === tardio?.key)).toEqual([]);
       });
 
@@ -1169,4 +1219,149 @@ describe('AdaptadorVmix com o motor: vMix fora atravessando um fixo', () => {
     await motor.tick(h('12:45:12'));
     expect(falso.ativo).toBe(doItem('I')?.number);
   });
+});
+
+/**
+ * Correções do Plano 2 (N1, N2), pelo caminho real: o vMix que responde a umas chamadas e não a outras. A partir das
+ * sondas da revisão final (`sonda-real.spec.ts`): G no ar desde 12:00, H fixo às 12:45, I em seguida.
+ */
+describe('AdaptadorVmix com o motor: vMix meio fora do ar', () => {
+  let falso: VmixHttpFalso;
+  let motor: Motor;
+  let avisos: AvisosFalsos;
+  let keyDeG: string | undefined;
+  let numeroDeG: number | undefined;
+  /** `travar(0)` agendados pelo teste (o vMix que volta sozinho). */
+  let travas: NodeJS.Timeout[];
+  const titulo = (id: string): string => tituloCarga(`${id}:item`, `C:/videos/${id}.mp4`);
+  const doItem = (id: string): InputVmix | undefined => falso.inputs.find((i) => i.title === titulo(id));
+  const dormir = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  /** Espera (tempo real) a pré-carga, que o motor não espera, aparecer renomeada no vMix. */
+  async function carregado(id: string): Promise<void> {
+    for (let i = 0; i < 200 && !doItem(id); i++) await dormir(10);
+    expect(doItem(id)).toBeDefined();
+  }
+
+  beforeEach(async () => {
+    travas = [];
+    falso = new VmixHttpFalso();
+    const url = await falso.iniciar();
+    falso.inputs = [{ ...REDE_MINAS }, { ...CONTINGENCIA }, { ...TELA }];
+    falso.ativo = 1;
+    const log: Registrador = { info: () => undefined, erro: () => undefined };
+    const adaptador = new AdaptadorVmix(new ClienteVmix({ url, timeoutMs: 80 }), FIXOS, {
+      esperaCargaMs: 300,
+      intervaloMs: 10,
+      log,
+    });
+    avisos = new AvisosFalsos();
+    motor = new Motor(grade([gravado('G', 45, '12:00'), gravado('H', 30, '12:45'), gravado('I', 10)]), {
+      vmix: adaptador,
+      gc: new GcFalso(),
+      avisos,
+    });
+    await motor.tick(h('11:58'));
+    await carregado('G');
+    await motor.tick(h('12:00'));
+    keyDeG = doItem('G')?.key;
+    numeroDeG = doItem('G')?.number;
+    expect(falso.ativo).toBe(numeroDeG);
+  });
+
+  afterEach(async () => {
+    for (const trava of travas) clearTimeout(trava);
+    await falso.parar();
+  });
+
+  it('HTTP 500 só no Play do input de H: contingência em 10 s', async () => {
+    await motor.tick(h('12:43'));
+    await carregado('H');
+    const keyDeH = doItem('H')?.key;
+    falso.aoReceber = (nome, params) => (nome === 'Play' && params.Input === keyDeH ? 500 : undefined);
+    falso.chamadas.length = 0;
+
+    for (let t = h('12:45'); t <= h('12:45:12'); t += 1000) await motor.tick(t);
+
+    // G sai do ar para a contingência no tick de 12:45:10, depois de 10 tentativas de H (12:45:00 a 12:45:09).
+    expect(falso.chamadas.filter((c) => c.nome === 'Cut').map((c) => c.params.Input)).toEqual(['k-ct']);
+    expect(falso.ativo).toBe(CONTINGENCIA.number);
+    const corte = falso.chamadas.findIndex((c) => c.nome === 'Cut');
+    const playDeH = (c: { nome: string; params: Record<string, string> }) => c.nome === 'Play' && c.params.Input === keyDeH;
+    expect(falso.chamadas.slice(0, corte).filter(playDeH)).toHaveLength(10);
+    // H segue tentado a cada tick (12:45:10 a 12:45:12), sem virar falha do arquivo.
+    expect(falso.chamadas.slice(corte).filter(playDeH)).toHaveLength(3);
+    expect(motor.fatos()).toEqual([]);
+    expect(avisos.avisos).toEqual([]);
+  });
+
+  /** Inputs com o nome do arquivo de H, sem `PO·`: criados por um `AddInput` e ainda não adotados. */
+  const soltos = (): number => falso.inputs.filter((i) => i.title === 'H.mp4').length;
+  const addInputsDeH = (): number =>
+    falso.chamadas.filter((c) => c.nome === 'AddInput' && c.params.Value.endsWith('H.mp4')).length;
+  /**
+   * Cada `AddInput` de H trava o vMix por mais que a espera de carga (300 ms), e ele volta sozinho 500 ms depois, entre
+   * uma tentativa e outra (a sonda `b` da revisão). Devolve quantos inputs soltos de H houve no máximo: o número só sobe
+   * com o efeito de um `AddInput` e é contado a cada função que chega (antes do efeito dela) e na hora da pergunta.
+   */
+  function travarNoAddInputDeH(): () => number {
+    let maior = 0;
+    falso.aoReceber = (nome, params) => {
+      maior = Math.max(maior, soltos());
+      if (nome === 'AddInput' && (params.Value ?? '').endsWith('H.mp4')) {
+        falso.travar(1000);
+        travas.push(setTimeout(() => falso.travar(0), 500));
+      }
+      return undefined;
+    };
+    return () => Math.max(maior, soltos());
+  }
+
+  it('AddInput de H que trava o vMix na pré-carga: a tentativa seguinte adota o input, H entra no horário e não sobra input solto', async () => {
+    const maisSoltos = travarNoAddInputDeH();
+
+    for (let t = h('12:43'); t <= h('12:47'); t += 10_000) {
+      await motor.tick(t);
+      await dormir(150);
+      if (t === h('12:45')) expect(falso.ativo).toBe(doItem('H')?.number);
+    }
+
+    // Na base eram 16 `AddInput` e 16 inputs soltos, e G (o quadro parado) no ar até o fim.
+    expect(addInputsDeH()).toBe(1);
+    expect(maisSoltos()).toBeLessThanOrEqual(1);
+    expect(soltos()).toBe(0);
+    expect(falso.chamadas.filter((c) => c.nome === 'Cut').map((c) => c.params.Input)).toEqual([keyDeG, doItem('H')?.key]);
+    expect(falso.ativo).toBe(doItem('H')?.number);
+    expect(motor.fatos()).toEqual([]);
+  }, 30_000);
+
+  it('AddInput de H que trava o vMix no horário de H: a contingência entra antes da carga seguinte e não sobra input solto', async () => {
+    const maisSoltos = travarNoAddInputDeH();
+    falso.chamadas.length = 0;
+
+    // Sem pré-carga (o serviço não passou por 12:43): a primeira carga de H é a das 12:45, e trava o vMix.
+    for (let t = h('12:45'); t <= h('12:47'); t += 10_000) {
+      await motor.tick(t);
+      await dormir(150);
+      // Do primeiro tick depois de 12:45:10 em diante, G (o quadro parado) não está mais no ar.
+      if (t >= h('12:45:10')) expect(falso.ativo).not.toBe(numeroDeG);
+    }
+
+    // 12:45:10: a contingência primeiro (o vMix já voltou da trava da carga anterior); depois a carga adota o input
+    // do primeiro `AddInput`, sem outro, e H entra na posição do relógio.
+    expect(falso.chamadas.map((c) => c.nome)).toEqual([
+      'AddInput',
+      'Play',
+      'Cut',
+      'SetInputName',
+      'SetPosition',
+      'Play',
+      'Cut',
+      'RemoveInput',
+    ]);
+    expect(falso.chamadas.filter((c) => c.nome === 'Cut').map((c) => c.params.Input)).toEqual(['k-ct', doItem('H')?.key]);
+    expect(maisSoltos()).toBeLessThanOrEqual(1);
+    expect(soltos()).toBe(0);
+    expect(falso.ativo).toBe(doItem('H')?.number);
+    expect(motor.fatos()).toEqual([]);
+  }, 30_000);
 });

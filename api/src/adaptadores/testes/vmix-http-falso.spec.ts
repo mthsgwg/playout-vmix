@@ -148,6 +148,20 @@ describe('VmixHttpFalso', () => {
     expect(falso.ativo).toBe(1);
   });
 
+  it('aoReceber: o status devolvido responde sem aplicar o efeito; sem status, a função segue normalmente', async () => {
+    falso.inputs = [input({ key: 'k1', number: 1 }), input({ key: 'k2', number: 2 })];
+    falso.aoReceber = (nome, params) => (nome === 'Play' && params.Input === 'k1' ? 500 : undefined);
+
+    await expect(cliente.funcao('Play', { Input: 'k1' })).rejects.toThrow(/HTTP 500/);
+    await cliente.funcao('Play', { Input: 'k2' });
+
+    expect(falso.inputs.map((i) => i.state)).toEqual(['Paused', 'Running']);
+    expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([
+      ['Play', 'k1'],
+      ['Play', 'k2'],
+    ]);
+  });
+
   it('travar: o efeito vale na chegada do comando e só a resposta demora', async () => {
     falso.inputs = [input({ key: 'k1', number: 1 })];
     falso.travar(500);

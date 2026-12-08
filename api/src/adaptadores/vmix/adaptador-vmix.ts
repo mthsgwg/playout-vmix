@@ -42,6 +42,10 @@ function nomesDoArquivo(caminho: string): string[] {
 
 const mensagem = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
 
+/** Dúvida sobre qual input novo é o da carga (nome repetido, ou de uma carga abandonada): não se mexe em nenhum. */
+const duvidaSobreONovo = (chave: string, caminho: string): Error =>
+  new Error(`vMix carregar ${chave}: o input de ${caminho} pode ser de outra carga (nome repetido ou abandonada); não mexi em nenhum`);
+
 /** `corte`, `fade de 1000 ms`, `stinger 2`. */
 function descreverTransicao(transicao: Transicao): string {
   switch (transicao.tipo) {
@@ -90,6 +94,12 @@ export class AdaptadorVmix implements PortaVmix {
    * key. A carga seguinte do mesmo arquivo retoma esse input (se ele ainda tem o título da criação), sem outro `AddInput`.
    */
   private readonly semRespostaNaAbertura = new Map<string, string>();
+  /**
+   * Cargas cujo `AddInput` ficou sem resposta (a espera acabou com o vMix sem responder, sem ver o input novo): caminho
+   * -> as keys de antes do `AddInput` e quando a carga desistiu. O input que ele criou pode estar no vMix, com o nome do
+   * arquivo: a carga seguinte do mesmo caminho o procura antes de mandar outro `AddInput`. Vale por `lembrarAbandonoMs`.
+   */
+  private readonly semRespostaNoAddInput = new Map<string, { chavesAntes: ReadonlySet<string>; em: number }>();
   /** Cargas, descargas e limpeza de órfãos em fila: nunca duas ao mesmo tempo. Nunca rejeita. */
   private fila: Promise<void> = Promise.resolve();
 
@@ -198,7 +208,8 @@ export class AdaptadorVmix implements PortaVmix {
   /**
    * Rejeita com `VmixSemResposta` quando uma espera (a primeira leitura, o input aparecer, o arquivo abrir) terminou com
    * o vMix sem responder: o motor tenta de novo. Arquivo que não abre, input que não aparece e dúvida sobre de quem é o
-   * input novo, com o vMix respondendo, são erros comuns.
+   * input novo, com o vMix respondendo, são erros comuns. Depois de um `AddInput` sem resposta, a carga seguinte do
+   * mesmo caminho adota o input que ele criou, se achar um só, em vez de mandar outro.
    */
   private async carregarAgora(chave: string, caminho: string): Promise<void> {
     const titulo = tituloCarga(chave, caminho);
@@ -216,9 +227,24 @@ export class AdaptadorVmix implements PortaVmix {
       await this.adotar(chave, titulo, existentes, antes.ativo);
       return;
     }
-    const retomado = this.retomarSemResposta(titulo, antes);
+    const retomado = this.retomarSemResposta(titulo, antes) ?? this.criadoSemResposta(chave, caminho, antes);
     if (retomado) await this.abrirERenomear(chave, caminho, titulo, retomado);
     else await this.criar(chave, caminho, titulo, antes);
+  }
+
+  /**
+   * O input que o `AddInput` sem resposta deste caminho criou: o único input novo com o nome do arquivo desde aquela
+   * tentativa (é nosso, como o de `criar`). Mais de um é dúvida: rejeita sem mexer em nenhum, como `criar`. Nenhum:
+   * `undefined`, e a carga manda o `AddInput` de novo. A tentativa é usada uma vez.
+   */
+  private criadoSemResposta(chave: string, caminho: string, estado: EstadoVmix): InputVmix | undefined {
+    const tentativa = this.semRespostaNoAddInput.get(caminho);
+    if (tentativa === undefined) return undefined;
+    this.semRespostaNoAddInput.delete(caminho);
+    if (Date.now() - tentativa.em >= this.lembrarAbandonoMs) return undefined;
+    const novos = this.novosInputs(estado, tentativa.chavesAntes, caminho);
+    if (novos.ambiguo) throw duvidaSobreONovo(chave, caminho);
+    return novos.achado;
   }
 
   /**
@@ -287,7 +313,9 @@ export class AdaptadorVmix implements PortaVmix {
       // O `AddInput` pode ainda estar a caminho: o input que aparecer depois com este nome não é de outra carga.
       this.abandonar(caminho);
       if (aparecido.erro instanceof VmixSemResposta) {
-        // A espera acabou sem resposta: o input pode ter aparecido. A nova tentativa do motor carrega de novo.
+        // A espera acabou sem resposta: o input pode ter aparecido. A nova tentativa do motor carrega de novo, e procura
+        // esse input antes de mandar outro `AddInput` (`criadoSemResposta`).
+        this.semRespostaNoAddInput.set(caminho, { chavesAntes, em: Date.now() });
         const doAdd = erroDoAdd === undefined ? '' : `; AddInput: ${mensagem(erroDoAdd)}`;
         throw new VmixSemResposta(
           `vMix carregar ${chave}: vMix sem resposta em ${this.esperaCargaMs} ms (${mensagem(aparecido.erro)}${doAdd})`,
@@ -298,11 +326,8 @@ export class AdaptadorVmix implements PortaVmix {
       if (aparecido.erro !== undefined) {
         throw new Error(`vMix carregar ${chave}: vMix sem resposta em ${this.esperaCargaMs} ms (${mensagem(aparecido.erro)})`);
       }
-      throw new Error(
-        situacao.ambiguo
-          ? `vMix carregar ${chave}: o input de ${caminho} pode ser de outra carga (nome repetido ou abandonada); não mexi em nenhum`
-          : `vMix carregar ${chave}: o input de ${caminho} não apareceu em ${this.esperaCargaMs} ms`,
-      );
+      if (situacao.ambiguo) throw duvidaSobreONovo(chave, caminho);
+      throw new Error(`vMix carregar ${chave}: o input de ${caminho} não apareceu em ${this.esperaCargaMs} ms`);
     }
 
     await this.abrirERenomear(chave, caminho, titulo, novo);
