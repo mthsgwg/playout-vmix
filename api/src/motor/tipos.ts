@@ -69,8 +69,9 @@ export interface Tempos {
   /** Queda da live começada depois da paciência: até quando (desde a queda) a volta do sinal a põe de novo no ar. */
   esperaVoltaMs: number;
   /**
-   * Sinal contínuo para a live contar como começada (§6.5); com a reserva no ar, a live só entra depois disso; com
-   * a contingência no ar, entra na hora, mas uma queda antes disso é pisco (volta a esperar, não consome a live).
+   * Sinal contínuo para a live contar como começada (§6.5); com a reserva no ar, a live só entra depois disso, ou
+   * antes, se a reserva acabar ou falhar; com a contingência no ar, entra na hora, mas uma queda antes disso é pisco
+   * (volta a esperar, não consome a live).
    */
   liveEstavelMs: number;
   preCarregarMs: number;

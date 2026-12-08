@@ -104,7 +104,9 @@ type EstadoLive =
  * ar, o sinal corta na hora. Com a reserva no ar (R1), CONFIRMANDO: a reserva segue, e a live só entra no prazo, o
  * menor entre `liveEstavelMs` de sinal e o fim da reserva (fim do arquivo ou falha); um `ausente` antes do prazo, ou
  * nele (nunca se corta para um input sem sinal), volta a ESPERANDO sem mudar nada no ar, e a janela que acaba antes do
- * prazo acaba sem a live. Toda entrada vinda daqui usa a transição do item e define `inicioNoAr`.
+ * prazo acaba sem a live. Toda entrada vinda daqui usa a transição do item e define `inicioNoAr`. Os sinais vêm datados
+ * de quando mudaram, e o `ausente` é percebido 1 a 2 s depois: o que chega depois do prazo, datado antes dele, desfaz
+ * um corte que já foi ao ar (a imagem parada fica pelo tempo da detecção e a reserva volta na posição do relógio).
  * NO_AR: a live só conta como começada (R2) com `liveEstavelMs` de sinal contínuo desde o `presente` que a trouxe. O
  * sinal some e a live fica CONGELADA no ar; se ele voltar antes de `quedaParaContingenciaMs`, nada muda no ar (a volta
  * da live não começada recomeça a contagem). Vencido esse prazo, a queda conta pelo instante em que o sinal sumiu:

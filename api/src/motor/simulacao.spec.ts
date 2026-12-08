@@ -292,6 +292,41 @@ describe('pisco de sinal com a reserva no ar (decisão de 2026-12-08)', () => {
     expect(registroLegivel(motor, h('12:05'))).toEqual(['L2 11:00:00-12:00:00 reserva']);
     expect(avisos.avisos.map((a) => a.chave)).toEqual(['semSinal:L2', 'reserva:L2', 'resumo:2026-11-29']);
   });
+
+  it('pisco que acaba no tempo da detecção, logo antes dos 10 s: a live vai ao ar por um instante e a reserva volta na posição do relógio', async () => {
+    // O detector data o `ausente` de quando o áudio zerou, e só o percebe 1 a 2 s depois: o sinal some às 11:20:09
+    // (antes do prazo, 11:20:10), mas o fato chega às 11:20:11, depois de o corte para a live já ter ido ao ar.
+    const g = grade([live('L2', 'SRT-2', '11:00', '12:00', { reserva: reserva('RB', 40) })]);
+    const { vmix, gc, avisos, motor } = montar(g);
+    const passo = { motor, relogios: [vmix, gc], passoMs: 250 };
+
+    await simular({ ...passo, de: h('10:55'), ate: h('11:20:10') + 750, sinais: [['SRT-2', true, '11:20']] });
+    motor.observarSinal('SRT-2', false, h('11:20:09'));
+    await simular({ ...passo, de: h('11:20:11'), ate: h('12:05'), sinais: [] });
+
+    expect(noAr(vmix.chamadas)).toEqual([
+      '11:00:00 noAr fixo:contingencia corte pos:0',
+      '11:05:00 noAr carregado:L2:reserva corte pos:0',
+      // O prazo: com o sinal presente até ali, corta para a live.
+      '11:20:10 noAr srt:SRT-2 corte pos:0',
+      // O `ausente` datado de antes do prazo desfaz a confirmação: a reserva volta, na posição do relógio (15 min 11 s).
+      '11:20:11 noAr carregado:L2:reserva corte pos:911000',
+      '11:45:00 noAr fixo:contingencia corte pos:0',
+      '12:00:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    // A reserva sai do vMix no corte para a live e é carregada de novo para voltar.
+    expect(vmix.chamadas.filter((c) => / (carregar|descarregar) L2:reserva/.test(c))).toEqual([
+      '11:03:00 carregar L2:reserva C:/videos/RB.mp4',
+      '11:20:10 descarregar L2:reserva',
+      '11:20:11 carregar L2:reserva C:/videos/RB.mp4',
+      '11:45:00 descarregar L2:reserva',
+    ]);
+    // Nenhum outro corte para a live.
+    expect(noAr(vmix.chamadas).filter((c) => c.includes('srt:SRT-2'))).toEqual(['11:20:10 noAr srt:SRT-2 corte pos:0']);
+    expect(registroLegivel(motor, h('12:05'))).toEqual(['L2 11:00:00-12:00:00 reserva']);
+    expect(motor.linha().janelas[0]).toMatchObject({ inicioNoAr: null, desfecho: 'reserva' });
+    expect(avisos.avisos.map((a) => a.chave)).toEqual(['semSinal:L2', 'reserva:L2', 'resumo:2026-11-29']);
+  });
 });
 
 describe('simulador', () => {
