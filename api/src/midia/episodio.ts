@@ -19,7 +19,7 @@ export const EXTENSOES_DE_VIDEO: readonly string[] = [
 const IDADE_MAXIMA_MS = 7 * 86_400_000;
 
 /** O nome do arquivo, com a barra de qualquer sistema (o serviço roda no Windows, os testes em qualquer um). */
-const nomeDe = (caminho: string): string => caminho.slice(Math.max(caminho.lastIndexOf('/'), caminho.lastIndexOf('\\')) + 1);
+export const nomeDe = (caminho: string): string => caminho.slice(Math.max(caminho.lastIndexOf('/'), caminho.lastIndexOf('\\')) + 1);
 
 /**
  * Vídeo de verdade: pela extensão, o que ainda está sendo copiado ('.part', '.tmp') já fica de fora; o resto é o que

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { escreverNoLog, Registrador, registradorConsole } from '../adaptadores/registrador';
 import { ClienteVmix } from '../adaptadores/vmix/cliente-vmix';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
-import { procurar, resolverInput, tabelaDeInputs } from '../adaptadores/vmix/inputs';
+import { conferirInputsFixos, PAPEIS_FIXOS, PapelFixo, resolverInput, tabelaDeInputs } from '../adaptadores/vmix/inputs';
 import {
   diaMes,
   GradeDoDia,
@@ -83,34 +83,25 @@ export function lerArgumentos(argv: readonly string[]): { grade: string; config:
 // Moram em `adaptadores/vmix/inputs.ts` (o serviço também os usa); continuam saindo daqui para quem já os importava.
 export { listarInputs, resolverInput } from '../adaptadores/vmix/inputs';
 
-const PAPEIS: Array<[keyof InputsFixosConfig, string]> = [
-  ['redeMinas', 'Rede Minas'],
-  ['contingencia', 'contingência'],
-  ['telaSeguranca', 'tela de segurança'],
-];
+/** O nome de cada papel como o operador o fala (o resumo da partida). */
+const NOME_DO_PAPEL: Record<PapelFixo, string> = {
+  redeMinas: 'Rede Minas',
+  contingencia: 'contingência',
+  telaSeguranca: 'tela de segurança',
+};
 
 /** Os três inputs fixos da configuração trocados por key; todos os que não servem vão numa só mensagem. */
 function resolverFixos(estado: EstadoVmix, inputs: InputsFixosConfig): InputsFixosConfig {
-  const keys = {} as InputsFixosConfig;
-  const problemas: string[] = [];
-  for (const [papel] of PAPEIS) {
-    const achado = procurar(estado, inputs[papel]);
-    if ('problema' in achado) problemas.push(`  - vmix.inputs.${papel}: ${achado.problema}`);
-    else keys[papel] = achado.key;
+  const { keys, problemas } = conferirInputsFixos(estado, inputs);
+  if (keys !== null) return keys;
+  const repetido = problemas.find((p) => p.igualA !== undefined);
+  if (repetido?.igualA !== undefined) {
+    throw new Error(
+      `vmix.inputs.${repetido.igualA} e vmix.inputs.${repetido.papel} apontam para o mesmo input; cada papel precisa do seu`,
+    );
   }
-  if (problemas.length > 0) {
-    throw new Error(`Input fixo da configuração com problema:\n${problemas.join('\n')}\n${tabelaDeInputs(estado)}`);
-  }
-  for (let i = 0; i < PAPEIS.length; i++) {
-    for (let j = i + 1; j < PAPEIS.length; j++) {
-      if (keys[PAPEIS[i][0]] === keys[PAPEIS[j][0]]) {
-        throw new Error(
-          `vmix.inputs.${PAPEIS[i][0]} e vmix.inputs.${PAPEIS[j][0]} apontam para o mesmo input; cada papel precisa do seu`,
-        );
-      }
-    }
-  }
-  return keys;
+  const linhas = problemas.map((p) => `  - vmix.inputs.${p.papel}: ${p.problema}`);
+  throw new Error(`Input fixo da configuração com problema:\n${linhas.join('\n')}\n${tabelaDeInputs(estado)}`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -214,7 +205,7 @@ function resumirPartida(
   };
 
   info(`vMix em ${config.vmix.url}: versão ${estado.versao}, ${estado.inputs.length} inputs`);
-  info(`Inputs fixos: ${PAPEIS.map(([papel, nome]) => `${nome} = ${descrever(inputs[papel])}`).join('; ')}`);
+  info(`Inputs fixos: ${PAPEIS_FIXOS.map((papel) => `${NOME_DO_PAPEL[papel]} = ${descrever(inputs[papel])}`).join('; ')}`);
   for (const item of grade.itens) {
     if (item.tipo === 'live') info(`Input da live "${item.nome}": ${descrever(item.inputSrt)}`);
   }

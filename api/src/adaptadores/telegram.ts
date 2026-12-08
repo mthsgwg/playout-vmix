@@ -103,6 +103,33 @@ export class AvisosTelegram implements PortaAvisos {
     }
   }
 
+  /**
+   * Pergunta ao Telegram quem é o bot (`getMe`): confere a rede e o token sem mandar mensagem e sem mexer na fila.
+   * Rejeita com o motivo (`Telegram getMe: ...`), que nunca leva o token, o caminho da chamada nem a URL.
+   */
+  async conferir(): Promise<void> {
+    let resposta: { status: number; data: unknown };
+    try {
+      resposta = await axios.get<unknown>(`${this.urlBase}/bot${this.token}/getMe`, {
+        timeout: this.timeoutMs,
+        // O `timeout` do axios vigia o socket parado; o sinal limita o tempo total, mesmo com bytes pingando.
+        signal: AbortSignal.timeout(this.timeoutMs),
+        // O status é decidido aqui, sem passar por um erro do axios (que carrega a URL, com o token).
+        validateStatus: () => true,
+      });
+    } catch (e) {
+      throw new Error(`Telegram getMe: ${motivoDaFalha(e, this.timeoutMs)}`);
+    }
+    const { status, data } = resposta;
+    if (status < 200 || status >= 300) {
+      throw new Error(`Telegram getMe: ${this.detalhe(status, this.descricaoDoCorpo(data))}`);
+    }
+    // Um 200 que não é do Telegram (o portal de login de uma rede, um proxy) não prova que o bot responde.
+    if (typeof data !== 'object' || data === null || (data as { ok?: unknown }).ok !== true) {
+      throw new Error('Telegram getMe: resposta inesperada');
+    }
+  }
+
   /** Laço real: `esvaziar(Date.now())` a cada 1 s, pulando o tick se o anterior ainda não terminou. Não segura o processo. */
   iniciar(): void {
     if (this.timer) return;

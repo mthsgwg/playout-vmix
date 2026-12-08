@@ -36,3 +36,40 @@ export function resolverInput(estado: EstadoVmix, ref: string): string {
   if ('problema' in achado) throw new Error(`${achado.problema}.\n${tabelaDeInputs(estado)}`);
   return achado.key;
 }
+
+/** Os papéis dos três inputs fixos, na ordem em que as mensagens os listam: o campo `vmix.inputs.<papel>` da configuração. */
+export const PAPEIS_FIXOS = ['redeMinas', 'contingencia', 'telaSeguranca'] as const;
+export type PapelFixo = (typeof PAPEIS_FIXOS)[number];
+
+/** Um input fixo que não serve; `igualA` é o papel anterior que aponta para o mesmo input (só no "mesmo input"). */
+export interface ProblemaDeInputFixo {
+  papel: PapelFixo;
+  problema: string;
+  igualA?: PapelFixo;
+}
+
+/**
+ * Os inputs fixos da configuração (número, key ou título) contra o vMix: cada um tem de achar (e não ser `PO·`), e dois
+ * papéis não podem ficar no mesmo input. Sem problemas, `keys` traz a key de cada papel; com problemas, `null`. Os
+ * papéis que não acham vêm primeiro e sozinhos (sem as keys, não há como saber quem repete quem); só depois de
+ * achados todos é que se olha o "mesmo input", e cada papel que repete um anterior vira um problema.
+ */
+export function conferirInputsFixos(
+  estado: EstadoVmix,
+  inputs: Record<PapelFixo, string>,
+): { keys: Record<PapelFixo, string> | null; problemas: ProblemaDeInputFixo[] } {
+  const keys = {} as Record<PapelFixo, string>;
+  const problemas: ProblemaDeInputFixo[] = [];
+  for (const papel of PAPEIS_FIXOS) {
+    const achado = procurar(estado, inputs[papel]);
+    if ('problema' in achado) problemas.push({ papel, problema: achado.problema });
+    else keys[papel] = achado.key;
+  }
+  if (problemas.length > 0) return { keys: null, problemas };
+
+  PAPEIS_FIXOS.forEach((papel, i) => {
+    const igualA = PAPEIS_FIXOS.slice(0, i).find((anterior) => keys[anterior] === keys[papel]);
+    if (igualA !== undefined) problemas.push({ papel, problema: `aponta para o mesmo input de ${igualA}`, igualA });
+  });
+  return problemas.length > 0 ? { keys: null, problemas } : { keys, problemas };
+}

@@ -32,9 +32,16 @@ const semVmix = async (): Promise<never> => {
   throw new Error('vMix falso: este teste não definiu vmixEstado');
 };
 
+/** O `gcs` de quem não passou um: o NTV-GC está fora, e nenhum teste chega ao NTV-GC de verdade. */
+const semGcs: DependenciasServico['gcs'] = {
+  listar: async () => {
+    throw new Error('NTV-GC falso: este teste não definiu gcs');
+  },
+};
+
 /**
  * O serviço inteiro em memória: SQLite `:memory:`, relógio controlado, log mudo, sem laços (runtime e agenda) e sem
- * vMix (o `vmixEstado` padrão falha).
+ * vMix nem NTV-GC (o `vmixEstado` e o `gcs` padrão falham). Sem Telegram na configuração, `telegram` é `null`.
  */
 export async function criarAppDeTeste(opcoes: OpcoesAppDeTeste = {}): Promise<AppDeTeste> {
   const relogio = {
@@ -47,7 +54,13 @@ export async function criarAppDeTeste(opcoes: OpcoesAppDeTeste = {}): Promise<Ap
     config: { ...lerConfig(CONFIG_BASE), ...opcoes.config },
     banco: opcoes.banco ?? ':memory:',
     lacos: false,
-    dependencias: { relogio: () => relogio.agora, log: registradorMudo, vmixEstado: semVmix, ...opcoes.dependencias },
+    dependencias: {
+      relogio: () => relogio.agora,
+      log: registradorMudo,
+      vmixEstado: semVmix,
+      gcs: semGcs,
+      ...opcoes.dependencias,
+    },
   });
   return { app, http: request(app.getHttpServer()), relogio, fechar: () => app.close() };
 }

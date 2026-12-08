@@ -483,6 +483,104 @@ describe('AvisosTelegram', () => {
     });
   });
 
+  describe('conferir', () => {
+    const CAMINHO_GET_ME = `/bot${TOKEN}/getMe`;
+    const aoConferir = async (extras: Partial<ConstructorParameters<typeof AvisosTelegram>[0]> = {}): Promise<Error> =>
+      (await criar(extras)
+        .conferir()
+        .then(
+          () => new Error('não rejeitou'),
+          (e: Error) => e,
+        ));
+
+    it('conferir chama getMe; erro sem o token', async () => {
+      falso.corpo = { ok: true, result: { id: 1, is_bot: true, first_name: 'Playout' } };
+      const avisos = criar();
+
+      await expect(avisos.conferir()).resolves.toBeUndefined();
+
+      expect(falso.requisicoes.map((r) => [r.metodo, r.caminho])).toEqual([['GET', CAMINHO_GET_ME]]);
+      // Não passa pela fila nem escreve no log: só pergunta ao Telegram se o bot responde.
+      expect(avisos.pendentes).toBe(0);
+      expect(log.linhas).toEqual([]);
+    });
+
+    it('401 rejeita com o status e a descrição do Telegram', async () => {
+      falso.proximas({ status: 401, corpo: { ok: false, error_code: 401, description: 'Unauthorized' } });
+
+      const erro = await aoConferir();
+
+      expect(erro.message).toBe('Telegram getMe: HTTP 401: Unauthorized');
+    });
+
+    it('200 que não é a resposta do bot (um portal de login, por exemplo) rejeita', async () => {
+      falso.corpo = '<html>entre na rede</html>';
+
+      const erro = await aoConferir();
+
+      expect(erro.message).toBe('Telegram getMe: resposta inesperada');
+    });
+
+    it('descrição que repete o token é mascarada, mesmo cortada no meio dele', async () => {
+      falso.proximas({ status: 404, corpo: { ok: false, description: `${'x'.repeat(190)}${TOKEN}` } });
+
+      const erro = await aoConferir();
+
+      expect(erro.message).toContain('HTTP 404');
+      expect(erro.message).not.toContain(TOKEN.slice(0, 10));
+    });
+
+    const cenarios: Array<[string, (f: ServidorHttpFalso) => Promise<void> | void, Partial<ConstructorParameters<typeof AvisosTelegram>[0]>]> = [
+      ['500', (f) => void (f.status = 500), {}],
+      ['timeout', (f) => void (f.atrasoMs = 800), { timeoutMs: 100 }],
+      ['conexão recusada', (f) => f.parar(), {}],
+      ['401', (f) => void (f.status = 401), {}],
+      ['429', (f) => void f.proximas({ status: 429, corpo: { parameters: { retry_after: 1 } } }), {}],
+      ['descrição com o token', (f) => void f.proximas({ status: 400, corpo: { description: `bot${TOKEN} recusado` } }), {}],
+    ];
+
+    it.each(cenarios)('a mensagem de erro não leva o token, o caminho nem a URL: %s', async (_nome, preparar, extras) => {
+      await preparar(falso);
+
+      const erro = await aoConferir(extras);
+
+      expect(erro.message).toMatch(/^Telegram getMe: /);
+      expect(erro.message).not.toContain(TOKEN);
+      expect(erro.message).not.toContain(encodeURIComponent(TOKEN));
+      expect(erro.message).not.toContain('/bot');
+      expect(erro.message).not.toContain(url);
+      expect(log.linhas).toEqual([]);
+    });
+
+    it('sem resposta no timeout: rejeita no prazo; resposta que pinga bytes também', async () => {
+      falso.atrasoMs = 1000;
+      const inicio = Date.now();
+      expect((await aoConferir({ timeoutMs: 150 })).message).toBe('Telegram getMe: sem resposta em 150 ms');
+      expect(Date.now() - inicio).toBeLessThan(800);
+
+      falso.atrasoMs = 0;
+      falso.gotejarMs = 20;
+      const outro = Date.now();
+      expect((await aoConferir({ timeoutMs: 300 })).message).toBe('Telegram getMe: sem resposta em 300 ms');
+      expect(Date.now() - outro).toBeLessThan(1500);
+    });
+
+    it('usa o proxy do ambiente, como o envio', async () => {
+      const proxy = new ServidorHttpFalso();
+      proxy.corpo = { ok: true, result: {} };
+      ambiente.usarProxy(await proxy.iniciar());
+      try {
+        await criar({ urlBase: 'http://telegram.invalido.test' }).conferir();
+
+        expect(proxy.requisicoes.map((r) => [r.metodo, r.caminho])).toEqual([
+          ['GET', `http://telegram.invalido.test${CAMINHO_GET_ME}`],
+        ]);
+      } finally {
+        await proxy.parar();
+      }
+    });
+  });
+
   describe('nunca rejeita', () => {
     it('log que lança não faz enviar nem esvaziar rejeitarem', async () => {
       const lancador: Registrador = {

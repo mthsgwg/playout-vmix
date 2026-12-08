@@ -3,6 +3,8 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { registradorConsole } from '../adaptadores/registrador';
+import { ConferenciaController } from '../conferencia/conferencia.controller';
+import { ConferenciaService } from '../conferencia/conferencia.service';
 import { ArmadaService } from '../grades/armada.service';
 import { GradesController } from '../grades/grades.controller';
 import { GradesService } from '../grades/grades.service';
@@ -41,8 +43,17 @@ const CONTROLADORES = [
   NoArController,
   VmixController,
   RegistroController,
+  ConferenciaController,
 ];
-const SERVICOS = [EventosService, ModelosService, GradesService, PlayoutService, ArmadaService, RegistroService];
+const SERVICOS = [
+  EventosService,
+  ModelosService,
+  GradesService,
+  PlayoutService,
+  ArmadaService,
+  RegistroService,
+  ConferenciaService,
+];
 
 @Module({})
 export class AppModule {

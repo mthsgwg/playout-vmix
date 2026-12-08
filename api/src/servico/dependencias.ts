@@ -1,3 +1,4 @@
+import { GcPadrao } from '../adaptadores/ntv-gc';
 import { Registrador } from '../adaptadores/registrador';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
 import { ArquivosDoDisco, SistemaDeArquivos } from '../midia/arquivos';
@@ -34,6 +35,13 @@ export interface DependenciasServico {
    * (armar uma grade com live, listar os inputs para a tela, a conferência).
    */
   vmixEstado: () => Promise<EstadoVmix>;
+  /**
+   * Os GCs padrão do NTV-GC, só leitura: a conferência confere os que a grade usa e a tela escolhe o GC do item. Fora de
+   * uma grade em andamento, é o único acesso do serviço ao NTV-GC.
+   */
+  gcs: { listar(): Promise<GcPadrao[]> };
+  /** O Telegram, só para perguntar se o bot responde (`getMe`); `null` sem Telegram na configuração. */
+  telegram: { conferir(): Promise<void> } | null;
   /** O runtime ligado aos adaptadores, ainda parado. */
   criarRuntime(fonte: FonteDeGrades, ganchos: GanchosRuntime): Runtime;
   /** Liga a fila do Telegram (sem Telegram, não faz nada). */
@@ -56,6 +64,8 @@ export function criarDependencias(config: ConfigPlayout, log: Registrador): Depe
     arquivos: new ArquivosDoDisco(),
     avisos: adaptadores.avisos,
     vmixEstado: () => adaptadores.cliente.estado(),
+    gcs: adaptadores.gc,
+    telegram: adaptadores.telegram,
     criarRuntime: (fonte, ganchos) => montarRuntime(config, adaptadores, fonte, ganchos, log),
     ligar: () => adaptadores.telegram?.iniciar(),
     desligar: () => adaptadores.telegram?.parar(),
