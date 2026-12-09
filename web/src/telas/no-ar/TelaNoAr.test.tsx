@@ -1,4 +1,4 @@
-import { screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { Toaster } from 'sonner';
@@ -291,7 +291,8 @@ describe('Tela No ar — grade em andamento', () => {
       const aviso = (await screen.findByText(texto)).closest<HTMLElement>('[data-sonner-toast]')!;
       await esperar(800);
       expect(screen.getByText(texto)).toBeInTheDocument();
-      await user.click(within(aviso).getByRole('button', { name: 'Close toast' }));
+      // Só o clique: o `pointerdown` do sonner pede `setPointerCapture`, que o jsdom não tem.
+      fireEvent.click(within(aviso).getByRole('button', { name: 'Close toast' }));
       await waitFor(() => expect(screen.queryByText(texto)).toBeNull());
     });
 
