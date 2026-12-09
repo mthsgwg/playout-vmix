@@ -36,7 +36,10 @@ interface SituacaoDoInput {
    * Um snapshot sem imagem em cinza (o ffmpeg falhou) não a troca.
    */
   referenciaCinza: Uint8Array | null;
-  /** Quando foi pedido o último snapshot utilizável (que veio) desta sequência de zeros; `null` se nenhum veio. */
+  /**
+   * Quando foi pedido o último snapshot utilizável desta sequência de zeros (o primeiro que veio, ou um que pôde ser
+   * comparado); `null` se nenhum.
+   */
   ultimaImagemEm: Instante | null;
   /** Início da série atual de imagens iguais: o instante do snapshot que mostrou a imagem pela primeira vez. */
   iguaisDesde: Instante | null;
@@ -63,9 +66,10 @@ interface SituacaoDoInput {
  *   e compara cada um com os de antes: o hash com o do snapshot anterior; a imagem em cinza com a primeira da série
  *   atual de imagens iguais. Igual: ausente. Diferente: presente (a imagem andou). O snapshot que não veio não decide
  *   nada e não conta como imagem igual nem diferente.
- * - Snapshot sem a imagem em cinza (o ffmpeg falhou), de hash diferente: se o anterior também não tinha, só o hash
- *   decide (diferente: presente); se tinha, não decide, como o snapshot que não veio (uma falha do ffmpeg no meio de
- *   uma imagem congelada não pode pôr a imagem no ar), e o próximo com imagem em cinza compara com a de antes da falha.
+ * - Snapshot sem a imagem em cinza, de hash diferente do anterior: se nenhum snapshot desde que o detector começou
+ *   trouxe imagem em cinza (sem ffmpeg na máquina), só o hash decide (diferente: presente). Se algum já trouxe, o
+ *   ffmpeg falhou neste: não decide e não conta como imagem utilizável (vale a regra dos 10 s abaixo), e o próximo
+ *   com imagem em cinza compara com a referência. Falha do ffmpeg nunca põe a imagem congelada no ar.
  * - Medidor em zero por `semImagemAusenteAposMs` (10 s) **sem snapshot utilizável** nesse tempo (contado do início do
  *   zero ou do último snapshot que veio, o que for mais tarde): ausente, com `em` no início do zero. Se o SRT cai e a
  *   imagem para de vir (pasta sem permissão, vMix que não grava), a tela congelada ficaria no ar para sempre; o S1 só
@@ -89,6 +93,8 @@ export class DetectorDeSinal {
   private readonly semImagemAusenteAposMs: number;
   private readonly limiteImagemIgualDb: number;
   private readonly log: Registrador;
+  /** Algum snapshot já trouxe a imagem em cinza: o ffmpeg funciona nesta máquina, e a falta dela é uma falha. */
+  private jaVeioImagemEmCinza = false;
 
   constructor(
     inputs: readonly string[],
@@ -190,9 +196,10 @@ export class DetectorDeSinal {
       }
       return;
     }
-    situacao.ultimaImagemEm = agora;
+    if (snapshot.cinza !== null) this.jaVeioImagemEmCinza = true;
     if (situacao.anterior === null) {
       // Primeira imagem da sequência: não há com o que comparar; a série de imagens iguais começa no zero.
+      situacao.ultimaImagemEm = agora;
       situacao.anterior = snapshot;
       situacao.referenciaCinza = snapshot.cinza;
       situacao.iguaisDesde = zeroDesde;
@@ -204,6 +211,7 @@ export class DetectorDeSinal {
       if (snapshot.cinza !== null) situacao.referenciaCinza = snapshot.cinza;
       return;
     }
+    situacao.ultimaImagemEm = agora;
     if (comparacao === 'igual') {
       situacao.referenciaCinza ??= snapshot.cinza;
       this.decidir(key, situacao, false, situacao.iguaisDesde ?? zeroDesde);
@@ -215,8 +223,9 @@ export class DetectorDeSinal {
   }
 
   /**
-   * Igual: o mesmo arquivo do anterior, ou PSNR no limite ou acima com a imagem em cinza de referência. Sem imagem em
-   * cinza nos dois (sem ffmpeg), só o hash: diferente. Só um dos lados com ela: não há como saber.
+   * Igual: o mesmo arquivo do anterior, ou PSNR no limite ou acima com a imagem em cinza de referência. Sem o ffmpeg
+   * na máquina (nenhuma imagem em cinza até hoje), só o hash: diferente. Senão, sem as duas imagens em cinza, não há
+   * como saber.
    */
   private comparar(
     novo: Snapshot,
@@ -227,7 +236,7 @@ export class DetectorDeSinal {
     if (novo.cinza !== null && referenciaCinza !== null && novo.cinza.length === referenciaCinza.length) {
       return psnrDb(novo.cinza, referenciaCinza) >= this.limiteImagemIgualDb ? 'igual' : 'diferente';
     }
-    if (novo.cinza === null && anterior.cinza === null) return 'diferente';
+    if (!this.jaVeioImagemEmCinza) return 'diferente';
     return 'sem comparação';
   }
 

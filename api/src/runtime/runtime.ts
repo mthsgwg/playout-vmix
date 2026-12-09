@@ -128,8 +128,8 @@ function mesmosInputs(a: readonly string[], b: readonly string[]): boolean {
  * uma grade em andamento não chama o vMix nem o NTV-GC, nem lê o estado.
  *
  * Dois laços independentes: o ciclo do relógio (tick) e a leitura do vMix (estado e detector, que pode levar ~5,5 s
- * num snapshot: a espera do arquivo, o vMix e o ffmpeg), cada um sem se sobrepor a si mesmo; um nunca espera o outro. `ciclo`, `lerSinais` e `pulsar` nunca
- * rejeitam.
+ * num snapshot: a espera do arquivo, o vMix e o ffmpeg), cada um sem se sobrepor a si mesmo; um nunca espera o
+ * outro. `ciclo`, `lerSinais` e `pulsar` nunca rejeitam.
  */
 export class Runtime {
   private readonly fonte: FonteDeGrades;

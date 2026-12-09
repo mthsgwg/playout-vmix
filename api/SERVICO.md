@@ -54,6 +54,8 @@ caminho inteiro de cada executável vai em `midia.ffprobe` e `midia.ffmpeg`, por
 - Sem o `ffmpeg`, o detector de sinal só reconhece a imagem parada quando o SRT cai (o vMix repete o mesmo quadro). Uma
   imagem **congelada na origem**, sem som, passaria por live normal e iria ao ar. O log diz isso uma vez por input:
   `Imagem em cinza do snapshot do input ... falhou: ffmpeg não encontrado`.
+- Se o `ffmpeg` funcionou e depois falha (travou, demorou mais de 2 s), o detector não decide pelos snapshots sem a
+  imagem em cinza; com o áudio zerado por 10 s sem imagem que dê para comparar, a live é tratada como sem sinal.
 
 ## A agenda
 
