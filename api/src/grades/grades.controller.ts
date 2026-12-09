@@ -4,6 +4,8 @@ import { ArmadaService } from './armada.service';
 import { GradesService, ResumoDaGrade } from './grades.service';
 import { lerData, somarDias } from './horarios';
 import { lerCorpoDeGerar, lerCorpoDeItens } from './leitura';
+import { PlanoPrevisto } from './plano';
+import { PlanoService } from './plano.service';
 import { GradeSalva, Previa } from './tipos';
 import { problemasDosItens } from './validacao';
 
@@ -15,6 +17,7 @@ export class GradesController {
   constructor(
     private readonly grades: GradesService,
     private readonly armada: ArmadaService,
+    private readonly plano: PlanoService,
   ) {}
 
   @Get()
@@ -30,6 +33,12 @@ export class GradesController {
   async daData(@Param('data') texto: string): Promise<{ grade: GradeSalva; previa: Previa[] }> {
     const grade = await this.grades.daData(lerDataDaRota(texto));
     return { grade, previa: await this.grades.previa(grade) };
+  }
+
+  /** O horário previsto de cada item, as contingências, os conflitos e os problemas da grade; sem grade, 404. */
+  @Get(':data/plano')
+  planoDaData(@Param('data') texto: string): Promise<PlanoPrevisto> {
+    return this.plano.daGrade(lerDataDaRota(texto));
   }
 
   @Post(':data/gerar')

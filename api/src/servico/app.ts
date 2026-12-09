@@ -11,6 +11,7 @@ import { GradesController } from '../grades/grades.controller';
 import { GradesService } from '../grades/grades.service';
 import { ModelosController } from '../grades/modelos.controller';
 import { ModelosService } from '../grades/modelos.service';
+import { PlanoService } from '../grades/plano.service';
 import { ArquivosController } from '../midia/arquivos.controller';
 import { CacheDeDuracoes } from '../midia/duracoes';
 import { NoArController } from '../no-ar/no-ar.controller';
@@ -53,6 +54,7 @@ const SERVICOS = [
   EventosService,
   ModelosService,
   GradesService,
+  PlanoService,
   PlayoutService,
   ArmadaService,
   RegistroService,

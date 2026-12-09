@@ -5,6 +5,7 @@ import {
   instante,
   lerData,
   nomeDoDiaDaSemana,
+  proximaDataDoDia,
   somarDias,
   textoDaData,
 } from './horarios';
@@ -56,6 +57,20 @@ describe('somarDias', () => {
     expect(somarDias('2027-01-01', -1)).toBe('2026-12-31');
     expect(somarDias('2026-12-12', 0)).toBe('2026-12-12');
     expect(somarDias('2026-12-12', 7)).toBe('2026-12-19');
+  });
+});
+
+describe('proximaDataDoDia', () => {
+  it('hoje, se é o dia; senão a próxima data com esse dia', () => {
+    expect(proximaDataDoDia('2026-12-10', 4)).toBe('2026-12-10');
+    expect(proximaDataDoDia('2026-12-10', 6)).toBe('2026-12-12');
+    expect(proximaDataDoDia('2026-12-10', 3)).toBe('2026-12-16');
+  });
+
+  it('passa de mês e de ano, e o domingo é o 0', () => {
+    expect(proximaDataDoDia('2026-12-31', 0)).toBe('2027-01-03');
+    expect(proximaDataDoDia('2026-12-31', 5)).toBe('2027-01-01');
+    expect(proximaDataDoDia('2026-12-13', 0)).toBe('2026-12-13');
   });
 });
 

@@ -53,6 +53,11 @@ export function somarDias(data: string, dias: number): string {
   return new Date(diaUtc(data) + dias * DIA_MS).toISOString().slice(0, 10);
 }
 
+/** `hoje`, se ele cai no dia da semana `dia` (0 = domingo ... 6 = sábado); senão a próxima data com esse dia. */
+export function proximaDataDoDia(hoje: string, dia: number): string {
+  return somarDias(hoje, (dia - diaDaSemana(hoje) + 7) % 7);
+}
+
 /** 'AAAA-MM-DD' de um dia que existe no calendário; senão, o Error do campo `caminho`. */
 export function lerData(valor: unknown, caminho: string): string {
   const data = texto(valor, caminho);

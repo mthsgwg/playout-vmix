@@ -1,6 +1,6 @@
-import { AcaoGc, GradeDoDia, Inicio, Item, Transicao } from '../motor';
+import { AcaoGc, Arquivo, GradeDoDia, Inicio, Item, Transicao } from '../motor';
 import { instante } from './horarios';
-import { Congelado, GradeSalva, ItemDia } from './tipos';
+import { Congelado, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
 
 /**
  * Cada objeto do motor é montado campo a campo, só com as chaves do tipo dele (nunca um `...` de um episódio, que traz
@@ -31,15 +31,13 @@ const arquivoDoMotor = (episodio: { caminho: string; duracaoMs: number }) => ({
   duracaoMs: episodio.duracaoMs,
 });
 
-function itemDoMotor(item: ItemDia, data: string): Item {
-  const congelado: Congelado | null = item.congelado;
-  if (congelado === null) throw new Error(`o item "${item.nome}" não está congelado (a grade precisa estar armada)`);
-
+/** O que um item tem de igual nas duas grades do motor (a armada e a prevista): tudo, menos o arquivo e o input. */
+function baseDoMotor(item: ItemModelo, data: string) {
   const inicio: Inicio =
     item.inicio.tipo === 'fixo'
       ? { tipo: 'fixo', horario: instante(data, item.inicio.horario) }
       : { tipo: 'emSeguida' };
-  const base = {
+  return {
     id: item.id,
     nome: item.nome,
     inicio,
@@ -47,7 +45,16 @@ function itemDoMotor(item: ItemDia, data: string): Item {
     gravar: item.gravar,
     gcs: item.gcs.map(gcDoMotor),
   };
+}
 
+const acoesDoMotor = (gravacoes: readonly GravacaoModelo[], data: string) =>
+  gravacoes.map((g) => ({ horario: instante(data, g.horario), comando: g.comando }));
+
+function itemDoMotor(item: ItemDia, data: string): Item {
+  const congelado: Congelado | null = item.congelado;
+  if (congelado === null) throw new Error(`o item "${item.nome}" não está congelado (a grade precisa estar armada)`);
+
+  const base = baseDoMotor(item, data);
   if (item.tipo === 'gravado') {
     if (congelado.tipo !== 'gravado') {
       throw new Error(`o item "${item.nome}" tem um congelado que não é de um item gravado`);
@@ -72,6 +79,39 @@ export function paraGradeDoMotor(grade: GradeSalva): GradeDoDia {
   return {
     data: grade.data,
     itens: grade.itens.map((item) => itemDoMotor(item, grade.data)),
-    acoesGravacao: grade.gravacoes.map((g) => ({ horario: instante(grade.data, g.horario), comando: g.comando })),
+    acoesGravacao: acoesDoMotor(grade.gravacoes, grade.data),
   };
+}
+
+/** O arquivo que o plano previsto escolheu para um item: o do gravado (`item`) ou a reserva da live (`reserva`). */
+export type Escolhido = { item: Arquivo | null; reserva: Arquivo | null };
+
+/**
+ * A grade da data como o motor a lê, antes de armar: o mesmo desenho de `paraGradeDoMotor`, mas o arquivo vem de
+ * `escolhidos` (por id de item) em vez do congelado. O gravado sem arquivo (pasta vazia, arquivo que sumiu, duração que
+ * o ffprobe não leu) entra com `{ caminho: '', duracaoMs: 0 }`, que não ocupa tempo; a live usa o input do item como
+ * `inputSrt` (o plano não procura a key no vMix) e a reserva escolhida, ou `null`.
+ */
+export function gradeDoMotorPrevista(
+  data: string,
+  itens: readonly ItemModelo[],
+  gravacoes: readonly GravacaoModelo[],
+  escolhidos: ReadonlyMap<string, Escolhido>,
+): GradeDoDia {
+  const doMotor = (item: ItemModelo): Item => {
+    const base = baseDoMotor(item, data);
+    const escolhido = escolhidos.get(item.id);
+    if (item.tipo === 'gravado') {
+      return { ...base, tipo: 'gravado', arquivo: arquivoDoMotor(escolhido?.item ?? { caminho: '', duracaoMs: 0 }) };
+    }
+    const reserva = escolhido?.reserva ?? null;
+    return {
+      ...base,
+      tipo: 'live',
+      inputSrt: item.input,
+      limite: instante(data, item.limite),
+      reserva: reserva === null ? null : arquivoDoMotor(reserva),
+    };
+  };
+  return { data, itens: itens.map(doMotor), acoesGravacao: acoesDoMotor(gravacoes, data) };
 }

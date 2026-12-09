@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { GradeDoDia } from '../motor';
 import { instante } from './horarios';
-import { paraGradeDoMotor } from './para-o-motor';
+import { gradeDoMotorPrevista, paraGradeDoMotor } from './para-o-motor';
 import { GradeSalva, ItemDia } from './tipos';
 
 const DATA = '2026-12-12';
@@ -187,5 +187,82 @@ describe('paraGradeDoMotor sem congelado', () => {
     expect(() => paraGradeDoMotor(grade([liveComCongeladoDeGravado]))).toThrow(
       'o item "Missa" tem um congelado que não é de um item live',
     );
+  });
+});
+
+describe('gradeDoMotorPrevista', () => {
+  type Escolhidos = Parameters<typeof gradeDoMotorPrevista>[3];
+  const sem = { item: null, reserva: null };
+  /** Itens como o modelo os tem, sem congelado: o arquivo vem do que o plano escolheu. */
+  const doModelo = [jornal({ congelado: null }), missa({ congelado: null }), terco({ congelado: null })];
+  const gravacoes = grade([]).gravacoes;
+
+  it('o arquivo vem dos escolhidos, e a live usa o input do item (não a key), só com as chaves do motor', () => {
+    // O arquivo escolhido traz as chaves a mais que o `escolherEpisodio` devolve (`tamanho`, `modificadoEm`).
+    const escolhidos: Escolhidos = new Map([
+      ['jornal', { item: episodio('D:\\novo.mp4', 600_000), reserva: null }],
+      ['missa', { item: null, reserva: episodio('D:\\reserva.mp4', 3_600_000) }],
+    ]);
+    const esperado: GradeDoDia = {
+      data: DATA,
+      itens: [
+        {
+          id: 'jornal',
+          nome: 'Jornal',
+          tipo: 'gravado',
+          inicio: { tipo: 'fixo', horario: Date.parse('2026-12-12T06:00:00-03:00') },
+          transicao: { tipo: 'fade', duracaoMs: 1000 },
+          gravar: true,
+          gcs: [{ gcPadraoId: 'logo', referencia: 'inicio', deslocamentoMs: 5000, duracaoMs: 8000 }],
+          arquivo: { caminho: 'D:\\novo.mp4', duracaoMs: 600_000 },
+        },
+        {
+          id: 'missa',
+          nome: 'Missa',
+          tipo: 'live',
+          inicio: { tipo: 'fixo', horario: Date.parse('2026-12-12T10:00:00-03:00') },
+          transicao: { tipo: 'stinger', numero: 2 },
+          gravar: false,
+          gcs: [],
+          inputSrt: 'SRT-1',
+          limite: Date.parse('2026-12-12T11:30:00-03:00'),
+          reserva: { caminho: 'D:\\reserva.mp4', duracaoMs: 3_600_000 },
+        },
+        {
+          id: 'terco',
+          nome: 'Terço',
+          tipo: 'live',
+          inicio: { tipo: 'emSeguida' },
+          transicao: { tipo: 'corte' },
+          gravar: false,
+          gcs: [],
+          inputSrt: 'SRT-2',
+          limite: Date.parse('2026-12-12T13:00:00-03:00'),
+          reserva: null,
+        },
+      ],
+      acoesGravacao: [
+        { horario: Date.parse('2026-12-12T09:55:00-03:00'), comando: 'iniciar' },
+        { horario: Date.parse('2026-12-12T11:30:00-03:00'), comando: 'parar' },
+      ],
+    };
+    expect(gradeDoMotorPrevista(DATA, doModelo, gravacoes, escolhidos)).toStrictEqual(esperado);
+  });
+
+  it('gravado sem arquivo escolhido entra com caminho vazio e duração zero; live sem reserva escolhida, sem reserva', () => {
+    const prevista = gradeDoMotorPrevista(DATA, doModelo, gravacoes, new Map([['missa', sem]]));
+    expect(prevista.itens[0]).toMatchObject({ tipo: 'gravado', arquivo: { caminho: '', duracaoMs: 0 } });
+    expect(prevista.itens[1]).toMatchObject({ tipo: 'live', inputSrt: 'SRT-1', reserva: null });
+  });
+
+  it('não muda o que recebeu, e vale o congelado que o item tenha por nada', () => {
+    const itens = [jornal(), missa()];
+    const antes = JSON.stringify(itens);
+    const prevista = gradeDoMotorPrevista(DATA, itens, [], new Map());
+    expect(JSON.stringify(itens)).toBe(antes);
+    // O congelado (de uma grade armada) não conta: só os escolhidos.
+    expect(prevista.itens[0]).toMatchObject({ arquivo: { caminho: '', duracaoMs: 0 } });
+    expect(prevista.itens[1]).toMatchObject({ inputSrt: 'SRT-1', reserva: null });
+    expect(prevista.acoesGravacao).toEqual([]);
   });
 });

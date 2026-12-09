@@ -2,6 +2,8 @@ import { Body, Controller, Get, Param, Put } from '@nestjs/common';
 import { falhar, lerOuFalhar } from '../servico/erros';
 import { lerCorpoDeItens } from './leitura';
 import { ModelosService } from './modelos.service';
+import { PlanoPrevisto } from './plano';
+import { PlanoService } from './plano.service';
 import { ModeloDoDia } from './tipos';
 import { problemasDosItens } from './validacao';
 
@@ -13,7 +15,10 @@ function lerDia(texto: string): number {
 
 @Controller('modelos')
 export class ModelosController {
-  constructor(private readonly modelos: ModelosService) {}
+  constructor(
+    private readonly modelos: ModelosService,
+    private readonly plano: PlanoService,
+  ) {}
 
   @Get()
   todos(): Promise<ModeloDoDia[]> {
@@ -23,6 +28,12 @@ export class ModelosController {
   @Get(':dia')
   doDia(@Param('dia') dia: string): Promise<ModeloDoDia> {
     return this.modelos.doDia(lerDia(dia));
+  }
+
+  /** O plano do modelo na próxima data do dia da semana (hoje, se hoje é ele); sem modelo, 404. */
+  @Get(':dia/plano')
+  planoDoDia(@Param('dia') dia: string): Promise<PlanoPrevisto> {
+    return this.plano.doModelo(lerDia(dia));
   }
 
   @Put(':dia')
