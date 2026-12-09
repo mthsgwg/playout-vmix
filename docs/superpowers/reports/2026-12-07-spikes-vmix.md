@@ -7,10 +7,10 @@ resultados lidos do `s1.csv` e do que ele observou na tela.
 |---|---|
 | S1 — sinal do SRT | **feito** (2026-12-07) |
 | S4 — edição do vMix | **feito** (2026-12-07) |
-| S2 — precisão do corte | pendente (rodado com o script antigo; falta rodar o novo) |
-| S3/S6 — reabrir o vMix e a saída SDI | login automático **feito** (2026-12-09); os três caminhos e a saída externa pendentes |
-| S5 — gravação em sequência | **feito** (2026-12-09), menos a fase "como o adaptador" |
-| S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09) |
+| S2 — precisão do corte | carga e corte **feitos** (2026-12-09, script antigo); falta o `Play` e o `SetPosition` (script novo) |
+| S3/S6 — reabrir o vMix e a saída SDI | usuário logado, saída externa e login automático **feitos** (2026-12-09); serviço e tarefa agendada pendentes |
+| S5 — gravação em sequência | **feito** (2026-12-09); achou um risco no executor, falta a fase "como o adaptador" |
+| S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09); achou que a imagem congelada na origem não é detectada |
 
 ## S1 — sinal do SRT
 
@@ -76,6 +76,16 @@ conferidos com o CSV:
 - Zeros curtos com sinal: uma leitura (0,25 s) às 10:48:59 e outra às 10:51:30, dentro do já visto.
 - De novo, nenhum outro atributo do input mudou.
 
+- **Imagem congelada na origem não dá snapshots iguais.** O console do s1 só mostrou "IMAGEM IGUAL"
+  com o SRT cortado (o vMix segura o último quadro). Com a imagem congelada no envio, os snapshots
+  seguidos saíram diferentes: o vídeo é recomprimido no envio, e cada quadro decodificado muda um
+  pouco. O detector compara o SHA-1 do JPG, então **uma tela congelada na origem e sem som conta
+  como "com sinal"** e vai ao ar. Isso contraria a §6.5 ("Tela congelada sem som é sem sinal... uma
+  tela parada pode ser o 'aguarde' de quem transmite") e a "consequência aceita" da primeira rodada
+  acima. A queda do SRT, que era o caso principal, continua detectada. Para separar o congelado
+  do parado de verdade é preciso comparar as imagens com tolerância (por exemplo, SSIM pelo
+  `ffmpeg`, que o instalador do Plano 5 já põe junto com o `ffprobe`), com um limite medido nos
+  snapshots desta rodada.
 - **Snapshots com o som tirado:** os 32 snapshots de 10:55:01 a 10:56:03 (um a cada 2 s) têm hashes
   MD5 todos diferentes. Com a imagem andando e o som cortado, o detector diz "com sinal": a live
   com o som cortado **não** vai para a contingência.
@@ -88,9 +98,30 @@ grade.
 
 ## S2 — precisão do corte
 
-Pendente. A primeira tentativa (2026-12-09, 6 repetições) usou a versão antiga do script, que corta
-sem mandar `Play` e não mede quando o vídeo anda. Falta rodar a versão nova (commit a3d71cc do branch
-`spikes`, publicado em 2026-12-09).
+**O que foi feito.** 10 repetições com a versão antiga do script (um vídeo de 1 min em
+`C:\videos`). A cada uma: `AddInput`, `Cut` numa hora redonda do relógio, `Fade` de 1 s, e
+`AddInput` com `Cut` na hora, sem esperar o arquivo abrir. Essa versão não manda `Play`.
+
+| Medida | mín | média | máx |
+|---|---|---|---|
+| `AddInput` até o input aparecer | 193 ms | 292 ms | 314 ms |
+| até a duração aparecer (arquivo aberto) | 194 ms | 293 ms | 315 ms |
+| `Cut` até o `<active>` mudar | 49 ms | 76 ms | 108 ms |
+| `Fade` de 1 s até o `<active>` mudar | 1022 ms | 1045 ms | 1071 ms |
+| `AddInput` + `Cut` sem pré-carga até o `<active>` | 222 ms | 249 ms | 278 ms |
+| atraso do próprio script | −1 ms | 1 ms | 2 ms |
+
+**Resposta à pergunta do spec.**
+- O corte fica bem dentro de 1 s: o programa troca 50 a 110 ms depois do comando.
+- Carregar um vídeo leva 0,2 a 0,3 s, e a duração já vem junto. Os 2 min de pré-carga do motor
+  sobram; mesmo uma carga na hora (serviço reiniciado) põe o vídeo no programa em 0,3 s.
+- **No `Fade`, o `<active>` só muda no fim da transição** (duração + ~45 ms). O executor guarda o que
+  pôs no ar e não relê o `<active>` a cada ciclo, então isso não causa transição repetida. Só a
+  checagem "já está no programa" do adaptador, logo depois de um reinício, veria o input antigo
+  durante um fade em andamento.
+
+**Pendente (script novo, commit a3d71cc):** quanto o vídeo demora para **andar** depois do `Play`, e
+se o `SetPosition` funciona num arquivo que acabou de abrir (retomada no meio do item).
 
 ## S3/S6 — reabrir o vMix e a saída SDI
 
@@ -106,9 +137,24 @@ sem mandar `Play` e não mede quando o vídeo anda. Falta rodar a versão nova (
   só para o playout. Uma política do domínio (por exemplo, um aviso legal antes do login) também
   bloquearia o login automático.
 
-### Os três caminhos e a saída externa
+### Usuário logado e saída externa (S6), 2026-12-09
 
-Pendente.
+Log `s3-vmix-20261209-110354.log`, script num PowerShell normal:
+
+- script e vMix na **sessão 1** (área de trabalho), com janela `vMix 4K - 29.0.0.49 x64`;
+- do `taskkill` ao vMix aberto: a **API respondeu em 5,2 s**; sem vMix por 5,7 s no total;
+- **saída externa ao abrir: `False`.** Ela não volta sozinha. `StartExternal` religou em **0,4 s**.
+
+**Impacto no Plano 5:** a rotina que reabre o vMix tem que mandar `StartExternal` logo que a API
+responder. Hoje nenhum código religa a saída externa; a conferência só acusa
+(`conferencia.ts`, "a saída externa (SDI) do vMix está desligada"). Sem isso, depois de reabrir, o
+vMix fica no ar sem sinal na SDI.
+
+### Serviço (sessão 0) e tarefa agendada
+
+Pendente: os logs desses dois caminhos não foram gravados com a versão antiga do script (ela
+gravava o log na pasta atual, que para serviço e tarefa é dentro do `System32`). Refazer com o
+script novo.
 
 ## S5 — gravação em sequência
 
@@ -131,6 +177,21 @@ criação do segundo passaram **30 ms e 37 ms** (cerca de 2 quadros a 60 fps). A
 
 **Impacto.** Gravar itens seguidos em arquivos separados custa só alguns quadros entre eles.
 
-**Pendente:** a fase 2 do script novo. O adaptador só manda `StartRecording` quando o vMix diz que
-não está gravando. Se o `<recording>` demorar para ficar `False` depois do `StopRecording`, o segundo
-arquivo começa um ciclo do executor depois. A fase 2 mede essa demora.
+**Terceira rodada (11:41), com o console.** Mais dois arquivos (`11-41-34`: 34,780 a 44,808;
+`11-41-44`: criado 44,841, 33 ms depois). O console mostra como o `<recording>` se comporta:
+
+- depois do `StartRecording`, o `<recording>` fica `False` por ~0,1 s e só então vira `True`;
+- com `StopRecording` e `StartRecording` seguidos, ele **nunca aparece `False`**: continua `True`
+  e só o nome do arquivo muda;
+- depois do último `StopRecording`, ele vira `False` em até 56 ms;
+- o atributo `filename1` traz o caminho do arquivo que está sendo gravado (útil para o registro
+  dizer em que arquivo cada item foi gravado), e `duration` conta os segundos.
+
+**Risco no executor (Plano 2).** Entre dois itens seguidos com gravação, o executor chama
+`pararGravacao` e logo depois `iniciarGravacao`. O adaptador só manda `StartRecording` se o vMix
+**não** disser que está gravando, e o executor marca a gravação nova como feita mesmo quando o
+adaptador não mandou nada. Se a leitura logo depois do `StopRecording` ainda vier `True`, o
+segundo item **não é gravado** e ninguém tenta de novo. A fase 2 do script novo mede quanto o
+`<recording>` demora para ficar `False`. Como o vMix aceita o `StartRecording` logo depois do
+`StopRecording` (dois arquivos, 30 a 37 ms entre eles), a correção é simples: na troca de uma
+gravação para outra, mandar o `StartRecording` sem conferir o estado antes.
