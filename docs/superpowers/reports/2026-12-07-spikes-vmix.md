@@ -10,7 +10,7 @@ resultados lidos do `s1.csv` e do que ele observou na tela.
 | S2 — precisão do corte | pendente (rodado com o script antigo; falta rodar o novo) |
 | S3/S6 — reabrir o vMix e a saída SDI | login automático **feito** (2026-12-09); os três caminhos e a saída externa pendentes |
 | S5 — gravação em sequência | **feito** (2026-12-09), menos a fase "como o adaptador" |
-| S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09), falta conferir os snapshots |
+| S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09) |
 
 ## S1 — sinal do SRT
 
@@ -76,9 +76,9 @@ conferidos com o CSV:
 - Zeros curtos com sinal: uma leitura (0,25 s) às 10:48:59 e outra às 10:51:30, dentro do já visto.
 - De novo, nenhum outro atributo do input mudou.
 
-**Pendente:** conferir no console do s1 (ou na pasta `snapshots`) que, com o som tirado e a imagem
-andando (10:55:02 a 10:56:03), os snapshots **não** deram "IMAGEM IGUAL". Se deram, a live com o som
-cortado iria para a contingência.
+- **Snapshots com o som tirado:** os 32 snapshots de 10:55:01 a 10:56:03 (um a cada 2 s) têm hashes
+  MD5 todos diferentes. Com a imagem andando e o som cortado, o detector diz "com sinal": a live
+  com o som cortado **não** vai para a contingência.
 
 ## S4 — edição do vMix
 
@@ -90,7 +90,7 @@ grade.
 
 Pendente. A primeira tentativa (2026-12-09, 6 repetições) usou a versão antiga do script, que corta
 sem mandar `Play` e não mede quando o vídeo anda. Falta rodar a versão nova (commit a3d71cc do branch
-`spikes`).
+`spikes`, publicado em 2026-12-09).
 
 ## S3/S6 — reabrir o vMix e a saída SDI
 
