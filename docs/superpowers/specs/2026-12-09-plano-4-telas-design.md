@@ -117,10 +117,10 @@ item"; GCs (GC do NTV-GC, inativos desabilitados; depois do início / antes do f
 Erros de preenchimento aparecem no próprio diálogo, que não fecha.
 
 **Escolher pasta/arquivo**: começa na pasta do caminho atual (ou nas pastas liberadas); mostra o caminho; "↑ .." sobe
-(acima de uma raiz, volta à lista de raízes); mostra as subpastas e os vídeos com data e tamanho. Diferença do
-protótipo, decisão minha: sem a duração de cada vídeo na lista, porque ela exige um ffprobe por arquivo (uma pasta com
-dezenas de episódios pesaria na máquina do vMix); a duração aparece na prévia "hoje entraria", que é um arquivo só. No
-modo pasta, o vídeo mais recente leva o selo "o playout escolhe este" e o botão é "Usar esta
+(acima de uma raiz, volta à lista de raízes); mostra as subpastas e os vídeos com data, tamanho e **duração** (o
+usuário precisa dela para ver se o vídeo cabe no horário). A lista aparece na hora com nome, data e tamanho, e a
+duração de cada vídeo vai aparecendo em seguida, lida um vídeo por vez pelo ffprobe e guardada no cache de durações
+(§7.2): reabrir a mesma pasta já vem com todas. No modo pasta, o vídeo mais recente leva o selo "o playout escolhe este" e o botão é "Usar esta
 pasta"; no modo arquivo, clicar no vídeo escolhe.
 
 ### 6.3 Fim de semana
@@ -168,7 +168,9 @@ Só leitura, em cartões (vMix, NTV-GC, avisos, vídeos, conferência, tempos, s
 1. **Pastas para escolher vídeos.** Configuração nova `midia.pastas` (lista de caminhos; padrão: lista vazia, e aí o
    Escolher… diz que não há pastas liberadas e o campo de texto continua valendo). Rota nova
    `GET /api/arquivos?pasta=<caminho>`: sem `pasta`, as raízes; com `pasta`, subpastas e vídeos (extensões de
-   `EXTENSOES_DE_VIDEO`) com data de modificação e tamanho. Caminho fora das raízes (depois de normalizar `..`, barras e
+   `EXTENSOES_DE_VIDEO`) com data de modificação, tamanho e a duração quando ela já está no cache. Uma segunda rota dá a
+   duração de um vídeo (lendo pelo ffprobe e guardando no cache, um pedido por vez), para a tela completar a lista.
+   Caminho fora das raízes (depois de normalizar `..`, barras e
    maiúsculas) é recusado com 403; pasta que não existe, 404.
 2. **Plano previsto de uma grade e de um modelo.** O horário previsto de cada item, a contingência entre itens, os
    conflitos (os textos de `textoDoConflito`) e os problemas, pelo motor (`planoNominal` + conflitos), para:
