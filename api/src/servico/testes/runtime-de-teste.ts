@@ -19,6 +19,8 @@ export interface RuntimeDeTeste {
   avisos: AvisosFalsos;
   /** O sinal de cada input SRT, como o detector vai decidir na próxima leitura (`runtime.lerSinais`). */
   sinais: { definir(input: string, presente: boolean): void };
+  /** O estado do vMix que a próxima leitura (`runtime.lerSinais`) devolve: o teste muda o `gravando`. */
+  estado: EstadoVmix;
 }
 
 const ESTADO: EstadoVmix = { versao: '29.0.0.0', edicao: '4K', inputs: [], ativo: 1, externo: true, gravando: false };
@@ -58,13 +60,14 @@ export function criarRuntimeDeTeste(): RuntimeDeTeste {
   const gc = new GcFalso();
   const avisos = new AvisosFalsos();
   const sinais = new Map<string, boolean>();
+  const estado: EstadoVmix = { ...ESTADO };
   return {
     criarRuntime: (fonte, ganchos) =>
       new Runtime({
         fonte,
         portas: { vmix, gc, avisos },
         vmix: {
-          estado: async () => ESTADO,
+          estado: async () => ({ ...estado }),
           removerOrfaos: async () => {
             vmix.chamadas.push(`${hms(vmix.agora)} removerOrfaos`);
             return [];
@@ -81,5 +84,6 @@ export function criarRuntimeDeTeste(): RuntimeDeTeste {
     gc,
     avisos,
     sinais: { definir: (input, presente) => void sinais.set(input, presente) },
+    estado,
   };
 }

@@ -1,4 +1,4 @@
-import { estadoDesejado } from './estado-desejado';
+import { estadoDesejado, fimDosGcsEm } from './estado-desejado';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
 import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
@@ -94,5 +94,37 @@ describe('estadoDesejado', () => {
     const horas = ['08:59', '09:00', '09:30', '10:09:59', '10:10', '10:40', '11:00', '11:30'];
     expect(horas.map((x) => em(g, x).gravacaoId)).toEqual([null, 'solta', 'D', 'D', 'E', 'solta', 'solta', null]);
     expect(horas.map((x) => em(g, x).gravando)).toEqual([false, true, true, true, true, true, true, false]);
+  });
+});
+
+describe('fimDosGcsEm', () => {
+  const gc1 = { gcPadraoId: 'gc1', referencia: 'inicio' as const, deslocamentoMs: 5_000, duracaoMs: 8_000 };
+
+  it('fimDosGcsEm: o fim da ação que está no ar', () => {
+    const g = grade([gravado('A', 30, '10:00', { gcs: [gc1] })]);
+    const linha = linhaDoTempo(g, [], T);
+    expect(fimDosGcsEm(g, linha, h('10:00:06'))).toEqual(new Map([['gc1', h('10:00:13')]]));
+    // Fora da ação, nada: é o mesmo que `estadoDesejado` põe no ar.
+    expect(fimDosGcsEm(g, linha, h('10:00:04'))).toEqual(new Map());
+    expect(fimDosGcsEm(g, linha, h('10:00:13'))).toEqual(new Map());
+  });
+
+  it('recortado pela janela do item; só com a fonte própria do item no ar', () => {
+    // Pelo fim, 5 s antes do fim do arquivo, por 60 s: a janela acaba antes, às 10:30.
+    const gcFim = { gcPadraoId: 'gcFim', referencia: 'fim' as const, deslocamentoMs: 5_000, duracaoMs: 60_000 };
+    const g = grade([gravado('A', 30, '10:00', { gcs: [gcFim] })]);
+    expect(fimDosGcsEm(g, linhaDoTempo(g, [], T), h('10:29:56'))).toEqual(new Map([['gcFim', h('10:30')]]));
+
+    // A live na contingência (sem sinal): o GC não está no ar.
+    const l = grade([live('L', 'SRT-1', '10:00', '11:00', { gcs: [gc1] })]);
+    expect(fimDosGcsEm(l, linhaDoTempo(l, [], T), h('10:00:06'))).toEqual(new Map());
+    const comSinal = linhaDoTempo(l, [sinal('SRT-1', true, '09:59')], T);
+    expect(fimDosGcsEm(l, comSinal, h('10:00:06'))).toEqual(new Map([['gc1', h('10:00:13')]]));
+  });
+
+  it('duas ações do mesmo GC valendo agora: o fim da que termina depois', () => {
+    const outra = { ...gc1, deslocamentoMs: 7_000, duracaoMs: 20_000 };
+    const g = grade([gravado('A', 30, '10:00', { gcs: [gc1, outra] })]);
+    expect(fimDosGcsEm(g, linhaDoTempo(g, [], T), h('10:00:08'))).toEqual(new Map([['gc1', h('10:00:27')]]));
   });
 });

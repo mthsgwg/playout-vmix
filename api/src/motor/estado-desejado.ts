@@ -63,14 +63,15 @@ export function baseDoGc(item: Item, gc: AcaoGc, inicioNoAr: Instante): Instante
 }
 
 /**
- * GCs no ar em `agora`: cada ação vale em `[base, base + duracaoMs)` recortado pela janela do item, e só
- * enquanto a fonte própria do item (gravado ou live, não reserva nem contingência) está no ar.
+ * Os GCs que o plano põe no ar em `agora`, cada um com o fim da ação que o põe lá. Cada ação vale em
+ * `[base, base + duracaoMs)` recortado pela janela do item, e só enquanto a fonte própria do item (gravado ou live, não
+ * reserva nem contingência) está no ar. Com duas ações do mesmo GC valendo em `agora`, o fim é o da que termina depois.
  */
-function gcsEm(grade: GradeDoDia, linha: Linha, segmento: Segmento, agora: Instante): string[] {
-  const fonte = segmento.fonte;
-  if (fonte.tipo !== 'gravado' && fonte.tipo !== 'live') return [];
+export function fimDosGcsEm(grade: GradeDoDia, linha: Linha, agora: Instante): Map<string, Instante> {
+  const fins = new Map<string, Instante>();
+  const fonte = segmentoEm(linha, agora).fonte;
+  if (fonte.tipo !== 'gravado' && fonte.tipo !== 'live') return fins;
 
-  const noAr = new Set<string>();
   // `linhaDoTempo` devolve uma janela por item, na ordem da grade (ids não são necessariamente únicos).
   grade.itens.forEach((item, indice) => {
     const janela: JanelaItem = linha.janelas[indice];
@@ -80,10 +81,15 @@ function gcsEm(grade: GradeDoDia, linha: Linha, segmento: Segmento, agora: Insta
       const base = baseDoGc(item, gc, janela.inicioNoAr);
       const de = Math.max(base, janela.inicio);
       const ate = Math.min(base + gc.duracaoMs, janela.fim);
-      if (de <= agora && agora < ate) noAr.add(gc.gcPadraoId);
+      if (de <= agora && agora < ate) fins.set(gc.gcPadraoId, Math.max(ate, fins.get(gc.gcPadraoId) ?? ate));
     }
   });
-  return [...noAr].sort();
+  return fins;
+}
+
+/** GCs no ar em `agora` (os de `fimDosGcsEm`), em ordem. */
+function gcsEm(grade: GradeDoDia, linha: Linha, agora: Instante): string[] {
+  return [...fimDosGcsEm(grade, linha, agora).keys()].sort();
 }
 
 /** A última ação de gravação com `horario <= agora` (em empate de horário, a posterior na lista). */
@@ -119,7 +125,7 @@ export function estadoDesejado(
   const gravacaoId = gravacaoEm(grade, linha, agora);
   return {
     segmento,
-    gcs: gcsEm(grade, linha, segmento, agora),
+    gcs: gcsEm(grade, linha, agora),
     gravacaoId,
     gravando: gravacaoId !== null,
     preCarregar: cargasEm(linha, agora, tempos),

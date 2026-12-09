@@ -1,7 +1,7 @@
 import { Avisador, Aviso } from './avisador';
 import { planoNominal } from './conflitos';
 import { conferirEdicao, EdicaoRecusada } from './edicao';
-import { estadoDesejado } from './estado-desejado';
+import { estadoDesejado, fimDosGcsEm } from './estado-desejado';
 import { Executor } from './executor';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Portas } from './portas';
@@ -195,6 +195,18 @@ export class Motor {
    */
   linha(): Linha {
     return structuredClone(this.linhaAtual());
+  }
+
+  /**
+   * Os GCs que o executor conta como no ar (`gcsContadosNoAr`), em ordem de id, cada um com o fim da ação que o põe no
+   * ar em `agora` (`fimDosGcsEm`). `ate` é `null` no GC sem ação valendo agora: o preso, cuja saída falhou, e o que
+   * `estadoDesconhecido` deu como talvez no ar até o próximo tick.
+   */
+  gcsNoAr(agora: Instante): Array<{ gcPadraoId: string; ate: Instante | null }> {
+    const fins = fimDosGcsEm(this._grade, this.linhaAtual(), agora);
+    return [...this.executor.gcsContadosNoAr]
+      .sort()
+      .map((gcPadraoId) => ({ gcPadraoId, ate: fins.get(gcPadraoId) ?? null }));
   }
 
   /** Cópia dos fatos registrados até aqui (sinais que mudaram e falhas de arquivo), na ordem em que chegaram. */

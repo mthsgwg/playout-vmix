@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { GradeEntidade } from '../grades/grade.entity';
+import { ModeloEntidade } from '../grades/modelo.entity';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
 import { ItemDia } from '../grades/tipos';
 import { Episodio } from '../midia/episodio';
-import { Instante } from '../motor';
+import { AcaoGc, Instante } from '../motor';
 import { esvaziar } from '../motor/testes/portas-falsas';
 import { h } from '../motor/testes/tempo';
 import { ConfigPlayout, lerConfig } from '../runtime/config';
@@ -22,6 +23,7 @@ import { PlayoutService } from './playout.service';
 
 const SEXTA = '2026-12-11';
 const SABADO = '2026-12-12';
+const DOMINGO = '2026-12-13';
 /** Um horário do sábado. */
 const t = (hora: string): Instante => h(`${SABADO} ${hora}`);
 const iso = (data: string, hora: string): string => `${data}T${hora}-03:00`;
@@ -498,12 +500,19 @@ describe('no ar (o runtime dentro do serviço)', () => {
     expect(get.status).toBe(200);
     expect(get.body).toEqual({
       agora: t('10:00'),
+      fase: 'semGrade',
       data: null,
+      inicioDaGrade: null,
+      fimDaGrade: null,
       manual: false,
+      manualDesde: null,
       noAr: null,
       atual: null,
       proximo: null,
+      lista: [],
       sinais: [],
+      gravando: null,
+      gcsNoAr: [],
     });
 
     for (const rota of ['/api/no-ar/assumir-manual', '/api/no-ar/retomar']) {
@@ -526,14 +535,46 @@ describe('no ar (o runtime dentro do serviço)', () => {
     const noArAgora = async () => (await servico.teste.http.get('/api/no-ar')).body;
 
     // Antes do primeiro item: a Rede Minas, que vem do começo do dia (início sem número: null).
+    // A lista é a da linha do motor: sem sinal da Missa ainda, ela a espera na contingência e entra a reserva.
+    const item = (itemId: string, nome: string, inicio: string, fim: string, desfecho: string) => ({
+      tipo: 'item',
+      itemId,
+      nome,
+      inicio: t(inicio),
+      fim: t(fim),
+      desfecho,
+      conflito: null,
+    });
+    const contingencia = (inicio: string, fim: string) => ({
+      tipo: 'contingencia',
+      itemId: null,
+      nome: null,
+      inicio: t(inicio),
+      fim: t(fim),
+      desfecho: null,
+      conflito: null,
+    });
     expect(await noArAgora()).toEqual({
       agora: t('09:55'),
+      fase: 'preparo',
       data: SABADO,
+      inicioDaGrade: t('10:00'),
+      fimDaGrade: t('12:00'),
       manual: false,
+      manualDesde: null,
       noAr: 'Rede Minas no ar',
       atual: { itemId: null, nome: null, fonte: 'redeMinas', inicio: null, fim: t('10:00') },
       proximo: { itemId: 'abertura', nome: 'Abertura', inicio: t('10:00') },
+      lista: [
+        item('abertura', 'Abertura', '10:00', '10:30', 'ok'),
+        item('jornal', 'Jornal', '10:30', '10:50', 'ok'),
+        contingencia('10:50', '11:05'),
+        item('missa', 'Missa', '11:00', '12:00', 'reserva'),
+        contingencia('11:35', '12:00'),
+      ],
       sinais: [{ input: 'KEY-SRT', presente: null }],
+      gravando: null,
+      gcsNoAr: [],
     });
 
     servico.teste.relogio.avancar(40 * 60_000);
@@ -579,6 +620,214 @@ describe('no ar (o runtime dentro do serviço)', () => {
       itemId: 'show',
       nome: 'Show',
       inicio: t('10:30'),
+    });
+  });
+
+  describe('GET /api/no-ar: fase, lista do dia, gravando, GCs e manual, só da memória', () => {
+    const gc1: AcaoGc = { gcPadraoId: 'gc1', referencia: 'inicio', deslocamentoMs: 5_000, duracaoMs: 8_000 };
+    /** A grade de hoje: A às 10:00 (30 min, com o gc1 de +5 s por 8 s), a contingência e B das 11:00 às 12:00. */
+    const deHoje = (): ItemDia[] => [
+      { ...gravadoArmado('a', 'A', 30, '10:00:00'), gcs: [gc1] },
+      gravadoArmado('b', 'B', 60, '11:00:00'),
+    ];
+    const situacao = async (servico: Servico) => (await servico.teste.http.get('/api/no-ar').expect(200)).body;
+
+    it('antes do preparo: fase antes, data de hoje e a lista pelo plano', async () => {
+      const servico = await subir(iso(SABADO, '03:00:00'));
+      await armar(servico, SABADO, deHoje());
+
+      const body = await situacao(servico);
+      expect(body).toMatchObject({
+        fase: 'antes',
+        data: SABADO,
+        inicioDaGrade: t('10:00'),
+        fimDaGrade: t('12:00'),
+        atual: null,
+      });
+      expect(body.lista[0]).toMatchObject({ tipo: 'item', nome: 'A', inicio: t('10:00') });
+      // Sem motor: nada no ar pela grade, nenhum sinal, nem gravação lida.
+      expect(body).toEqual({
+        agora: t('03:00'),
+        fase: 'antes',
+        data: SABADO,
+        inicioDaGrade: t('10:00'),
+        fimDaGrade: t('12:00'),
+        manual: false,
+        manualDesde: null,
+        noAr: null,
+        atual: null,
+        proximo: null,
+        lista: [
+          { tipo: 'item', itemId: 'a', nome: 'A', inicio: t('10:00'), fim: t('10:30'), desfecho: 'ok', conflito: null },
+          {
+            tipo: 'contingencia',
+            itemId: null,
+            nome: null,
+            inicio: t('10:30'),
+            fim: t('11:00'),
+            desfecho: null,
+            conflito: null,
+          },
+          { tipo: 'item', itemId: 'b', nome: 'B', inicio: t('11:00'), fim: t('12:00'), desfecho: 'ok', conflito: null },
+        ],
+        sinais: [],
+        gravando: null,
+        gcsNoAr: [],
+      });
+    });
+
+    it('09:55 sem motor: preparo; 12:01: encerrada', async () => {
+      const servico = await subir(iso(SABADO, '09:55:00'));
+      await armar(servico, SABADO, deHoje());
+      expect(await situacao(servico)).toMatchObject({ fase: 'preparo', data: SABADO, atual: null });
+
+      // O preparo começa 10 min antes do primeiro item; sem motor, a grade segue em preparo até o fim do plano.
+      servico.teste.relogio.agora = t('09:50') - 1;
+      expect((await situacao(servico)).fase).toBe('antes');
+      servico.teste.relogio.agora = t('09:50');
+      expect((await situacao(servico)).fase).toBe('preparo');
+      servico.teste.relogio.agora = t('12:00') - 1;
+      expect((await situacao(servico)).fase).toBe('preparo');
+      servico.teste.relogio.agora = t('12:00');
+      expect((await situacao(servico)).fase).toBe('encerrada');
+
+      servico.teste.relogio.agora = t('12:01');
+      const body = await situacao(servico);
+      expect(body).toMatchObject({
+        fase: 'encerrada',
+        data: SABADO,
+        inicioDaGrade: t('10:00'),
+        fimDaGrade: t('12:00'),
+      });
+      expect(body.lista).toHaveLength(3);
+    });
+
+    it('a grade que o motor encerrou antes do fim do plano: encerrada', async () => {
+      // Missa sem reserva das 10:00 ao limite das 11:00: cai às 10:10 e não volta (encerra 1 min depois).
+      const semReserva: ItemDia = {
+        id: 'missa',
+        nome: 'Missa',
+        tipo: 'live',
+        inicio: { tipo: 'fixo', horario: '10:00:00' },
+        transicao: { tipo: 'corte' },
+        gravar: false,
+        gcs: [],
+        input: 'SRT Missa',
+        limite: '11:00:00',
+        reserva: null,
+        congelado: { tipo: 'live', inputKey: 'KEY-SRT', reserva: null },
+      };
+      const servico = await subir(iso(SABADO, '09:55:00'));
+      await armar(servico, SABADO, [semReserva]);
+      await servico.ciclo(t('09:55'));
+      servico.rt.sinais.definir('KEY-SRT', true);
+      await servico.ler(t('10:00'));
+      await servico.ciclo(t('10:00'));
+      servico.rt.sinais.definir('KEY-SRT', false);
+      await servico.ler(t('10:10'));
+      for (const hora of ['10:10', '10:10:15', '10:11', '10:11:01', '10:12']) await servico.ciclo(t(hora));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+
+      servico.teste.relogio.agora = t('10:12');
+      expect(await situacao(servico)).toMatchObject({ fase: 'encerrada', data: SABADO, fimDaGrade: t('11:00') });
+    });
+
+    it('sem grade armada hoje: semGrade, data null, lista vazia', async () => {
+      const servico = await subir(iso(SABADO, '10:00:00'));
+      // Hoje com grade não armada; amanhã, armada.
+      const naoArmada = { data: SABADO, armada: false, armadaEm: null, itens: deHoje(), gravacoes: [], atualizadoEm: 1 };
+      await servico.grades.save(naoArmada);
+      await armar(servico, DOMINGO, deHoje());
+
+      expect(await situacao(servico)).toMatchObject({
+        fase: 'semGrade',
+        data: null,
+        inicioDaGrade: null,
+        fimDaGrade: null,
+        lista: [],
+      });
+    });
+
+    it('armar e desarmar mudam a lista na hora', async () => {
+      const servico = await subir(iso(SABADO, '08:00:00'));
+      const nomes = async () => (await situacao(servico)).lista.map((linha: { nome: string | null }) => linha.nome);
+      expect(await nomes()).toEqual([]);
+
+      await armar(servico, SABADO, deHoje());
+      expect(await nomes()).toEqual(['A', null, 'B']);
+
+      const desarmar = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({});
+      expect(desarmar.status).toBe(200);
+      expect(await situacao(servico)).toMatchObject({ fase: 'semGrade', lista: [] });
+    });
+
+    it('a consulta não lê o banco', async () => {
+      const servico = await subir(iso(SABADO, '09:55:00'));
+      await armar(servico, SABADO, deHoje());
+      await servico.playout.esperarGravacoes();
+      const repos = [GradeEntidade, ModeloEntidade, FatoSalvo, Evento].map((e) =>
+        servico.teste.app.get<Repository<object>>(getRepositoryToken(e)),
+      );
+      const metodos = ['find', 'findBy', 'findOne', 'findOneBy', 'count', 'query', 'createQueryBuilder'] as const;
+      const espias = repos.flatMap((r) => metodos.map((m) => jest.spyOn(r, m)));
+
+      // Sem motor e com ele (o que o ciclo faz não conta: só as consultas).
+      expect((await situacao(servico)).fase).toBe('preparo');
+      for (const espia of espias) expect(espia).not.toHaveBeenCalled();
+      await servico.ciclo(t('09:55'));
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+      for (const espia of espias) espia.mockClear();
+      expect((await situacao(servico)).lista).toHaveLength(3);
+      for (const espia of espias) expect(espia).not.toHaveBeenCalled();
+    });
+
+    it('com motor: noAr, contingência na lista, gravando, GC no ar e manual desde', async () => {
+      const servico = await subir(iso(SABADO, '09:55:00'));
+      await armar(servico, SABADO, deHoje());
+      servico.rt.estado.gravando = true;
+      await servico.ciclo(t('09:55'));
+      await servico.ciclo(t('10:00'));
+      await servico.ciclo(t('10:00:06'));
+      expect(servico.rt.gc.chamadas).toContain('10:00:06 gc entrar gc1');
+      await servico.ler(t('10:00:08'));
+
+      servico.teste.relogio.agora = t('10:00:10');
+      const comGc = await situacao(servico);
+      expect(comGc).toMatchObject({ fase: 'noAr', data: SABADO, gravando: true, manual: false, manualDesde: null });
+      expect(comGc.gcsNoAr).toEqual([{ gcPadraoId: 'gc1', ate: t('10:00:13') }]);
+      expect(comGc.lista.map((l: { tipo: string; nome: string | null }) => [l.tipo, l.nome])).toEqual([
+        ['item', 'A'],
+        ['contingencia', null],
+        ['item', 'B'],
+      ]);
+
+      // O GC sai; às 10:05 o operador assume o manual.
+      await servico.ciclo(t('10:00:13'));
+      await servico.ler(t('10:05'));
+      servico.teste.relogio.agora = t('10:05');
+      const assumir = await servico.teste.http.post('/api/no-ar/assumir-manual').send({});
+      expect(assumir.status).toBe(200);
+      const body = await situacao(servico);
+      expect(assumir.body).toEqual(body);
+      expect(body).toMatchObject({ fase: 'noAr', gravando: true, manual: true, manualDesde: t('10:05') });
+      expect(body.gcsNoAr).toEqual([]);
+
+      // Assumir de novo não muda o desde.
+      servico.teste.relogio.agora = t('10:06');
+      await servico.teste.http.post('/api/no-ar/assumir-manual').send({}).expect(200);
+      expect((await situacao(servico)).manualDesde).toBe(t('10:05'));
+
+      // Leitura do vMix velha (mais de 5 s): a gravação não é sabida.
+      expect((await situacao(servico)).gravando).toBeNull();
+
+      // Depois do fim, o motor em manual não fecha o ar e segue: a grade está encerrada; retomar limpa o desde.
+      await servico.ciclo(t('12:00'));
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+      servico.teste.relogio.agora = t('12:00');
+      expect(await situacao(servico)).toMatchObject({ fase: 'encerrada', data: SABADO, manual: true });
+      const retomar = await servico.teste.http.post('/api/no-ar/retomar').send({});
+      expect(retomar.status).toBe(200);
+      expect(retomar.body).toMatchObject({ manual: false, manualDesde: null });
     });
   });
 

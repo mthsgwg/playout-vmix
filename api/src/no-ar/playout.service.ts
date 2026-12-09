@@ -14,7 +14,7 @@ import { falhar, motivoDe } from '../servico/erros';
 import { TipoEvento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
 import { FatoSalvo } from './fato.entity';
-import { GradesNoAr } from './grades-no-ar';
+import { GradesNoAr, PlanoArmado } from './grades-no-ar';
 
 const VAZIAS: SementesMotor = { fatos: [], avisosEmitidos: [], manual: false };
 
@@ -39,6 +39,8 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   private readonly gradesNoAr: GradesNoAr;
   /** O fim da fila de gravações. Nunca rejeita. */
   private gravacoes: Promise<unknown> = Promise.resolve();
+  /** Data → o `agora` do último "assumir manual" nesta execução do serviço (o `retomar` tira a data). */
+  private readonly manuais = new Map<string, Instante>();
 
   constructor(
     @InjectRepository(FatoSalvo) private readonly fatos: Repository<FatoSalvo>,
@@ -94,6 +96,19 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   /** O runtime já encerrou a grade da data neste processo: o que mudar nela não vai mais ao ar. */
   encerrou(data: string): boolean {
     return this.runtime.encerrou(data);
+  }
+
+  /** A grade armada da data na memória do runtime e o plano nominal dela; `null` se a data não tem grade armada. */
+  planoArmadoDe(data: string): PlanoArmado | null {
+    return this.gradesNoAr.planoDe(data);
+  }
+
+  /**
+   * Desde quando a data está no manual: o `agora` do último "assumir manual" dela nesta execução do serviço; `null` fora
+   * do manual, ou no manual que veio das sementes (de antes de um reinício).
+   */
+  manualDesde(data: string): Instante | null {
+    return this.manuais.get(data) ?? null;
   }
 
   /** Edição da grade em andamento: passa ao runtime, que aceita ou lança (`EdicaoRecusada`, grade inválida). */
@@ -178,6 +193,7 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
     if (motor.manual) return;
     motor.assumirManual();
     this.gradesNoAr.definirManual(data, true);
+    this.manuais.set(data, agora);
     const texto = `${horaDoEvento(agora)} — operador assumiu o manual`;
     if (await this.registrar(data, agora, 'manual', texto)) return;
     falhar(500, 'o manual vale agora, mas não foi gravado: se o serviço reiniciar, ele volta ao automático');
@@ -194,6 +210,7 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
     motor.retomar();
     this.runtime.marcarEstadoDesconhecido();
     this.gradesNoAr.definirManual(data, false);
+    this.manuais.delete(data);
     const texto = `${horaDoEvento(agora)} — automação retomada pelo relógio`;
     if (await this.registrar(data, agora, 'retomar', texto)) return;
     falhar(

@@ -350,6 +350,27 @@ describe('Motor', () => {
     expect(gc.chamadas.slice(1)).toEqual(['12:00:07 gc sair gc2', '12:00:07 gc entrar gc1']);
   });
 
+  it('gcsNoAr: GC que entrou tem até; GC preso depois da ação tem até null', async () => {
+    const gc1 = { gcPadraoId: 'gc1', referencia: 'inicio' as const, deslocamentoMs: 5_000, duracaoMs: 8_000 };
+    const { gc, motor, tick } = montar(grade([gravado('A', 30, '10:00', { gcs: [gc1] })]));
+    await tick(h('10:00'));
+    expect(motor.gcsNoAr(h('10:00'))).toEqual([]);
+
+    await tick(h('10:00:06'));
+    expect(gc.chamadas).toEqual(['10:00:06 gc entrar gc1']);
+    expect(motor.gcsNoAr(h('10:00:06'))).toEqual([{ gcPadraoId: 'gc1', ate: h('10:00:13') }]);
+
+    // A saída falha: o GC segue contado no ar, mas nenhuma ação o põe lá.
+    gc.falharGc('gc1');
+    await tick(h('10:00:13'));
+    expect(gc.chamadas.at(-1)).toBe('10:00:13 gc sair gc1');
+    expect(motor.gcsNoAr(h('10:00:13'))).toEqual([{ gcPadraoId: 'gc1', ate: null }]);
+
+    gc.normalizarGc('gc1');
+    await tick(h('10:00:18'));
+    expect(motor.gcsNoAr(h('10:00:18'))).toEqual([]);
+  });
+
   it('encerrado: falso antes do fim; verdadeiro com a Rede Minas aplicada; verdadeiro 30 min depois mesmo sem aplicar', async () => {
     const { motor, tick } = montar(grade([gravado('A', 30, '10:00')]));
     await tick(h('10:00'));

@@ -3,6 +3,7 @@ import {
   Fato,
   GradeDoDia,
   Instante,
+  Linha,
   planoNominal,
   PRAZO_PARA_FECHAR_A_GRADE_MS,
   SementesMotor,
@@ -10,8 +11,13 @@ import {
 } from '../motor';
 import { FonteDeGrades } from '../runtime/runtime';
 
-interface Armada {
+/** A grade armada de uma data e o plano nominal dela. */
+export interface PlanoArmado {
   grade: GradeDoDia;
+  linha: Linha;
+}
+
+interface Armada extends PlanoArmado {
   /** O fim da grade no plano nominal (o maior `fim` das janelas). */
   fim: Instante;
 }
@@ -42,8 +48,9 @@ export class GradesNoAr implements FonteDeGrades {
     if (grade === null) {
       this.armadas.delete(data);
     } else {
-      const fim = Math.max(...planoNominal(grade, this.tempos).janelas.map((janela) => janela.fim));
-      this.armadas.set(data, { grade, fim });
+      const linha = planoNominal(grade, this.tempos);
+      const fim = Math.max(...linha.janelas.map((janela) => janela.fim));
+      this.armadas.set(data, { grade, linha, fim });
     }
     this.guardadas.set(data, {
       fatos: [...sementes.fatos],
@@ -61,6 +68,15 @@ export class GradesNoAr implements FonteDeGrades {
     const deOntem = this.armadas.get(somarDias(hoje, -1));
     if (deOntem && agora < deOntem.fim + PRAZO_PARA_FECHAR_A_GRADE_MS) return deOntem.grade;
     return this.armadas.get(hoje)?.grade ?? null;
+  }
+
+  /**
+   * A grade armada da data e o plano nominal dela, o que `definir` calculou (sem copiar: quem lê não mexe); `null` se a
+   * data não tem grade armada.
+   */
+  planoDe(data: string): PlanoArmado | null {
+    const armada = this.armadas.get(data);
+    return armada ? { grade: armada.grade, linha: armada.linha } : null;
   }
 
   /** Uma cópia das sementes da data; `null` se a data nunca foi definida. */

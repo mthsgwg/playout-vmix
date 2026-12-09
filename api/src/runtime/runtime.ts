@@ -24,6 +24,8 @@ const INTERVALO_PULSO_MS = 60_000;
  * isto: um ciclo preso, ou um motor cujo tick lança, para o sinal de vida.
  */
 const CICLO_RECENTE_MS = 10_000;
+/** Por quanto tempo o `gravando` do último estado lido do vMix vale para a tela "No ar". */
+const GRAVANDO_VALE_MS = 5_000;
 
 export interface FonteDeGrades {
   /** A grade armada de agora, ou `null` se não há. Sem motor, é chamada a cada ciclo (250 ms): precisa ser barata. */
@@ -138,8 +140,8 @@ export class Runtime {
   private readonly criarDetector: DependenciasRuntime['criarDetector'];
   private readonly sinalDeVida: DependenciasRuntime['sinalDeVida'];
   private readonly log: Registrador;
-  private readonly tempos: Tempos;
-  private readonly preparoMs: number;
+  private readonly _tempos: Tempos;
+  private readonly _preparoMs: number;
   private readonly esperaSinaisMs: number;
   private readonly sementes: DependenciasRuntime['sementes'];
   private readonly aoAcrescentarFatos: DependenciasRuntime['aoAcrescentarFatos'];
@@ -157,6 +159,8 @@ export class Runtime {
   private lendo = false;
   private pulsando = false;
   private ultimoCicloConcluido: Instante | null = null;
+  /** O `gravando` do último estado do vMix lido por `lerSinais`, e quando; `null` antes da primeira leitura. */
+  private ultimaGravacaoLida: { gravando: boolean; em: Instante } | null = null;
   private timers: NodeJS.Timeout[] = [];
 
   private readonly falhaCiclo: SequenciaDeFalhas;
@@ -174,8 +178,8 @@ export class Runtime {
     this.criarDetector = deps.criarDetector;
     this.sinalDeVida = deps.sinalDeVida;
     this.log = deps.log;
-    this.tempos = deps.tempos ?? TEMPOS_PADRAO;
-    this.preparoMs = deps.preparoMs ?? 600_000;
+    this._tempos = deps.tempos ?? TEMPOS_PADRAO;
+    this._preparoMs = deps.preparoMs ?? 600_000;
     this.esperaSinaisMs = deps.esperaSinaisMs ?? 5_000;
     // Presos a `deps`: um método passado solto continua com o `this` de quem o definiu.
     this.sementes = deps.sementes?.bind(deps);
@@ -228,6 +232,26 @@ export class Runtime {
     return this.corrente?.data ?? null;
   }
 
+  /** Quanto antes do primeiro item o motor nasce. */
+  get preparoMs(): number {
+    return this._preparoMs;
+  }
+
+  /** Os tempos com que o motor roda. */
+  get tempos(): Tempos {
+    return this._tempos;
+  }
+
+  /**
+   * Se o vMix está gravando, pelo último estado lido por `lerSinais` (só há leitura com motor), se ele foi lido há no
+   * máximo 5 s; senão, `null` (não se sabe). Só memória: não lê o vMix.
+   */
+  gravandoEm(agora: Instante): boolean | null {
+    const lida = this.ultimaGravacaoLida;
+    if (lida === null || agora - lida.em > GRAVANDO_VALE_MS) return null;
+    return lida.gravando;
+  }
+
   /**
    * A data já encerrou neste processo: o motor dela fechou, ou a grade dela não pôde ser usada. Nenhum motor nasce
    * dela de novo até o serviço reiniciar, nem com a grade editada.
@@ -277,7 +301,8 @@ export class Runtime {
   }
 
   /**
-   * Lê o estado do vMix e o entrega ao detector, que informa o motor dos sinais das lives. Sem motor não lê nada.
+   * Lê o estado do vMix, guarda o `gravando` dele (`gravandoEm`) e o entrega ao detector, que informa o motor dos sinais
+   * das lives. Sem motor não lê nada.
    * Se a leitura anterior ainda está rodando (o detector espera os snapshots), retorna sem fazer nada.
    */
   async lerSinais(agora: Instante): Promise<void> {
@@ -293,6 +318,7 @@ export class Runtime {
         return;
       }
       this.falhaLeitura.passou();
+      this.ultimaGravacaoLida = { gravando: estado.gravando, em: agora };
       // A grade encerrou durante a leitura: nenhum snapshot fora dela.
       if (this.corrente !== corrente) return;
       await corrente.detector.observar(estado, agora);
@@ -367,11 +393,11 @@ export class Runtime {
     const grade = this.fonte.gradeEm(agora);
     if (!grade || this.datasEncerradas.has(grade.data)) return null;
     const inicio = inicioDaGrade(grade);
-    if (agora < inicio - this.preparoMs) return null;
+    if (agora < inicio - this._preparoMs) return null;
 
     let motor: Motor;
     try {
-      motor = new Motor(grade, this.portasDeAvisos(grade.data), this.tempos, {
+      motor = new Motor(grade, this.portasDeAvisos(grade.data), this._tempos, {
         sementes: this.lerSementes(grade.data),
         aoAcrescentarFatos: (fatos) => this.entregarFatos(grade.data, fatos),
       });

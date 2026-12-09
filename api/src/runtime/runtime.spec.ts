@@ -1000,6 +1000,40 @@ describe('Runtime — troca de grade em andamento', () => {
   });
 });
 
+describe('Runtime — o que a tela "No ar" lê', () => {
+  it('gravandoEm: o último estado lido vale 5 s', async () => {
+    const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:55'));
+    leitor.estadoAtual = { ...estadoVmix(), gravando: true };
+    const t = h('10:00');
+    await ler(t);
+    expect(runtime.gravandoEm(t + 1_000)).toBe(true);
+    expect(runtime.gravandoEm(t + 5_000)).toBe(true);
+    expect(runtime.gravandoEm(t + 5_001)).toBeNull();
+
+    // A leitura seguinte troca o valor; a que falha não renova o último.
+    leitor.estadoAtual = estadoVmix();
+    await ler(t + 6_000);
+    expect(runtime.gravandoEm(t + 6_000)).toBe(false);
+    leitor.falhaLeitura = new Error('vMix fora');
+    await ler(t + 7_000);
+    expect(runtime.gravandoEm(t + 11_000)).toBe(false);
+    expect(runtime.gravandoEm(t + 11_001)).toBeNull();
+  });
+
+  it('gravandoEm antes de qualquer leitura: null', async () => {
+    const { runtime, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
+    expect(runtime.gravandoEm(h('10:00'))).toBeNull();
+    await ciclo(h('09:55'));
+    expect(runtime.gravandoEm(h('09:55'))).toBeNull();
+  });
+
+  it('preparoMs: o configurado, ou 10 min', () => {
+    expect(montar(null).runtime.preparoMs).toBe(600_000);
+    expect(montar(null, { preparoMs: 120_000 }).runtime.preparoMs).toBe(120_000);
+  });
+});
+
 describe('Runtime — laços reais', () => {
   /** Grade com um gravado de 30 min que começa `deslocamentoMs` depois de agora (relógio real). */
   const gradeReal = (deslocamentoMs: number) =>

@@ -1,4 +1,4 @@
-import { TEMPOS_PADRAO } from '../motor';
+import { planoNominal, TEMPOS_PADRAO } from '../motor';
 import { falha, grade, gravado, live, sinal } from '../motor/testes/fabricas';
 import { h } from '../motor/testes/tempo';
 import { GradesNoAr } from './grades-no-ar';
@@ -51,6 +51,23 @@ describe('GradesNoAr', () => {
     // A grade de outra data não vale para hoje.
     grades.definir(DOMINGO, grade([gravado('D', 30, `${DOMINGO} 06:00`)], [], DOMINGO), VAZIAS);
     expect(grades.gradeEm(h(`${SABADO} 10:00`))).toBeNull();
+  });
+
+  it('planoDe: a linha nominal da data definida; null depois de definir null', () => {
+    const grades = new GradesNoAr(TEMPOS_PADRAO);
+    expect(grades.planoDe(SABADO)).toBeNull();
+
+    const sabado = doSabado();
+    grades.definir(SABADO, sabado, VAZIAS);
+    const plano = grades.planoDe(SABADO);
+    expect(plano?.grade).toBe(sabado);
+    expect(plano?.linha).toEqual(planoNominal(sabado, TEMPOS_PADRAO));
+    // A linha é a que `definir` calculou: a consulta seguinte não calcula de novo.
+    expect(grades.planoDe(SABADO)?.linha).toBe(plano?.linha);
+    expect(grades.planoDe(DOMINGO)).toBeNull();
+
+    grades.definir(SABADO, null, VAZIAS);
+    expect(grades.planoDe(SABADO)).toBeNull();
   });
 
   it('sementes: as definidas e o que o runtime acrescenta depois', () => {
