@@ -74,8 +74,9 @@ Copie o **conteúdo** de `web/dist` para lá (o instalador do Plano 5 faz isso),
 
 - É um caminho absoluto (`WEB_DIST=C:\playout\web`) ou relativo, e o relativo vale **a partir da pasta de onde o
   serviço roda** (de `api`, `WEB_DIST=../web/dist` é o `dist` que acabou de ser gerado).
-- Definida **e vazia** (`WEB_DIST=`), desliga as telas: o serviço sobe só com a API. Ela **não** volta para
-  `<pasta de onde roda>/web`.
+- Para rodar **sem as telas** (só a API) no Windows, aponte `WEB_DIST` para uma pasta sem `index.html` (o log avisa
+  uma vez, como abaixo) ou tire a pasta `web` de onde o serviço roda. Deixar `WEB_DIST` vazia não serve: no Windows,
+  `set WEB_DIST=` e `$env:WEB_DIST = ""` apagam a variável, e o serviço volta a procurar `<pasta de onde roda>\web`.
 - Uma pasta **sem `index.html`** (por exemplo, o `npm run build` ainda não foi feito) não é servida, e o log avisa uma
   vez na partida: `A pasta da web (...) não tem index.html: as telas não abrem; a API funciona`. Sem a pasta `web` e sem
   `WEB_DIST`, o aviso é o mesmo, e a API funciona do mesmo jeito.
@@ -175,8 +176,8 @@ desarmar ou assumir o manual.
 | `POST /api/no-ar/retomar` | Volta ao automático, refazendo o ar pelo relógio. |
 | `GET /api/vmix/inputs` | Os inputs do vMix (sem os `PO·`), para escolher o de uma live. vMix fora: 422. |
 | `GET /api/vmix/fixos` | Os três inputs fixos da configuração (`redeMinas`, `contingencia`, `telaSeguranca`): como a configuração os escreve (`ref`), o número e o título que o vMix tem para cada um e, se o input não serve, o `problema`. Só lê o vMix; vMix fora: 422. |
-| `GET /api/arquivos?pasta=` | O que o **Escolher…** mostra. Sem `pasta`, as pastas liberadas (`midia.pastas`). Com `pasta`, as subpastas (cada uma com o caminho inteiro) e os vídeos dela, o mais novo primeiro: caminho, nome, data, tamanho, `duracaoMs` (só a que já foi lida, senão `null`) e `maisNovo` (o que um item de pasta tocaria hoje); e `acima`, a pasta de cima (`null` numa raiz). Só dentro de `midia.pastas`: fora, 403; pasta que não existe, 404. |
-| `GET /api/arquivos/duracao?caminho=` | A duração (`duracaoMs`) de um vídeo das pastas liberadas, lida pelo `ffprobe` (um por vez) e guardada na memória. Fora das pastas: 403; arquivo que não existe: 404; o que não é vídeo: 400; o `ffprobe` não leu: 422. |
+| `GET /api/arquivos?pasta=` | O que o **Escolher…** mostra. Sem `pasta`, as pastas liberadas (`midia.pastas`). Com `pasta`, as subpastas (cada uma com o caminho inteiro) e os vídeos dela, o mais novo primeiro: caminho, nome, data, tamanho, `duracaoMs` (só a que já foi lida, senão `null`) e `maisNovo` (o que um item de pasta tocaria hoje); e `acima`, a pasta de cima (`null` numa raiz). Só dentro de `midia.pastas`: fora, 403; pasta que não existe, 404; pasta que o serviço não tem permissão de abrir, 403. |
+| `GET /api/arquivos/duracao?caminho=` | A duração (`duracaoMs`) de um vídeo das pastas liberadas, lida pelo `ffprobe` (um por vez) e guardada na memória. Fora das pastas: 403; arquivo que não existe: 404; o que não é vídeo: 400; o arquivo que não dá para ler (sem permissão, não é arquivo) ou que o `ffprobe` não leu: 422. |
 | `GET /api/arquivos/origem?tipo=&caminho=&data=` | O que uma origem tocaria na `data` (padrão hoje): `tipo` é `pasta` (o episódio mais novo dela) ou `arquivo`. Devolve `arquivo`, `duracaoMs`, `antigo` (mais de 7 dias) e `erro`: o que falha no disco ou no `ffprobe` vem em `erro`, não é erro da rota. Aceita qualquer caminho, como a prévia da grade. |
 | `GET /api/registro` | As datas que têm registro (as grades armadas até hoje), da mais nova para a mais velha, no máximo 60. |
 | `GET /api/registro/:data` | O registro do que foi ao ar na data, por item e GC, e os eventos; só da grade armada (senão, 404). |
