@@ -195,13 +195,18 @@ describe('DialogoItem', () => {
 
   it('Escolher… navega e preenche o caminho', async () => {
     const pastas: Record<string, ConteudoDePasta> = {
-      'D:\\Programas': { pasta: 'D:\\Programas', acima: null, pastas: ['Missa'], videos: [] },
+      // Como a API: as subpastas com o caminho inteiro.
+      'D:\\Programas': { pasta: 'D:\\Programas', acima: null, pastas: ['D:\\Programas\\Missa'], videos: [] },
       'D:\\Programas\\Missa': { pasta: 'D:\\Programas\\Missa', acima: 'D:\\Programas', pastas: [], videos: [] },
     };
     const { user, pedidos, onFechar } = abrir({
       rotas: {
-        'GET /arquivos': ({ params }) =>
-          params.pasta === undefined ? { pasta: null, acima: null, pastas: ['D:\\Programas'], videos: [] } : pastas[params.pasta],
+        'GET /arquivos': ({ params }) => {
+          if (params.pasta === undefined) return { pasta: null, acima: null, pastas: ['D:\\Programas'], videos: [] };
+          const conteudo = pastas[params.pasta];
+          if (conteudo === undefined) throw falhaDaApi(404, [`a pasta "${params.pasta}" não existe`]);
+          return conteudo;
+        },
       },
     });
     await user.click(screen.getByRole('button', { name: 'Escolher…' }));

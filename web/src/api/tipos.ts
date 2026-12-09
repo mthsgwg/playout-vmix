@@ -302,9 +302,14 @@ export interface VideoDaPasta {
 /** `api/src/midia/arquivos.controller.ts`: `GET /api/arquivos`; sem `pasta`, as raízes (`midia.pastas`). */
 export interface ConteudoDePasta {
   pasta: string | null;
-  /** A pasta de cima, se ainda está numa raiz; `null` numa raiz (e na tela das raízes). */
+  /** A pasta de cima (caminho inteiro), se ainda está numa raiz; `null` numa raiz (e na tela das raízes). */
   acima: string | null;
+  /**
+   * Caminhos inteiros, não nomes: sem `pasta`, as raízes; com `pasta`, as subpastas dela ('D:\Programas\Missa'), em
+   * ordem de nome.
+   */
   pastas: string[];
+  /** O `caminho` de cada vídeo é inteiro; o `nome`, só o do arquivo. */
   videos: VideoDaPasta[];
 }
 

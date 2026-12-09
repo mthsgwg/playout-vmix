@@ -26,25 +26,29 @@ function video(pasta: string, nome: string, modificado: string, extra: Partial<V
 
 const RAIZES = ['D:\\Programas', 'E:\\Reservas'];
 const MISSA = 'D:\\Programas\\Missa';
+const ANTIGOS = 'D:\\Programas\\Missa\\Antigos';
 
-/** O disco da máquina do vMix, visto pela rota de arquivos; os vídeos vêm do mais novo para o mais velho. */
+/**
+ * O disco da máquina do vMix, como a rota de arquivos o devolve (`arquivos.controller.spec.ts`): `pastas` e `acima` com o
+ * caminho inteiro, os vídeos com o `caminho` inteiro e o `nome`, do mais novo para o mais velho.
+ */
 const PASTAS: Record<string, ConteudoDePasta> = {
-  'D:\\Programas': { pasta: 'D:\\Programas', acima: null, pastas: ['Missa', 'Novela'], videos: [] },
+  'D:\\Programas': { pasta: 'D:\\Programas', acima: null, pastas: [MISSA, 'D:\\Programas\\Novela'], videos: [] },
   [MISSA]: {
     pasta: MISSA,
     acima: 'D:\\Programas',
-    pastas: ['Antigos'],
+    pastas: [ANTIGOS],
     videos: [
       video(MISSA, 'ep3.mp4', '2026-12-12 08:00', { maisNovo: true }),
       video(MISSA, 'ep2.mp4', '2026-12-05 08:00'),
       video(MISSA, 'ep1.mp4', '2026-11-28 08:00'),
     ],
   },
-  'D:\\Programas\\Missa\\Antigos': {
-    pasta: 'D:\\Programas\\Missa\\Antigos',
+  [ANTIGOS]: {
+    pasta: ANTIGOS,
     acima: MISSA,
     pastas: [],
-    videos: [video('D:\\Programas\\Missa\\Antigos', 'ep0.mp4', '2026-11-21 08:00', { maisNovo: true })],
+    videos: [video(ANTIGOS, 'ep0.mp4', '2026-11-21 08:00', { maisNovo: true })],
   },
   'D:\\Programas\\Novela': {
     pasta: 'D:\\Programas\\Novela',
@@ -144,6 +148,28 @@ describe('SeletorDeArquivo', () => {
     expect(await screen.findByRole('button', { name: 'E:\\Reservas' })).toBeInTheDocument();
     expect(pastaAtual()).toBe('Pastas liberadas');
     expect(pastasPedidas()).toEqual([null, 'D:\\Programas', MISSA, 'D:\\Programas', null]);
+  });
+
+  it('duas pastas abaixo da raiz: pede o caminho inteiro que a API deu e mostra só o nome', async () => {
+    const { user, onEscolher, pastasPedidas } = abrir({ modo: 'pasta' });
+    await user.click(await screen.findByRole('button', { name: 'D:\\Programas' }));
+    // Dentro de uma pasta, o rótulo é o nome, não o caminho inteiro que a API manda.
+    await user.click(await screen.findByRole('button', { name: 'Missa' }));
+    expect(screen.queryByRole('button', { name: MISSA })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Antigos' }));
+    expect(screen.queryByRole('button', { name: ANTIGOS })).toBeNull();
+
+    expect(await screen.findByText('ep0.mp4')).toBeInTheDocument();
+    expect(pastaAtual()).toBe(ANTIGOS);
+    expect(pastasPedidas()).toEqual([null, 'D:\\Programas', MISSA, ANTIGOS]);
+    await user.click(screen.getByRole('button', { name: 'Usar esta pasta' }));
+    expect(onEscolher).toHaveBeenCalledWith(ANTIGOS);
+
+    // ↑ .. volta pelo `acima` da API.
+    await user.click(screen.getByRole('button', { name: '↑ ..' }));
+    await screen.findByText('ep3.mp4');
+    expect(pastaAtual()).toBe(MISSA);
+    expect(pastasPedidas()).toEqual([null, 'D:\\Programas', MISSA, ANTIGOS, MISSA]);
   });
 
   it('modo arquivo: abre na pasta de cima do arquivo, e clicar no vídeo escolhe', async () => {

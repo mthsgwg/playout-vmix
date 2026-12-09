@@ -6,7 +6,7 @@ import { Button } from '@/componentes/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/componentes/ui/dialog';
 import { Selo } from '@/componentes/ui/selo';
 import { duracaoTexto, msParaHms, quando } from '@/lib/tempo';
-import { pastaDoCaminho, tamanhoTexto } from '@/lib/texto';
+import { nomeDoCaminho, pastaDoCaminho, tamanhoTexto } from '@/lib/texto';
 import { cn } from '@/lib/utils';
 
 type Modo = 'pasta' | 'arquivo';
@@ -25,12 +25,6 @@ function pastaInicial(modo: Modo, inicial: string): string | null {
   if (caminho === '') return null;
   const pasta = modo === 'pasta' ? caminho : pastaDoCaminho(caminho);
   return pasta === '' ? null : pasta;
-}
-
-/** `nome` dentro de `pasta`, com a barra que a pasta usa ('D:\' já termina nela). */
-function dentroDe(pasta: string, nome: string): string {
-  if (pasta.endsWith('\\') || pasta.endsWith('/')) return `${pasta}${nome}`;
-  return `${pasta}${pasta.includes('\\') ? '\\' : '/'}${nome}`;
 }
 
 /**
@@ -101,10 +95,12 @@ function ListaDaPasta({
     return <li className="px-3 py-2 text-sm text-muted-foreground">Pasta vazia</li>;
   }
 
-  const pastaDaLista = (nome: string): ReactNode => (
-    <li key={nome}>
-      <button type="button" className={cn(LINHA, 'hover:bg-muted')} onClick={() => onEntrar(pasta === null ? nome : dentroDe(pasta, nome))}>
-        <span aria-hidden="true">📁</span> {nome}
+  // A API manda cada pasta com o caminho inteiro (as raízes e as subpastas): entrar é pedir esse caminho como veio. Na
+  // lista de raízes o rótulo é o caminho; dentro de uma pasta, só o nome.
+  const pastaDaLista = (caminho: string): ReactNode => (
+    <li key={caminho}>
+      <button type="button" className={cn(LINHA, 'hover:bg-muted')} onClick={() => onEntrar(caminho)}>
+        <span aria-hidden="true">📁</span> {pasta === null ? caminho : nomeDoCaminho(caminho)}
       </button>
     </li>
   );
