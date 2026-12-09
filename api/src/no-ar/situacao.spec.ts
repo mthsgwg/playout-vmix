@@ -87,6 +87,12 @@ describe('situacaoNoAr sem motor', () => {
     });
   });
 
+  it('a data que o runtime já encerrou nunca volta a "antes", nem antes do preparo', () => {
+    expect(situacaoNoAr(fontes(plano), h('08:00')).fase).toBe('antes');
+    expect(situacaoNoAr(fontes(plano, true), h('08:00')).fase).toBe('encerrada');
+    expect(situacaoNoAr(fontes(plano, true), h('00:00')).fase).toBe('encerrada');
+  });
+
   it('os conflitos de uma grade são calculados uma vez, não a cada consulta', () => {
     const calcular = jest.spyOn(conflitosModulo, 'conflitos');
     try {

@@ -215,9 +215,10 @@ export function situacaoNoAr(fontes: FontesDaSituacao, agora: Instante): Situaca
   }
   const inicio = plano.linha.janelas[0].inicio;
   const fim = fimDe(plano.linha);
+  // O encerramento primeiro: a data que o runtime já encerrou é `encerrada` a qualquer hora, nunca `antes`.
   let fase: FaseDoDia = 'preparo';
-  if (agora < inicio - runtime.preparoMs) fase = 'antes';
-  else if (runtime.encerrou(hoje) || agora >= fim) fase = 'encerrada';
+  if (runtime.encerrou(hoje) || agora >= fim) fase = 'encerrada';
+  else if (agora < inicio - runtime.preparoMs) fase = 'antes';
   return {
     ...semMotor,
     fase,
