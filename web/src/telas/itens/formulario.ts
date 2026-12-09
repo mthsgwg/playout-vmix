@@ -66,13 +66,17 @@ export const novoGc = (): GcFormulario => ({
   duracao: '8',
 });
 
-/** O form de um item que existe; sem item (`null`), o de um item novo: gravado, em seguida, corte, pasta vazia, sem GC. */
-export function doItem(item: ItemModelo | null): ItemFormulario {
+/**
+ * O form de um item que existe; sem item (`null`), o de um item novo: gravado, `inicioPadrao` (em seguida, se não vier;
+ * horário fixo para o primeiro do dia, que precisa de um), corte, pasta vazia, sem GC. O item que existe fica com o
+ * início dele.
+ */
+export function doItem(item: ItemModelo | null, inicioPadrao: ItemFormulario['inicio'] = 'emSeguida'): ItemFormulario {
   const novo: ItemFormulario = {
     id: null,
     nome: '',
     tipo: 'gravado',
-    inicio: 'emSeguida',
+    inicio: inicioPadrao,
     horario: '',
     transicao: 'corte',
     fade: '1',

@@ -172,25 +172,29 @@ function GcsDoItem({ gcs, mudar }: { gcs: GcFormulario[]; mudar: Mudar }) {
 }
 
 /**
- * O diálogo de um item da grade (o mesmo no modelo e na grade de uma data): `inicial` `null` é item novo. **Salvar**
+ * O diálogo de um item da grade (o mesmo no modelo e na grade de uma data): `inicial` `null` é item novo, que começa
+ * com o `inicioPadrao` (padrão: em seguida; o primeiro item do dia, que precisa de horário, vem com 'fixo'). **Salvar**
  * confere o preenchimento (o problema fica no diálogo) e chama `onSalvar`; se ela rejeitar (a API recusou), as mensagens
  * ficam no diálogo, que não fecha; se der certo, fecha (`onFechar`). `data` é a da prévia "hoje entraria".
  */
 export function DialogoItem({
   titulo,
   inicial,
+  inicioPadrao,
   data,
   onSalvar,
   onFechar,
 }: {
   titulo: string;
   inicial: ItemModelo | null;
+  /** Só para o item novo (`inicial` `null`). */
+  inicioPadrao?: 'fixo' | 'emSeguida';
   data: string;
   onSalvar: (item: ItemModelo) => Promise<void>;
   onFechar: () => void;
 }) {
   const id = useId();
-  const [f, setF] = useState<ItemFormulario>(() => doItem(inicial));
+  const [f, setF] = useState<ItemFormulario>(() => doItem(inicial, inicioPadrao));
   const [erros, setErros] = useState<string[]>([]);
   const [salvando, setSalvando] = useState(false);
   const mudar: Mudar = (mudanca) => setF((antes) => ({ ...antes, ...mudanca }));

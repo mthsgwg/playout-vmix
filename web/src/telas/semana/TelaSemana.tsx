@@ -397,6 +397,8 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
               : `Editar "${editando.item.nome}" em ${dataBr(data)}`
           }
           inicial={editando.item}
+          // O primeiro item da grade precisa de horário fixo: o novo numa grade vazia já vem com ele.
+          inicioPadrao={grade.itens.length === 0 ? 'fixo' : 'emSeguida'}
           data={data}
           onSalvar={(item) => salvarDoDialogo(editando.item, item)}
           onFechar={() => setEditando(null)}

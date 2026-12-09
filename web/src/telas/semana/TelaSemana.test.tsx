@@ -831,6 +831,22 @@ describe('Tela Fim de semana — os itens', () => {
     expect(await within(await achar('Extra')).findByText('incluído só nesta data')).toBeInTheDocument();
   });
 
+  it('+ Incluir item numa grade sem itens: o primeiro já vem com horário fixo', async () => {
+    const { user, chamadas } = abrir({ grades: [naoArmada(SABADO, [])] });
+    await screen.findByText('Grade vazia.');
+    await user.click(screen.getByRole('button', { name: '+ Incluir item nesta data' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Incluir item em 12/12/2026' });
+    expect(within(dialogo).getByLabelText('Horário fixo')).toBeChecked();
+    await user.type(within(dialogo).getByLabelText('Nome'), 'Abertura');
+    await user.type(within(dialogo).getByLabelText('Horário de início'), '06:00');
+    await user.type(within(dialogo).getByLabelText('Vídeo'), 'D:\\P\\Abertura');
+    await user.click(within(dialogo).getByRole('button', { name: 'Salvar' }));
+
+    await waitFor(() => expect(chamadas(`PUT /grades/${SABADO}`)).toHaveLength(1));
+    const { itens } = chamadas(`PUT /grades/${SABADO}`)[0].corpo as CorpoDoPut;
+    expect(itens).toEqual([expect.objectContaining({ nome: 'Abertura', inicio: { tipo: 'fixo', horario: '06:00:00' } })]);
+  });
+
   it('editar: o diálogo da data troca o item e a lista marca "alterado só nesta data"', async () => {
     const { user, chamadas } = abrir({ grades: [armada(SABADO)] });
     await user.click(within(await achar('Missa')).getByRole('button', { name: 'Editar' }));

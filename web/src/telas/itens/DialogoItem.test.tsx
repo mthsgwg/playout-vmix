@@ -55,10 +55,12 @@ const LIVE: ItemModelo = {
 
 function abrir({
   inicial = null,
+  inicioPadrao,
   rotas = {},
   onSalvar = vi.fn(async (_item: ItemModelo) => {}),
 }: {
   inicial?: ItemModelo | null;
+  inicioPadrao?: 'fixo' | 'emSeguida';
   rotas?: Record<string, RotaFalsa>;
   onSalvar?: (item: ItemModelo) => Promise<void>;
 } = {}) {
@@ -71,7 +73,14 @@ function abrir({
   const onFechar = vi.fn();
   const user = userEvent.setup();
   renderizar(
-    <DialogoItem titulo={inicial === null ? 'Novo item' : 'Editar item'} inicial={inicial} data={DATA} onSalvar={onSalvar} onFechar={onFechar} />,
+    <DialogoItem
+      titulo={inicial === null ? 'Novo item' : 'Editar item'}
+      inicial={inicial}
+      inicioPadrao={inicioPadrao}
+      data={DATA}
+      onSalvar={onSalvar}
+      onFechar={onFechar}
+    />,
   );
   const pedidos = (url: string) => falsa.chamadas.filter((c) => c.url === url);
   return { falsa, user, onSalvar, onFechar, pedidos };
@@ -120,6 +129,21 @@ describe('DialogoItem', () => {
       gcs: [],
     });
     await waitFor(() => expect(onFechar).toHaveBeenCalledTimes(1));
+  });
+
+  it('item novo com início padrão "fixo" (o primeiro do dia): já vem com o horário fixo para preencher', async () => {
+    const { user, onSalvar } = abrir({ inicioPadrao: 'fixo' });
+    expect(screen.getByLabelText('Horário fixo')).toBeChecked();
+    await user.type(screen.getByLabelText('Nome'), 'Abertura');
+    await user.type(screen.getByLabelText('Horário de início'), '06:00');
+    await user.type(screen.getByLabelText('Vídeo'), 'D:\\P\\Abertura');
+    await salvar(user);
+    expect(onSalvar).toHaveBeenCalledWith(expect.objectContaining({ inicio: { tipo: 'fixo', horario: '06:00:00' } }));
+  });
+
+  it('o início padrão não muda o item que se edita', () => {
+    abrir({ inicial: { ...GRAVADO, inicio: { tipo: 'emSeguida' } }, inicioPadrao: 'fixo' });
+    expect(screen.getByLabelText('Em seguida')).toBeChecked();
   });
 
   it('editar e salvar sem mudar nada devolve o mesmo item', async () => {

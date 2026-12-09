@@ -43,7 +43,8 @@ type Editando = { item: ItemModelo | null };
 /**
  * O modelo do dia escolhido: a lista, as gravações soltas e o diálogo. Cada ação manda o dia inteiro na hora
  * (`PUT /modelos/:dia` com a versão lida); a lista na tela é sempre a do servidor: a que ele devolveu ao salvar, ou a de
- * antes se ele recusou. 409 (outra pessoa salvou no meio): a mensagem e a tela relê o modelo.
+ * antes se ele recusou. 409 (outra pessoa salvou no meio): a mensagem e a tela relê o modelo (ocupada até ele chegar).
+ * A lista e as gravações soltas são uma por dia (`key`): o que está a meio caminho não passa para outro dia.
  */
 function Modelos({ modelos }: { modelos: readonly ModeloDoDia[] }) {
   const queryClient = useQueryClient();
@@ -57,17 +58,26 @@ function Modelos({ modelos }: { modelos: readonly ModeloDoDia[] }) {
 
   const salvar = useMutation({
     mutationFn: ({ dia: qual, ...corpo }: Salvar) => enviar<ModeloDoDia>('put', `/modelos/${qual}`, corpo),
-    onSuccess: (salvo) => {
+    onMutate: async ({ dia: qual }) => {
+      // Uma leitura que saiu antes desta mudança não pode pôr a versão velha de volta depois dela.
+      await queryClient.cancelQueries({ queryKey: chaves.modelo(qual), exact: true });
+    },
+    onSuccess: async (salvo) => {
+      // E nem uma que saiu durante ela.
+      await queryClient.cancelQueries({ queryKey: chaves.modelo(salvo.diaSemana), exact: true });
       queryClient.setQueryData(chaves.modelo(salvo.diaSemana), salvo);
       queryClient.setQueryData<ModeloDoDia[]>(chaves.modelos, (lista) =>
         lista?.map((m) => (m.diaSemana === salvo.diaSemana ? salvo : m)),
       );
     },
-    onError: (erro, { dia: qual }) => {
+    onError: async (erro, { dia: qual }) => {
       if (statusDoErro(erro) !== 409) return;
-      // Relê os dias e o modelo; o plano vem com a versão nova (o da versão velha não é pedido de novo).
-      void queryClient.invalidateQueries({ queryKey: chaves.modelos, exact: true });
-      void queryClient.invalidateQueries({ queryKey: chaves.modelo(qual), exact: true });
+      // Relê os dias e o modelo; o plano vem com a versão nova (o da versão velha não é pedido de novo). Até o modelo
+      // novo chegar, a mudança continua "a caminho" e a tela fica ocupada: nada sai com a versão velha.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: chaves.modelos, exact: true }),
+        queryClient.invalidateQueries({ queryKey: chaves.modelo(qual), exact: true }),
+      ]);
     },
   });
 
@@ -168,6 +178,8 @@ function Modelos({ modelos }: { modelos: readonly ModeloDoDia[] }) {
           )
         ) : (
           <ListaDeItens
+            // Uma por dia: a pergunta de tirar aberta não passa para outro dia.
+            key={dia}
             itens={itens}
             plano={plano.data}
             modo="modelo"
@@ -186,6 +198,8 @@ function Modelos({ modelos }: { modelos: readonly ModeloDoDia[] }) {
       {/* Sem itens o dia não tem modelo, e a API não guarda gravações soltas sem ele. */}
       {modelo !== undefined && itens.length > 0 && (
         <GravacoesSoltas
+          // Uma por dia: a gravação ainda sem horário não passa para outro dia.
+          key={dia}
           gravacoes={modelo.gravacoes}
           conflitos={plano.data?.conflitos.filter((c) => c.itemId === null).map((c) => c.texto)}
           ocupado={ocupado}
@@ -201,6 +215,8 @@ function Modelos({ modelos }: { modelos: readonly ModeloDoDia[] }) {
               : `Editar "${editando.item.nome}" (modelo de ${nome})`
           }
           inicial={editando.item}
+          // O primeiro item do dia precisa de horário fixo: o novo num dia vazio já vem com ele.
+          inicioPadrao={itens.length === 0 ? 'fixo' : 'emSeguida'}
           data={proximaDataDoDia(dia)}
           onSalvar={(item) => salvarDoDialogo(editando.item, item)}
           onFechar={() => setEditando(null)}

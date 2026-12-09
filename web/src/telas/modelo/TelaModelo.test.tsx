@@ -2,10 +2,11 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster, toast } from 'sonner';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { chaves } from '@/api/consultas';
 import type { GcPadrao, GravacaoModelo, ItemModelo, ModeloDoDia, PlanoPrevisto, PreviaDeOrigem } from '@/api/tipos';
 import { instante } from '@/lib/tempo';
 import { RotasDoApp } from '@/rotas';
-import { falhaDaApi, instalarApiFalsa, type RotaFalsa } from '@/testes/api-falsa';
+import { falhaDaApi, instalarApiFalsa, type PedidoFalso, type RotaFalsa } from '@/testes/api-falsa';
 import { renderizar } from '@/testes/renderizar';
 import { TelaModelo } from './TelaModelo';
 
@@ -143,7 +144,7 @@ function abrir({
     ...rotas,
   });
   const user = userEvent.setup();
-  renderizar(
+  const { queryClient } = renderizar(
     <>
       <TelaModelo />
       <Toaster />
@@ -152,7 +153,20 @@ function abrir({
   );
   const chamadas = (rota: string) => falsa.chamadas.filter((c) => `${c.metodo} ${c.url}` === rota);
   const ultimaChamada = (rota: string) => chamadas(rota).at(-1);
-  return { user, servidor, falsa, chamadas, ultimaChamada };
+  return { user, servidor, falsa, chamadas, ultimaChamada, queryClient };
+}
+
+/** Um pedido que só responde quando o teste solta. */
+function segurar(rota: RotaFalsa) {
+  let soltar!: () => void;
+  const solto = new Promise<void>((resolve) => {
+    soltar = resolve;
+  });
+  const segurada = async (pedido: PedidoFalso) => {
+    await solto;
+    return rota(pedido);
+  };
+  return { segurada, soltar };
 }
 
 const linha = (nome: string) => screen.getByRole('listitem', { name: nome });
@@ -350,6 +364,58 @@ describe('Tela Grade modelo — cada ação salva o dia inteiro na hora', () => 
     expect(chamadas('PUT /modelos/6')[1].corpo).toEqual({ itens: [MISSA, JORNAL, NOVELA], gravacoes: [], versao: 80 });
   });
 
+  it('409: a tela fica ocupada até o modelo novo chegar', async () => {
+    const leitura = segurar(() => doSabado([MISSA, NOVELA, JORNAL], { versao: 80 }));
+    let releu = false;
+    const { user, chamadas } = abrir({
+      rotas: {
+        'PUT /modelos/6': () => {
+          releu = true;
+          throw falhaDaApi(409, [outraPessoa(6)]);
+        },
+        // A primeira leitura responde na hora; a de depois do 409 espera o teste.
+        'GET /modelos/6': (pedido) => (releu ? leitura.segurada(pedido) : doSabado([MISSA, NOVELA])),
+      },
+    });
+    await user.click(within(await achar('Novela')).getByRole('button', { name: 'Subir' }));
+    // O 409 já chegou e a tela já pediu o modelo de novo...
+    await waitFor(() => expect(chamadas('GET /modelos/6')).toHaveLength(2));
+    // ...mas, enquanto o modelo novo não chega, nada de mandar outra mudança com a versão velha.
+    expect(within(linha('Missa')).getByRole('button', { name: 'Descer' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '+ Item' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '+ Gravação' })).toBeDisabled();
+    leitura.soltar();
+    expect(await screen.findByText(outraPessoa(6))).toBeInTheDocument();
+    expect(await achar('Jornal')).toBeInTheDocument();
+    expect(within(linha('Missa')).getByRole('button', { name: 'Descer' })).toBeEnabled();
+  });
+
+  it('uma leitura do modelo que saiu antes de salvar e chega depois não põe a versão velha de volta', async () => {
+    let segurando = false;
+    const antiga = segurar(() => doSabado([MISSA, NOVELA])); // a versão 77, de antes de salvar
+    let servidor!: ReturnType<typeof abrir>['servidor'];
+    const aberta = abrir({
+      rotas: { 'GET /modelos/6': (pedido) => (segurando ? antiga.segurada(pedido) : servidor.modelos[6]) },
+    });
+    servidor = aberta.servidor;
+    const { user, chamadas, queryClient } = aberta;
+    await achar('Novela');
+
+    // A leitura sai (outra aba, a janela que volta ao foco...) e fica no caminho.
+    segurando = true;
+    void queryClient.refetchQueries({ queryKey: chaves.modelo(6), exact: true });
+    await waitFor(() => expect(chamadas('GET /modelos/6')).toHaveLength(2));
+    await user.click(within(linha('Novela')).getByRole('button', { name: 'Subir' }));
+    await waitFor(() => expect(nomesNaLista()).toEqual(['Novela', 'Missa']));
+
+    antiga.soltar(); // ela chega agora, com a versão de antes
+    await new Promise((esperar) => setTimeout(esperar, 50));
+    expect(nomesNaLista()).toEqual(['Novela', 'Missa']);
+    await user.click(within(linha('Novela')).getByRole('button', { name: 'Descer' }));
+    await waitFor(() => expect(chamadas('PUT /modelos/6')).toHaveLength(2));
+    expect((chamadas('PUT /modelos/6')[1].corpo as CorpoDoPut).versao).toBe(1000);
+  });
+
   it('tirar pede confirmação e salva o dia sem o item', async () => {
     const { user, chamadas } = abrir();
     await user.click(within(await achar('Missa')).getByRole('button', { name: 'Tirar' }));
@@ -466,6 +532,30 @@ describe('Tela Grade modelo — o diálogo do item', () => {
     expect(await achar('Extra')).toBeInTheDocument();
   });
 
+  it('+ Item num dia sem itens: o primeiro item já vem com horário fixo (o primeiro do dia precisa de um)', async () => {
+    const { user, chamadas } = abrir({ modelos: {} });
+    await screen.findByText('Sem itens: neste dia o playout não age.');
+    await user.click(screen.getByRole('button', { name: '+ Item' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Novo item no modelo de sábado' });
+    expect(within(dialogo).getByLabelText('Horário fixo')).toBeChecked();
+    await user.type(within(dialogo).getByLabelText('Nome'), 'Abertura');
+    await user.type(within(dialogo).getByLabelText('Horário de início'), '06:00');
+    await user.type(within(dialogo).getByLabelText('Vídeo'), 'D:\\P\\Abertura');
+    await user.click(within(dialogo).getByRole('button', { name: 'Salvar' }));
+
+    await waitFor(() => expect(chamadas('PUT /modelos/6')).toHaveLength(1));
+    const { itens, versao } = chamadas('PUT /modelos/6')[0].corpo as CorpoDoPut;
+    expect(versao).toBeNull();
+    expect(itens).toEqual([
+      expect.objectContaining({
+        nome: 'Abertura',
+        inicio: { tipo: 'fixo', horario: '06:00:00' },
+        origem: { tipo: 'pasta', caminho: 'D:\\P\\Abertura' },
+      }),
+    ]);
+    expect(await achar('Abertura')).toBeInTheDocument();
+  });
+
   it('a prévia do diálogo é a da próxima data do dia', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(instante('2026-12-10', '12:00:00')); // quinta: o próximo sábado é 12/12
@@ -495,6 +585,23 @@ describe('Tela Grade modelo — gravações soltas', () => {
     await user.click(screen.getByRole('button', { name: 'Tirar a gravação' }));
     await waitFor(() => expect(chamadas('PUT /modelos/6')).toHaveLength(2));
     expect(chamadas('PUT /modelos/6')[1].corpo).toEqual({ itens: [MISSA, NOVELA], gravacoes: [], versao: 1000 });
+  });
+
+  it('a gravação ainda sem horário fica no dia dela: trocar de dia não a leva junto', async () => {
+    const { user, chamadas } = abrir({ modelos: { 2: { ...semModelo(2), itens: [JORNAL], versao: 5 }, 6: doSabado([MISSA]) } });
+    // A terça já foi aberta: o modelo dela está no cache e aparece na hora, sem "Lendo…" no meio.
+    await achar('Missa');
+    await user.click(botaoDoDia('Ter (1)'));
+    await achar('Jornal');
+    await user.click(botaoDoDia('Sáb (1)'));
+    await achar('Missa');
+    await user.click(screen.getByRole('button', { name: '+ Gravação' }));
+    await user.type(screen.getByLabelText('Horário da gravação'), '06:0');
+    await user.click(botaoDoDia('Ter (1)'));
+    await achar('Jornal');
+    expect(screen.queryByLabelText('Horário da gravação')).toBeNull();
+    expect(chamadas('PUT /modelos/6')).toHaveLength(0);
+    expect(chamadas('PUT /modelos/2')).toHaveLength(0);
   });
 
   it('o conflito de gravação do plano (sem item) aparece nas gravações soltas', async () => {

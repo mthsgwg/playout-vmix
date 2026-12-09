@@ -49,6 +49,22 @@ describe('doItem e paraItem', () => {
     expect(paraItem(doItem(item))).toEqual(item);
   });
 
+  it('item novo com início padrão "fixo" (o primeiro do dia): horário fixo, ainda sem horário; o item que existe não muda', () => {
+    expect(doItem(null, 'fixo')).toEqual({ ...doItem(null), inicio: 'fixo', horario: '' });
+    expect(doItem(null, 'emSeguida').inicio).toBe('emSeguida');
+    const emSeguida: ItemModelo = {
+      id: 'n',
+      nome: 'Novela',
+      tipo: 'gravado',
+      inicio: { tipo: 'emSeguida' },
+      transicao: { tipo: 'corte' },
+      gravar: false,
+      origem: { tipo: 'arquivo', caminho: 'D:\\P\\novela.mp4' },
+      gcs: [],
+    };
+    expect(doItem(emSeguida, 'fixo').inicio).toBe('emSeguida');
+  });
+
   it('item novo: gravado, em seguida, corte, pasta vazia, sem GC', () => {
     expect(doItem(null)).toEqual({
       id: null,
