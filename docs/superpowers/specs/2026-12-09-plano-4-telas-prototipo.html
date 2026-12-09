@@ -1,0 +1,1234 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NTV Playout — protótipo das telas</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        colors: {
+          border: 'hsl(var(--border))',
+          background: 'hsl(var(--background))',
+          foreground: 'hsl(var(--foreground))',
+          primary: { DEFAULT: 'hsl(var(--primary))', foreground: 'hsl(var(--primary-foreground))' },
+          muted: { DEFAULT: 'hsl(var(--muted))', foreground: 'hsl(var(--muted-foreground))' },
+          accent: { DEFAULT: 'hsl(var(--accent))', foreground: 'hsl(var(--accent-foreground))' },
+          destructive: { DEFAULT: 'hsl(var(--destructive))', foreground: 'hsl(var(--destructive-foreground))' },
+          card: { DEFAULT: 'hsl(var(--card))', foreground: 'hsl(var(--card-foreground))' },
+          onair: 'hsl(var(--onair))',
+        },
+      },
+    },
+  };
+</script>
+<style>
+  :root {
+    --background: 0 0% 100%; --foreground: 222 47% 11%; --card: 0 0% 100%; --card-foreground: 222 47% 11%;
+    --primary: 214 100% 31%; --primary-foreground: 0 0% 100%; --muted: 210 20% 96%; --muted-foreground: 215 16% 47%;
+    --accent: 36 100% 50%; --accent-foreground: 0 0% 100%; --destructive: 0 84% 60%; --destructive-foreground: 0 0% 100%;
+    --border: 214 32% 91%; --onair: 0 84% 55%;
+  }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+  .tabular { font-variant-numeric: tabular-nums; }
+</style>
+<script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+</head>
+<body class="bg-background text-foreground antialiased">
+<div id="raiz"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect } = React;
+
+/* ======================= utilidades ======================= */
+const p2 = (n) => String(n).padStart(2, '0');
+const hms = (s) => { s = Math.max(0, Math.floor(s)); return `${p2(Math.floor(s / 3600))}:${p2(Math.floor((s % 3600) / 60))}:${p2(s % 60)}`; };
+const hm = (s) => hms(s).slice(0, 5);
+const lerHorario = (t) => {
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(String(t ?? '').trim());
+  if (!m) return null;
+  const h = +m[1], mi = +m[2], se = +(m[3] ?? 0);
+  if (h > 23 || mi > 59 || se > 59) return null;
+  return h * 3600 + mi * 60 + se;
+};
+const duracaoTexto = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}h${p2(Math.floor((s % 3600) / 60))}` : s >= 60 ? `${Math.round(s / 60)} min` : `${s} s`);
+const restante = (s) => (s >= 3600 ? hms(s) : `${p2(Math.floor(s / 60))}:${p2(Math.floor(s % 60))}`);
+const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const diaDaSemana = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+const dataBr = (d) => d.split('-').reverse().join('/');
+const dataCurta = (d) => dataBr(d).slice(0, 5);
+const somarDias = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+const novoId = () => Math.random().toString(36).slice(2, 9);
+const nomeDoCaminho = (c) => c.slice(c.lastIndexOf('\\') + 1);
+const pastaDoCaminho = (c) => c.slice(0, c.lastIndexOf('\\'));
+const quando = (iso) => `${dataBr(iso.slice(0, 10)).slice(0, 5)} ${iso.slice(11, 16)}`;
+const clonar = (x) => structuredClone(x);
+
+/* ======================= dados de mentira ======================= */
+const RAIZES = ['D:\\Programas', 'E:\\Institucionais'];
+const VMIX_INPUTS = [
+  { numero: 1, titulo: 'Rede Minas', tipo: 'Capture' },
+  { numero: 2, titulo: 'Contingência', tipo: 'VideoList' },
+  { numero: 3, titulo: 'Tela de segurança', tipo: 'Image' },
+  { numero: 4, titulo: 'SRT-1', tipo: 'SRT' },
+  { numero: 5, titulo: 'SRT-2', tipo: 'SRT' },
+  { numero: 6, titulo: 'Stinger 1', tipo: 'Stinger' },
+];
+const GCS = [
+  { id: 'gc-prog-a', nome: 'Programa A', ativo: true },
+  { id: 'gc-prog-c', nome: 'Programa C', ativo: true },
+  { id: 'gc-apresentador', nome: 'Apresentador', ativo: true },
+  { id: 'gc-a-seguir-d', nome: 'A seguir: Programa D', ativo: true },
+  { id: 'gc-missa', nome: 'Missa ao vivo', ativo: true },
+  { id: 'gc-campanha', nome: 'Campanha 2025', ativo: false },
+];
+const nomeDoGc = (id) => GCS.find((g) => g.id === id)?.nome ?? id;
+
+function arquivosIniciais() {
+  return {
+    'D:\\Programas': { pastas: ['Missa', 'Programa A', 'Programa B', 'Programa C', 'Programa D', 'Reprise A', 'Reprise B'], arquivos: [] },
+    'D:\\Programas\\Programa A': { pastas: [], arquivos: [
+      { nome: 'programa-a-ep-118.mp4', modificado: '2026-12-08T21:10', duracao: 58 * 60 + 12 },
+      { nome: 'programa-a-ep-117.mp4', modificado: '2026-12-01T20:55', duracao: 57 * 60 + 40 },
+    ] },
+    'D:\\Programas\\Programa B': { pastas: ['Especiais'], arquivos: [
+      { nome: 'programa-b-1212.mp4', modificado: '2026-12-09T10:02', duracao: 45 * 60 + 30 },
+      { nome: 'programa-b-0512.mp4', modificado: '2026-12-02T09:48', duracao: 44 * 60 + 10 },
+    ] },
+    'D:\\Programas\\Programa B\\Especiais': { pastas: [], arquivos: [
+      { nome: 'especial-natal-2025.mp4', modificado: '2025-12-20T15:00', duracao: 62 * 60 },
+    ] },
+    'D:\\Programas\\Programa C': { pastas: [], arquivos: [
+      { nome: 'programa-c-ep-40.mp4', modificado: '2026-11-20T18:30', duracao: 52 * 60 },
+    ] },
+    'D:\\Programas\\Programa D': { pastas: [], arquivos: [
+      { nome: 'programa-d-1312.mp4', modificado: '2026-12-08T16:00', duracao: 48 * 60 },
+    ] },
+    'D:\\Programas\\Reprise A': { pastas: [], arquivos: [{ nome: 'reprise-a-0412.mp4', modificado: '2026-12-04T12:00', duracao: 55 * 60 }] },
+    'D:\\Programas\\Reprise B': { pastas: [], arquivos: [{ nome: 'reprise-b-0312.mp4', modificado: '2026-12-03T12:00', duracao: 50 * 60 }] },
+    'D:\\Programas\\Missa': { pastas: [], arquivos: [] },
+    'E:\\Institucionais': { pastas: [], arquivos: [
+      { nome: 'institucional.mp4', modificado: '2026-06-02T11:00', duracao: 60 },
+      { nome: 'vinheta-natal.mp4', modificado: '2026-11-28T09:00', duracao: 30 },
+    ] },
+  };
+}
+
+const item = (x) => ({ id: novoId(), transicao: { tipo: 'corte' }, gravar: false, gcs: [], ...x });
+const pasta = (nome) => ({ tipo: 'pasta', caminho: `D:\\Programas\\${nome}` });
+function modelosIniciais() {
+  return {
+    6: { itens: [
+      item({ nome: 'Programa A', tipo: 'gravado', inicio: { tipo: 'fixo', horario: '06:00:00' }, origem: pasta('Programa A'),
+        gcs: [{ id: novoId(), gcPadraoId: 'gc-prog-a', referencia: 'inicio', deslocamento: '00:00:05', duracao: 8 }] }),
+      item({ nome: 'Programa B', tipo: 'gravado', inicio: { tipo: 'emSeguida' }, origem: pasta('Programa B'), transicao: { tipo: 'fade', duracao: 1 } }),
+      item({ nome: 'Institucional', tipo: 'gravado', inicio: { tipo: 'fixo', horario: '08:00:00' }, origem: { tipo: 'arquivo', caminho: 'E:\\Institucionais\\institucional.mp4' } }),
+      item({ nome: 'Programa C', tipo: 'gravado', inicio: { tipo: 'emSeguida' }, origem: pasta('Programa C') }),
+      item({ nome: 'Missa', tipo: 'gravado', inicio: { tipo: 'fixo', horario: '10:00:00' }, origem: pasta('Missa'), gravar: true }),
+      item({ nome: 'Reprise A', tipo: 'gravado', inicio: { tipo: 'emSeguida' }, origem: pasta('Reprise A'), transicao: { tipo: 'fade', duracao: 1 } }),
+    ], gravacoes: [] },
+    0: { itens: [
+      item({ nome: 'Live SRT-1', tipo: 'live', inicio: { tipo: 'fixo', horario: '10:00:00' }, input: 'SRT-1', limite: '11:00:00', reserva: pasta('Reprise A'), gravar: true }),
+      item({ nome: 'Live SRT-2', tipo: 'live', inicio: { tipo: 'fixo', horario: '11:00:00' }, input: 'SRT-2', limite: '12:00:00', reserva: pasta('Reprise B') }),
+      item({ nome: 'Programa C', tipo: 'gravado', inicio: { tipo: 'fixo', horario: '12:00:00' }, origem: pasta('Programa C'), gcs: [
+        { id: novoId(), gcPadraoId: 'gc-prog-c', referencia: 'inicio', deslocamento: '00:00:05', duracao: 8 },
+        { id: novoId(), gcPadraoId: 'gc-apresentador', referencia: 'inicio', deslocamento: '00:05:30', duracao: 10 },
+        { id: novoId(), gcPadraoId: 'gc-a-seguir-d', referencia: 'fim', deslocamento: '00:02:00', duracao: 10 },
+      ] }),
+      item({ nome: 'Programa D', tipo: 'gravado', inicio: { tipo: 'emSeguida' }, origem: pasta('Programa D'), transicao: { tipo: 'fade', duracao: 1 } }),
+      item({ nome: 'Programa A', tipo: 'gravado', inicio: { tipo: 'fixo', horario: '13:30:00' }, origem: pasta('Programa A') }),
+    ], gravacoes: [] },
+  };
+}
+
+const REGISTROS = {
+  '2026-12-06': {
+    itens: [
+      ['Programa A', 'gravado', '06:00:00', '06:58:12', '06:00:00', '06:58:12', 'ok'],
+      ['Programa B', 'gravado', '06:58:12', '07:43:42', '06:58:12', '07:43:41', 'ok'],
+      ['Institucional', 'gravado', '08:00:00', '08:01:00', '08:00:01', '08:01:00', 'ok'],
+      ['Programa C', 'gravado', '08:01:00', '08:53:00', '08:01:00', '08:53:00', 'ok'],
+      ['Missa', 'gravado', '10:00:00', '10:00:00', '—', '—', 'pulado: pasta sem vídeos'],
+      ['Reprise A', 'gravado', '10:00:00', '10:55:00', '10:00:02', '10:55:01', 'ok'],
+    ],
+    gcs: [['Programa A', 'Programa A', '06:00:05', '06:00:05', '06:00:13', 'ok']],
+    eventos: [
+      ['05:50:00', 'preparo', 'Inputs fixos ok, saída externa ligada, Programa A carregado'],
+      ['10:00:00', 'aviso', 'Missa: pasta sem vídeos → item pulado, Reprise A no ar'],
+      ['10:55:01', 'fim', 'Grade encerrada → Rede Minas no ar'],
+    ],
+  },
+  '2026-12-07': {
+    itens: [
+      ['Live SRT-1', 'live', '10:00:00', '11:00:00', '10:00:03', '10:48:12', 'encerrada antes do limite'],
+      ['Live SRT-2', 'live', '11:00:00', '12:00:00', '11:00:00', '12:00:00', 'ok (limite)'],
+      ['Programa C', 'gravado', '12:00:00', '12:52:00', '12:00:00', '12:52:00', 'ok'],
+      ['Programa D', 'gravado', '12:52:00', '13:40:00', '12:52:00', '13:30:00', 'cortado pelo fixo'],
+      ['Programa A', 'gravado', '13:30:00', '14:28:12', '13:30:00', '14:28:12', 'ok'],
+    ],
+    gcs: [
+      ['Programa C', 'Programa C', '12:00:05', '12:00:05', '12:00:13', 'ok'],
+      ['Programa C', 'Apresentador', '12:05:30', '12:05:30', '12:05:40', 'ok'],
+      ['Programa C', 'A seguir: Programa D', '12:50:00', '—', '—', 'falhou (NTV-GC sem resposta)'],
+    ],
+    eventos: [
+      ['09:50:00', 'preparo', 'Inputs fixos ok, saída externa ligada'],
+      ['10:48:12', 'aviso', 'Live SRT-1 caiu e não voltou → contingência no ar até 11:00 (Live SRT-2)'],
+      ['12:50:00', 'aviso', 'NTV-GC sem resposta → GC "A seguir: Programa D" pulado'],
+      ['13:30:00', 'aviso', 'Programa D cortado pelo fixo das 13:30 (faltavam 10 min)'],
+      ['14:28:12', 'fim', 'Grade encerrada → Rede Minas no ar'],
+    ],
+  },
+};
+
+/* ======================= regras (simplificadas) ======================= */
+function antigo(arquivo, data) {
+  return (new Date(data + 'T00:00:00') - new Date(arquivo.modificado)) / 86400000 > 7;
+}
+function maisRecente(arquivos) {
+  return [...arquivos].sort((a, b) => b.modificado.localeCompare(a.modificado))[0];
+}
+/** O arquivo que a origem daria hoje (a prévia). */
+function resolver(origem, fs, data) {
+  if (!origem || !origem.caminho.trim()) return { erro: 'sem caminho' };
+  if (origem.tipo === 'pasta') {
+    const p = fs[origem.caminho];
+    if (!p) return { erro: 'pasta não encontrada' };
+    if (p.arquivos.length === 0) return { erro: 'pasta sem vídeos' };
+    const a = maisRecente(p.arquivos);
+    return { arquivo: { ...a, caminho: `${origem.caminho}\\${a.nome}` }, antigo: antigo(a, data) };
+  }
+  const a = fs[pastaDoCaminho(origem.caminho)]?.arquivos.find((f) => f.nome === nomeDoCaminho(origem.caminho));
+  if (!a) return { erro: 'arquivo não encontrado' };
+  return { arquivo: { ...a, caminho: origem.caminho }, antigo: false };
+}
+/** A linha do tempo de um dia: itens com início e fim previstos, contingência entre eles, conflitos. */
+function montarLinha(itens, fs, data) {
+  const linhas = [];
+  let fimAnterior = null;
+  itens.forEach((it, i) => {
+    let res = null, reserva = null;
+    if (it.tipo === 'gravado') {
+      res = it.congelado ? { arquivo: it.congelado.arquivo, antigo: antigo(it.congelado.arquivo, data), congelado: true } : resolver(it.origem, fs, data);
+    } else {
+      if (it.reserva) reserva = it.congelado ? (it.congelado.reserva ? { arquivo: it.congelado.reserva, antigo: antigo(it.congelado.reserva, data), congelado: true } : { erro: 'sem arquivo' }) : resolver(it.reserva, fs, data);
+    }
+    const ini = it.inicio.tipo === 'fixo' ? lerHorario(it.inicio.horario) : fimAnterior;
+    const proximoFixo = itens.slice(i + 1).map((x) => (x.inicio.tipo === 'fixo' ? lerHorario(x.inicio.horario) : null)).find((s) => s != null) ?? null;
+    let fim = null, conflito = null;
+    if (ini != null) {
+      fim = it.tipo === 'gravado' ? ini + (res.arquivo ? res.arquivo.duracao : 0) : lerHorario(it.limite) ?? ini;
+      if (proximoFixo != null && fim > proximoFixo) {
+        conflito = it.tipo === 'gravado'
+          ? `passa das ${hm(proximoFixo)} em ${Math.ceil((fim - proximoFixo) / 60)} min (será cortado)`
+          : `limite ${hm(lerHorario(it.limite))} passa do próximo fixo (${hm(proximoFixo)})`;
+        fim = proximoFixo;
+      }
+    }
+    const inputExiste = it.tipo !== 'live' || VMIX_INPUTS.some((x) => x.titulo === it.input);
+    linhas.push({ tipo: 'item', item: it, ini, fim, res, reserva, conflito, inputExiste });
+    fimAnterior = fim;
+    const proximo = itens[i + 1];
+    if (proximo && proximo.inicio.tipo === 'fixo' && fim != null && fim < lerHorario(proximo.inicio.horario)) {
+      linhas.push({ tipo: 'contingencia', ini: fim, fim: lerHorario(proximo.inicio.horario) });
+    }
+  });
+  return linhas;
+}
+function problemasDaLinha(linhas) {
+  const problemas = [];
+  for (const l of linhas) {
+    if (l.tipo !== 'item') continue;
+    const n = l.item.nome;
+    if (l.res?.erro) problemas.push(`${n}: ${l.res.erro} (${l.item.origem.caminho})`);
+    if (!l.inputExiste) problemas.push(`${n}: o input "${l.item.input}" não existe no vMix`);
+    if (l.reserva?.erro) problemas.push(`${n}: reserva com ${l.reserva.erro} (${l.item.reserva.caminho})`);
+  }
+  return problemas;
+}
+function avisosDaLinha(linhas) {
+  const avisos = [];
+  for (const l of linhas) {
+    if (l.tipo !== 'item') continue;
+    if (l.conflito) avisos.push(`${l.item.nome} ${l.conflito}`);
+    if (l.res?.antigo) avisos.push(`${l.item.nome}: episódio de ${quando(l.res.arquivo.modificado)} tem mais de 7 dias, pode ser repetido`);
+    if (l.reserva?.antigo) avisos.push(`${l.item.nome}: reserva de ${quando(l.reserva.arquivo.modificado)} tem mais de 7 dias`);
+  }
+  return avisos;
+}
+function validarItem(it) {
+  if (!it.nome.trim()) return 'Dê um nome ao item.';
+  if (it.inicio.tipo === 'fixo' && lerHorario(it.inicio.horario) == null) return 'Horário de início inválido (use HH:MM ou HH:MM:SS).';
+  if (it.tipo === 'gravado' && !it.origem.caminho.trim()) return it.origem.tipo === 'pasta' ? 'Escolha a pasta do programa.' : 'Escolha o arquivo.';
+  if (it.tipo === 'live') {
+    if (!it.input) return 'Escolha o input SRT.';
+    const limite = lerHorario(it.limite);
+    if (limite == null) return 'A live precisa de horário limite (HH:MM).';
+    if (it.inicio.tipo === 'fixo' && limite <= lerHorario(it.inicio.horario)) return 'O limite precisa ser depois do início.';
+    if (it.reserva && !it.reserva.caminho.trim()) return 'Escolha a reserva, ou marque "sem reserva".';
+  }
+  if (it.transicao.tipo === 'fade' && !(it.transicao.duracao > 0)) return 'Duração do fade inválida.';
+  for (const g of it.gcs) {
+    if (!g.gcPadraoId) return 'Escolha o GC.';
+    if (lerHorario(g.deslocamento) == null) return 'Deslocamento do GC inválido (HH:MM:SS).';
+    if (!(g.duracao > 0)) return 'Duração do GC inválida.';
+  }
+  return null;
+}
+function validarDia(itens) {
+  if (itens.length && itens[0].inicio.tipo !== 'fixo') return 'O primeiro item do dia precisa ter horário fixo.';
+  let ultimo = null;
+  for (const it of itens) {
+    if (it.inicio.tipo !== 'fixo') continue;
+    const s = lerHorario(it.inicio.horario);
+    if (ultimo && s <= ultimo.s) return `Horários fixos fora de ordem: ${it.nome} (${hm(s)}) vem depois de ${ultimo.nome} (${hm(ultimo.s)}).`;
+    ultimo = { s, nome: it.nome };
+  }
+  return null;
+}
+function gerarGrade(modelo, data) {
+  return { data, armada: false, armadaEm: null, itens: clonar(modelo.itens).map((it) => ({ ...it, congelado: null, excecao: null })), gravacoes: clonar(modelo.gravacoes), removidos: [] };
+}
+function congelar(grade, fs) {
+  for (const it of grade.itens) {
+    if (it.tipo === 'gravado') it.congelado = { arquivo: resolver(it.origem, fs, grade.data).arquivo };
+    else it.congelado = { reserva: it.reserva ? resolver(it.reserva, fs, grade.data).arquivo ?? null : null };
+  }
+}
+
+/* ======================= estado ======================= */
+const CHAVE = 'prototipo-playout-v1';
+function estadoInicial() {
+  const arquivos = arquivosIniciais();
+  const modelos = modelosIniciais();
+  const sabado = gerarGrade(modelos[6], '2026-12-12');
+  const domingo = gerarGrade(modelos[0], '2026-12-13');
+  congelar(domingo, arquivos);
+  domingo.armada = true;
+  domingo.armadaEm = '2026-12-09T11:20';
+  return {
+    arquivos, modelos,
+    grades: { '2026-12-12': sabado, '2026-12-13': domingo },
+    conferencias: {},
+    manual: null,
+    simulador: { data: '2026-12-09', segundos: 14 * 3600 + 30 * 60, velocidade: 1, sinais: { 'SRT-1': true, 'SRT-2': true }, servicos: { vmix: true, ntvgc: true, telegram: true } },
+  };
+}
+function carregar() {
+  let db = null;
+  try { const s = localStorage.getItem(CHAVE); if (s) db = JSON.parse(s); } catch (e) {}
+  db = db ?? estadoInicial();
+  // ?cenario=N abre direto num cenário do simulador (útil para guardar atalhos).
+  const n = new URLSearchParams(location.search).get('cenario');
+  if (n != null && CENARIOS[+n]) { db.simulador.data = CENARIOS[+n][1]; db.simulador.segundos = CENARIOS[+n][2]; db.manual = null; }
+  return db;
+}
+
+/* ======================= componentes base ======================= */
+function cn(...c) { return c.filter(Boolean).join(' '); }
+function Botao({ variante = 'primario', className, ...props }) {
+  const v = {
+    primario: 'bg-primary text-primary-foreground hover:opacity-90',
+    contorno: 'border border-border bg-white hover:bg-muted',
+    perigo: 'bg-destructive text-destructive-foreground hover:opacity-90',
+    fantasma: 'hover:bg-muted',
+  }[variante];
+  return <button {...props} className={cn('px-3 py-1.5 rounded text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed', v, className)} />;
+}
+function Selo({ cor = 'cinza', children, title }) {
+  const c = {
+    cinza: 'bg-muted text-muted-foreground', azul: 'bg-blue-100 text-blue-800', verde: 'bg-green-100 text-green-800',
+    ambar: 'bg-amber-100 text-amber-900', vermelho: 'bg-red-100 text-red-800', laranja: 'bg-orange-100 text-orange-900',
+  }[cor];
+  return <span title={title} className={cn('inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium', c)}>{children}</span>;
+}
+function Dialogo({ titulo, children, rodape, onFechar, largura = 'max-w-lg' }) {
+  return (
+    <div className="fixed inset-0 bg-black/40 flex items-start justify-center z-40 overflow-y-auto py-10" onMouseDown={(e) => e.target === e.currentTarget && onFechar?.()}>
+      <div className={cn('bg-white rounded-lg shadow-xl w-full', largura)}>
+        <div className="px-5 py-3 border-b border-border font-semibold">{titulo}</div>
+        <div className="p-5">{children}</div>
+        {rodape && <div className="px-5 py-3 border-t border-border flex justify-end gap-2">{rodape}</div>}
+      </div>
+    </div>
+  );
+}
+function Confirmar({ titulo, texto, botao = 'Confirmar', perigo, onSim, onNao }) {
+  return (
+    <Dialogo titulo={titulo} onFechar={onNao} rodape={<><Botao variante="contorno" onClick={onNao}>Cancelar</Botao><Botao variante={perigo ? 'perigo' : 'primario'} onClick={onSim}>{botao}</Botao></>}>
+      <div className="text-sm whitespace-pre-line">{texto}</div>
+    </Dialogo>
+  );
+}
+function Campo({ rotulo, children, dica }) {
+  return (
+    <label className="block text-sm">
+      <span className="block font-medium mb-1">{rotulo}</span>
+      {children}
+      {dica && <span className="block text-xs text-muted-foreground mt-1">{dica}</span>}
+    </label>
+  );
+}
+const classeEntrada = 'w-full border border-border rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300';
+function Cartao({ titulo, children, acoes, className }) {
+  return (
+    <div className={cn('border border-border rounded-lg bg-card', className)}>
+      {titulo && <div className="px-4 py-2.5 border-b border-border flex items-center gap-2"><div className="font-semibold">{titulo}</div><div className="ml-auto flex gap-2">{acoes}</div></div>}
+      <div className="p-4">{children}</div>
+    </div>
+  );
+}
+function Ponto({ ok }) { return <span className={cn('inline-block w-2 h-2 rounded-full', ok ? 'bg-green-500' : 'bg-red-500')} />; }
+
+/* ======================= escolher pasta / arquivo ======================= */
+function SeletorDeArquivo({ modo, inicial, arquivos, onEscolher, onFechar }) {
+  const inicio = (() => {
+    if (!inicial) return null;
+    if (modo === 'pasta' && arquivos[inicial]) return inicial;
+    const pai = pastaDoCaminho(inicial);
+    return arquivos[pai] ? pai : null;
+  })();
+  const [atual, setAtual] = useState(inicio);
+  const conteudo = atual ? arquivos[atual] : null;
+  const subir = () => setAtual(RAIZES.includes(atual) ? null : pastaDoCaminho(atual));
+  const recente = conteudo && conteudo.arquivos.length ? maisRecente(conteudo.arquivos) : null;
+  return (
+    <Dialogo largura="max-w-2xl" titulo={modo === 'pasta' ? 'Escolher a pasta do programa' : 'Escolher o arquivo'} onFechar={onFechar}
+      rodape={<>
+        <Botao variante="contorno" onClick={onFechar}>Cancelar</Botao>
+        {modo === 'pasta' && <Botao disabled={!atual} onClick={() => onEscolher(atual)}>Usar esta pasta</Botao>}
+      </>}>
+      <div className="text-xs text-muted-foreground mb-1">Pastas da máquina do vMix (só dentro das pastas liberadas na configuração)</div>
+      <div className="font-mono text-sm bg-muted rounded px-2 py-1.5 mb-3">{atual ?? 'Pastas liberadas'}</div>
+      <div className="border border-border rounded divide-y divide-border max-h-80 overflow-y-auto">
+        {atual && <button className="w-full text-left px-3 py-2 hover:bg-muted text-sm" onClick={subir}>↑ ..</button>}
+        {!atual && RAIZES.map((r) => <button key={r} className="w-full text-left px-3 py-2 hover:bg-muted text-sm" onClick={() => setAtual(r)}>📁 {r}</button>)}
+        {conteudo?.pastas.map((p) => <button key={p} className="w-full text-left px-3 py-2 hover:bg-muted text-sm" onClick={() => setAtual(`${atual}\\${p}`)}>📁 {p}</button>)}
+        {conteudo && [...conteudo.arquivos].sort((a, b) => b.modificado.localeCompare(a.modificado)).map((a) => (
+          <button key={a.nome} disabled={modo === 'pasta'} onClick={() => onEscolher(`${atual}\\${a.nome}`)}
+            className={cn('w-full text-left px-3 py-2 text-sm flex items-center gap-3', modo === 'arquivo' ? 'hover:bg-blue-50' : 'cursor-default text-muted-foreground')}>
+            <span>🎞 {a.nome}</span>
+            {modo === 'pasta' && a === recente && <Selo cor="azul">o playout escolhe este</Selo>}
+            <span className="ml-auto tabular text-xs">{duracaoTexto(a.duracao)} · {quando(a.modificado)}</span>
+          </button>
+        ))}
+        {conteudo && conteudo.pastas.length === 0 && conteudo.arquivos.length === 0 && <div className="px-3 py-2 text-sm text-muted-foreground">Pasta vazia</div>}
+      </div>
+      {modo === 'pasta' && <div className="text-xs text-muted-foreground mt-2">Numa pasta de programa, o playout usa o vídeo mais recente (pela data de modificação).</div>}
+    </Dialogo>
+  );
+}
+
+/* ======================= editar item ======================= */
+function CampoOrigem({ rotulo, origem, onMudar, arquivos, permitirNenhuma }) {
+  const [seletor, setSeletor] = useState(false);
+  const tipo = origem ? origem.tipo : 'nenhuma';
+  return (
+    <div className="text-sm">
+      <div className="font-medium mb-1">{rotulo}</div>
+      <div className="flex gap-4 mb-2">
+        {permitirNenhuma && <label className="flex items-center gap-1"><input type="radio" checked={tipo === 'nenhuma'} onChange={() => onMudar(null)} /> Sem reserva</label>}
+        <label className="flex items-center gap-1"><input type="radio" checked={tipo === 'pasta'} onChange={() => onMudar({ tipo: 'pasta', caminho: '' })} /> Pasta do programa (o mais recente)</label>
+        <label className="flex items-center gap-1"><input type="radio" checked={tipo === 'arquivo'} onChange={() => onMudar({ tipo: 'arquivo', caminho: '' })} /> Arquivo fixo</label>
+      </div>
+      {origem && (
+        <div className="flex gap-2">
+          <input className={cn(classeEntrada, 'font-mono')} value={origem.caminho} placeholder={origem.tipo === 'pasta' ? 'D:\\Programas\\...' : 'D:\\...\\arquivo.mp4'} onChange={(e) => onMudar({ ...origem, caminho: e.target.value })} />
+          <Botao variante="contorno" onClick={() => setSeletor(true)}>Escolher…</Botao>
+        </div>
+      )}
+      {seletor && <SeletorDeArquivo modo={origem.tipo} inicial={origem.caminho} arquivos={arquivos} onFechar={() => setSeletor(false)} onEscolher={(c) => { onMudar({ ...origem, caminho: c }); setSeletor(false); }} />}
+    </div>
+  );
+}
+
+function DialogoItem({ titulo, inicial, arquivos, onSalvar, onFechar, data }) {
+  const [it, setIt] = useState(() => clonar(inicial));
+  const [erro, setErro] = useState(null);
+  const mudar = (fn) => setIt((x) => { const c = clonar(x); fn(c); return c; });
+  const previa = it.tipo === 'gravado' && it.origem?.caminho ? resolver(it.origem, arquivos, data) : null;
+  const salvar = () => {
+    const e = validarItem(it);
+    if (e) return setErro(e);
+    const final = clonar(it);
+    if (final.inicio.tipo === 'fixo') final.inicio.horario = hms(lerHorario(final.inicio.horario));
+    if (final.tipo === 'live') final.limite = hms(lerHorario(final.limite));
+    final.gcs.forEach((g) => (g.deslocamento = hms(lerHorario(g.deslocamento))));
+    const e2 = onSalvar(final);
+    if (e2) setErro(e2);
+  };
+  return (
+    <Dialogo largura="max-w-3xl" titulo={titulo} onFechar={onFechar}
+      rodape={<><Botao variante="contorno" onClick={onFechar}>Cancelar</Botao><Botao onClick={salvar}>Salvar</Botao></>}>
+      <div className="grid grid-cols-2 gap-4">
+        <Campo rotulo="Nome"><input className={classeEntrada} value={it.nome} onChange={(e) => mudar((c) => (c.nome = e.target.value))} /></Campo>
+        <div className="text-sm">
+          <div className="font-medium mb-1">Tipo</div>
+          <div className="flex gap-4 py-1.5">
+            <label className="flex items-center gap-1"><input type="radio" checked={it.tipo === 'gravado'} onChange={() => mudar((c) => { c.tipo = 'gravado'; c.origem = c.origem ?? { tipo: 'pasta', caminho: '' }; })} /> Vídeo gravado</label>
+            <label className="flex items-center gap-1"><input type="radio" checked={it.tipo === 'live'} onChange={() => mudar((c) => { c.tipo = 'live'; c.input = c.input ?? 'SRT-1'; c.limite = c.limite ?? ''; c.reserva = c.reserva ?? null; })} /> Live SRT</label>
+          </div>
+        </div>
+        <div className="text-sm">
+          <div className="font-medium mb-1">Início</div>
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-1"><input type="radio" checked={it.inicio.tipo === 'fixo'} onChange={() => mudar((c) => (c.inicio = { tipo: 'fixo', horario: '' }))} /> Horário fixo</label>
+            {it.inicio.tipo === 'fixo' && <input className={cn(classeEntrada, 'w-28 tabular')} placeholder="HH:MM" value={it.inicio.horario} onChange={(e) => mudar((c) => (c.inicio.horario = e.target.value))} />}
+            <label className="flex items-center gap-1"><input type="radio" checked={it.inicio.tipo === 'emSeguida'} onChange={() => mudar((c) => (c.inicio = { tipo: 'emSeguida' }))} /> Em seguida</label>
+          </div>
+        </div>
+        <div className="text-sm">
+          <div className="font-medium mb-1">Transição de entrada</div>
+          <div className="flex items-center gap-3">
+            <select className={cn(classeEntrada, 'w-40')} value={it.transicao.tipo} onChange={(e) => mudar((c) => (c.transicao = e.target.value === 'corte' ? { tipo: 'corte' } : e.target.value === 'fade' ? { tipo: 'fade', duracao: 1 } : { tipo: 'stinger', numero: 1 }))}>
+              <option value="corte">Corte seco</option><option value="fade">Fade</option><option value="stinger">Vinheta (stinger)</option>
+            </select>
+            {it.transicao.tipo === 'fade' && <><input type="number" step="0.5" min="0.5" className={cn(classeEntrada, 'w-20')} value={it.transicao.duracao} onChange={(e) => mudar((c) => (c.transicao.duracao = +e.target.value))} /> s</>}
+            {it.transicao.tipo === 'stinger' && <select className={cn(classeEntrada, 'w-28')} value={it.transicao.numero} onChange={(e) => mudar((c) => (c.transicao.numero = +e.target.value))}>{[1, 2, 3, 4].map((n) => <option key={n} value={n}>Stinger {n}</option>)}</select>}
+          </div>
+        </div>
+
+        <div className="col-span-2 border-t border-border pt-4">
+          {it.tipo === 'gravado' ? (
+            <>
+              <CampoOrigem rotulo="Vídeo" origem={it.origem} arquivos={arquivos} onMudar={(o) => mudar((c) => (c.origem = o))} />
+              {previa && <div className="text-xs mt-2">{previa.erro ? <Selo cor="vermelho">✕ {previa.erro}</Selo> : <span className="text-muted-foreground">Hoje entraria: <b className="text-foreground">{previa.arquivo.nome}</b> · {duracaoTexto(previa.arquivo.duracao)} · {quando(previa.arquivo.modificado)} {previa.antigo && <Selo cor="ambar">⚠ mais de 7 dias</Selo>}</span>}</div>}
+            </>
+          ) : (
+            <div className="grid grid-cols-2 gap-4">
+              <Campo rotulo="Input SRT do vMix"><select className={classeEntrada} value={it.input} onChange={(e) => mudar((c) => (c.input = e.target.value))}>{VMIX_INPUTS.filter((x) => x.tipo === 'SRT').map((x) => <option key={x.titulo}>{x.titulo}</option>)}</select></Campo>
+              <Campo rotulo="Horário limite" dica="A live sai do ar neste horário, mesmo com sinal."><input className={cn(classeEntrada, 'tabular')} placeholder="HH:MM" value={it.limite} onChange={(e) => mudar((c) => (c.limite = e.target.value))} /></Campo>
+              <div className="col-span-2"><CampoOrigem rotulo="Programa reserva (entra se o sinal não vier)" permitirNenhuma origem={it.reserva} arquivos={arquivos} onMudar={(o) => mudar((c) => (c.reserva = o))} /></div>
+            </div>
+          )}
+        </div>
+
+        <div className="col-span-2 border-t border-border pt-4">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={it.gravar} onChange={(e) => mudar((c) => (c.gravar = e.target.checked))} /> Gravar este item (o vMix grava a saída do programa enquanto ele está no ar)</label>
+        </div>
+
+        <div className="col-span-2 border-t border-border pt-4">
+          <div className="flex items-center mb-2"><div className="font-medium text-sm">GCs</div><Botao variante="contorno" className="ml-auto" onClick={() => mudar((c) => c.gcs.push({ id: novoId(), gcPadraoId: '', referencia: 'inicio', deslocamento: '00:00:05', duracao: 8 }))}>+ GC</Botao></div>
+          {it.gcs.length === 0 && <div className="text-sm text-muted-foreground">Nenhum GC.</div>}
+          {it.gcs.map((g, i) => (
+            <div key={g.id} className="flex items-center gap-2 mb-2 text-sm">
+              <select className={cn(classeEntrada, 'w-56')} value={g.gcPadraoId} onChange={(e) => mudar((c) => (c.gcs[i].gcPadraoId = e.target.value))}>
+                <option value="">— GC do NTV-GC —</option>
+                {GCS.map((x) => <option key={x.id} value={x.id} disabled={!x.ativo}>{x.nome}{x.ativo ? '' : ' (inativo)'}</option>)}
+              </select>
+              <select className={cn(classeEntrada, 'w-40')} value={g.referencia} onChange={(e) => mudar((c) => (c.gcs[i].referencia = e.target.value))}>
+                <option value="inicio">depois do início (+)</option><option value="fim">antes do fim (−)</option>
+              </select>
+              <input className={cn(classeEntrada, 'w-24 tabular')} value={g.deslocamento} onChange={(e) => mudar((c) => (c.gcs[i].deslocamento = e.target.value))} />
+              <span>por</span>
+              <input type="number" min="1" className={cn(classeEntrada, 'w-16')} value={g.duracao} onChange={(e) => mudar((c) => (c.gcs[i].duracao = +e.target.value))} />
+              <span>s</span>
+              <Botao variante="fantasma" onClick={() => mudar((c) => c.gcs.splice(i, 1))}>✕</Botao>
+            </div>
+          ))}
+        </div>
+      </div>
+      {erro && <div className="mt-4 text-sm bg-red-50 text-red-800 border border-red-200 rounded px-3 py-2">{erro}</div>}
+    </Dialogo>
+  );
+}
+
+/* ======================= trechos usados nas grades ======================= */
+function descreverTransicao(t) {
+  return t.tipo === 'corte' ? 'corte' : t.tipo === 'fade' ? `fade ${t.duracao} s` : `stinger ${t.numero}`;
+}
+function LinhasDeGc({ gcs }) {
+  if (!gcs.length) return null;
+  return (
+    <div className="mt-1 space-y-0.5">
+      {gcs.map((g) => <div key={g.id} className="text-xs text-muted-foreground tabular">{g.referencia === 'inicio' ? '+' : '−'}{g.deslocamento} GC "{nomeDoGc(g.gcPadraoId)}" por {g.duracao} s</div>)}
+    </div>
+  );
+}
+function DescricaoFonte({ linha, modelo }) {
+  const it = linha.item;
+  if (it.tipo === 'live') {
+    return (
+      <div className="text-sm">
+        <div>Input <b>{it.input}</b> · limite {hm(lerHorario(it.limite))} {!linha.inputExiste && <Selo cor="vermelho">✕ input não existe no vMix</Selo>}</div>
+        <div className="text-xs text-muted-foreground">
+          Reserva: {it.reserva ? <>{it.reserva.tipo === 'pasta' ? 'pasta' : 'arquivo'} <span className="font-mono">{nomeDoCaminho(it.reserva.caminho)}</span>
+            {linha.reserva?.arquivo && !modelo && <> → {linha.reserva.arquivo.nome} ({quando(linha.reserva.arquivo.modificado)})</>}</> : 'nenhuma'}
+          {linha.reserva?.erro && <> <Selo cor="vermelho">✕ {linha.reserva.erro}</Selo></>}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="text-sm">
+      <div className="font-mono text-xs">{it.origem.tipo === 'pasta' ? '📁 ' : '🎞 '}{it.origem.caminho}</div>
+      {linha.res?.arquivo && (
+        <div className="text-xs mt-0.5">
+          {linha.res.congelado ? <Selo cor="azul" title="Escolhido quando a grade foi armada">congelado</Selo> : <span className="text-muted-foreground">{modelo ? 'hoje seria' : 'vai entrar'}</span>}{' '}
+          <b>{linha.res.arquivo.nome}</b> <span className="text-muted-foreground">· {duracaoTexto(linha.res.arquivo.duracao)} · {quando(linha.res.arquivo.modificado)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+function SelosDaLinha({ linha }) {
+  return (
+    <div className="flex flex-wrap gap-1 mt-1">
+      {linha.res?.erro && <Selo cor="vermelho">✕ {linha.res.erro}: será pulado</Selo>}
+      {linha.res?.antigo && <Selo cor="ambar">⚠ episódio com mais de 7 dias: pode ser repetido</Selo>}
+      {linha.conflito && <Selo cor="ambar">⚠ {linha.conflito}</Selo>}
+      {linha.item.gravar && <Selo cor="vermelho">● gravar</Selo>}
+      {linha.item.excecao && <Selo cor="laranja">{linha.item.excecao === 'incluido' ? 'incluído só nesta data' : 'alterado só nesta data'}</Selo>}
+    </div>
+  );
+}
+
+/* ======================= tela: No ar ======================= */
+function situacaoAgora(db) {
+  const { data, segundos: t } = db.simulador;
+  const grade = db.grades[data];
+  if (!grade) return { semGrade: true };
+  if (!grade.armada) return { naoArmada: true, grade };
+  const linhas = montarLinha(grade.itens, db.arquivos, data);
+  const itens = linhas.filter((l) => l.tipo === 'item' && l.ini != null);
+  const primeiro = itens[0], ultimo = itens[itens.length - 1];
+  let atual = null, fase = 'grade';
+  if (!primeiro || t < primeiro.ini) fase = 'antes';
+  else if (t >= ultimo.fim) fase = 'depois';
+  else atual = linhas.find((l) => l.ini != null && l.ini <= t && t < l.fim);
+  const proximo = itens.find((l) => l.ini > t);
+  return { grade, linhas, atual, fase, primeiro, ultimo, proximo, t };
+}
+
+function TelaNoAr({ db, mudar, toast, irPara }) {
+  const [confirmar, setConfirmar] = useState(null);
+  const s = db.simulador;
+  const sit = situacaoAgora(db);
+  const servicos = s.servicos;
+  const t = s.segundos;
+  const proximasDatas = Array.from({ length: 8 }, (_, i) => somarDias(s.data, i)).filter((d) => db.grades[d] || db.modelos[diaDaSemana(d)]?.itens.length);
+
+  const cabecalho = (
+    <div className="flex items-center gap-6 mb-5">
+      <div className="text-4xl font-semibold tabular">{hms(t)}</div>
+      <div className="text-muted-foreground">{DIAS[diaDaSemana(s.data)]}, {dataBr(s.data)}</div>
+      <div className="ml-auto flex gap-4 text-sm">
+        <span className="flex items-center gap-1.5"><Ponto ok={servicos.vmix} /> vMix {servicos.vmix ? 'ok' : 'sem resposta'}</span>
+        <span className="flex items-center gap-1.5"><Ponto ok={servicos.ntvgc} /> NTV-GC {servicos.ntvgc ? 'ok' : 'sem resposta'}</span>
+        <span className="flex items-center gap-1.5"><Ponto ok={servicos.telegram} /> Telegram {servicos.telegram ? 'ok' : 'sem resposta'}</span>
+      </div>
+    </div>
+  );
+
+  if (sit.semGrade || sit.naoArmada) {
+    return (
+      <div>
+        {cabecalho}
+        {sit.naoArmada && <div className="mb-4 bg-amber-100 text-amber-900 rounded px-4 py-3 text-sm">⚠ A grade de hoje existe mas <b>não está armada</b>: o playout não mexe no vMix. <button className="underline ml-1" onClick={() => irPara('semana', s.data)}>Abrir a grade</button></div>}
+        <Cartao>
+          <div className="text-lg font-semibold">Sem grade em andamento</div>
+          <div className="text-sm text-muted-foreground mb-3">O playout não mexe no vMix fora de uma grade armada. O que estiver no vMix (Rede Minas, operação da semana) segue como está.</div>
+          <div className="text-sm font-medium mb-1">Próximas grades</div>
+          <div className="divide-y divide-border border border-border rounded">
+            {proximasDatas.map((d) => {
+              const g = db.grades[d];
+              const primeiro = (g ? g.itens : db.modelos[diaDaSemana(d)].itens)[0];
+              return (
+                <div key={d} className="px-3 py-2 flex items-center gap-3 text-sm">
+                  <span className="w-40">{DIAS[diaDaSemana(d)]} {dataCurta(d)}</span>
+                  <span className="tabular w-16">{primeiro?.inicio.horario?.slice(0, 5) ?? '—'}</span>
+                  {g?.armada ? <Selo cor="verde">armada</Selo> : g ? <Selo cor="ambar">gerada, não armada</Selo> : <Selo>não gerada</Selo>}
+                  <button className="ml-auto underline text-primary" onClick={() => irPara('semana', d)}>Abrir</button>
+                </div>
+              );
+            })}
+          </div>
+        </Cartao>
+      </div>
+    );
+  }
+
+  const { atual, fase, proximo, linhas } = sit;
+  let titulo, subtitulo, ini = null, fim = null, gravando = false, alerta = null, gcsNoAr = [];
+  if (fase === 'antes') {
+    titulo = 'Rede Minas';
+    subtitulo = sit.primeiro.ini - t <= 600 ? `preparando: primeiro item às ${hm(sit.primeiro.ini)}` : `a grade começa às ${hm(sit.primeiro.ini)}`;
+  } else if (fase === 'depois') {
+    titulo = 'Rede Minas';
+    subtitulo = `grade encerrada às ${hm(sit.ultimo.fim)}`;
+  } else if (atual.tipo === 'contingencia') {
+    titulo = 'Contingência';
+    subtitulo = `sobra de tempo até o próximo fixo`;
+    ini = atual.ini; fim = atual.fim;
+  } else {
+    const it = atual.item;
+    ini = atual.ini; fim = atual.fim; gravando = it.gravar;
+    if (it.tipo === 'live') {
+      const comSinal = s.sinais[it.input];
+      titulo = it.nome;
+      subtitulo = `live ${it.input} · até o limite`;
+      if (!comSinal) {
+        titulo = `Contingência (${it.nome} sem sinal)`;
+        alerta = `${it.input} sem sinal: contingência no ar. Se o sinal não voltar, entra a reserva${it.reserva ? ` (${nomeDoCaminho(it.reserva.caminho)})` : ''}; se voltar, a live volta.`;
+      }
+    } else {
+      titulo = it.nome;
+      subtitulo = `${atual.res.arquivo?.nome ?? '—'}`;
+      for (const g of it.gcs) {
+        const desl = lerHorario(g.deslocamento);
+        const inicioGc = g.referencia === 'inicio' ? ini + desl : fim - desl;
+        if (t >= inicioGc && t < inicioGc + g.duracao) gcsNoAr.push(`${nomeDoGc(g.gcPadraoId)} (até ${hms(inicioGc + g.duracao)})`);
+      }
+    }
+  }
+  const pct = ini != null ? Math.min(100, ((t - ini) / (fim - ini)) * 100) : 0;
+  const sinaisDaGrade = [...new Set(sit.grade.itens.filter((i) => i.tipo === 'live').map((i) => i.input))];
+
+  return (
+    <div>
+      {cabecalho}
+      {db.manual && (
+        <div className="mb-4 bg-orange-500 text-white rounded px-4 py-3 flex items-center gap-3">
+          <div><b>Automação parada</b> — operação manual desde {hms(db.manual.desde)}. O playout não mexe no vMix até você retomar.</div>
+          <Botao variante="contorno" className="ml-auto text-foreground" onClick={() => setConfirmar('retomar')}>Retomar</Botao>
+        </div>
+      )}
+      <div className={cn('rounded-lg border-2 p-5', db.manual ? 'border-border opacity-60' : 'border-onair')}>
+        {db.manual && <div className="text-xs uppercase text-muted-foreground mb-1">Pelo relógio, agora seria:</div>}
+        <div className="flex items-center gap-3">
+          <span className="bg-onair text-white text-xs font-bold px-2 py-0.5 rounded">NO AR</span>
+          <span className="text-2xl font-semibold">{titulo}</span>
+          {gravando && <span className="text-onair text-sm font-bold">● REC</span>}
+          {fim != null && <span className="ml-auto text-3xl tabular">restam {restante(fim - t)}</span>}
+        </div>
+        <div className="text-muted-foreground text-sm mt-1">{subtitulo}{ini != null && <> · {hm(ini)} → {hm(fim)}</>}</div>
+        {ini != null && <div className="h-2 bg-muted rounded mt-3"><div className="h-2 bg-primary rounded" style={{ width: `${pct}%` }} /></div>}
+        {alerta && <div className="mt-3 text-sm bg-amber-100 text-amber-900 rounded px-3 py-2">{alerta}</div>}
+        {gcsNoAr.length > 0 && <div className="mt-3 text-sm"><Selo cor="azul">GC no ar</Selo> {gcsNoAr.join(', ')}</div>}
+      </div>
+
+      <div className="grid grid-cols-3 gap-4 mt-4">
+        <Cartao titulo="Próximo">
+          {proximo ? <div><div className="font-semibold">{proximo.item.nome}</div><div className="text-sm text-muted-foreground tabular">{hm(proximo.ini)} · em {restante(proximo.ini - t)}</div></div> : <div className="text-sm text-muted-foreground">Rede Minas depois do último item</div>}
+        </Cartao>
+        <Cartao titulo="Sinais das lives">
+          {sinaisDaGrade.length === 0 && <div className="text-sm text-muted-foreground">Nenhuma live hoje.</div>}
+          {sinaisDaGrade.map((i) => <div key={i} className="flex items-center gap-2 text-sm"><Ponto ok={s.sinais[i]} /> {i} {s.sinais[i] ? 'com sinal' : 'sem sinal'}</div>)}
+        </Cartao>
+        <Cartao titulo="Operação">
+          {!db.manual
+            ? <Botao variante="perigo" onClick={() => setConfirmar('assumir')}>Assumir manual</Botao>
+            : <Botao onClick={() => setConfirmar('retomar')}>Retomar</Botao>}
+          <div className="text-xs text-muted-foreground mt-2">Assumir manual para a automação na hora e deixa o vMix como está.</div>
+        </Cartao>
+      </div>
+
+      <Cartao titulo={`Grade de hoje (${DIAS[diaDaSemana(s.data)].toLowerCase()})`} className="mt-4">
+        <div className="divide-y divide-border">
+          {linhas.map((l, i) => {
+            const passou = l.fim != null && l.fim <= t;
+            const agora = l === atual;
+            return (
+              <div key={i} className={cn('flex items-center gap-3 py-1.5 text-sm', passou && 'text-muted-foreground', agora && 'font-semibold')}>
+                <span className="tabular w-28">{l.ini != null ? `${hm(l.ini)}–${hm(l.fim)}` : '—'}</span>
+                {l.tipo === 'contingencia' ? <span className="italic text-muted-foreground">contingência</span> : <span>{l.item.nome}{l.item.tipo === 'live' && ` (${l.item.input})`}</span>}
+                {agora && <Selo cor="vermelho">no ar</Selo>}
+                {l.tipo === 'item' && l.conflito && <Selo cor="ambar">⚠ {l.conflito}</Selo>}
+                {l.tipo === 'item' && l.res?.erro && <Selo cor="vermelho">✕ será pulado</Selo>}
+              </div>
+            );
+          })}
+        </div>
+      </Cartao>
+
+      {confirmar === 'assumir' && <Confirmar titulo="Assumir manual?" perigo botao="Assumir manual"
+        texto={'A automação para agora e o vMix fica exatamente como está.\nNenhum corte, GC ou gravação acontece sozinho até você clicar em Retomar.'}
+        onNao={() => setConfirmar(null)} onSim={() => { mudar((d) => (d.manual = { desde: t })); setConfirmar(null); toast('Operação manual: a automação parou'); }} />}
+      {confirmar === 'retomar' && <Confirmar titulo="Retomar a automação?" botao="Retomar"
+        texto={'O playout volta a seguir o relógio: vai para o que o plano diz que deveria estar no ar agora.\nUm vídeo retoma na posição correspondente à hora.'}
+        onNao={() => setConfirmar(null)} onSim={() => { mudar((d) => (d.manual = null)); setConfirmar(null); toast('Automação retomada'); }} />}
+    </div>
+  );
+}
+
+/* ======================= tela: Grade modelo ======================= */
+function TelaModelo({ db, mudar, toast }) {
+  const [dia, setDia] = useState(6);
+  const [editando, setEditando] = useState(null);
+  const [apagar, setApagar] = useState(null);
+  const modelo = db.modelos[dia] ?? { itens: [], gravacoes: [] };
+  const proximaData = Array.from({ length: 7 }, (_, i) => somarDias(db.simulador.data, i)).find((d) => diaDaSemana(d) === dia);
+  const linhas = montarLinha(modelo.itens, db.arquivos, proximaData);
+
+  const salvarItens = (novos, msg) => {
+    const e = validarDia(novos);
+    if (e) { toast(e, 'erro'); return e; }
+    mudar((d) => { d.modelos[dia] = { ...(d.modelos[dia] ?? { gravacoes: [] }), itens: novos }; });
+    toast(msg ?? `Modelo de ${DIAS[dia].toLowerCase()} salvo`);
+    return null;
+  };
+  const mover = (i, delta) => {
+    const novos = clonar(modelo.itens);
+    const [x] = novos.splice(i, 1);
+    novos.splice(i + delta, 0, x);
+    salvarItens(novos);
+  };
+  const salvarGravacoes = (gravacoes) => mudar((d) => { d.modelos[dia] = { ...(d.modelos[dia] ?? { itens: [] }), gravacoes }; });
+
+  return (
+    <div>
+      <div className="flex items-center gap-2 mb-4">
+        {DIAS_CURTOS.map((n, i) => (
+          <button key={i} onClick={() => setDia(i)} className={cn('px-3 py-1.5 rounded text-sm border', i === dia ? 'bg-primary text-primary-foreground border-primary' : 'border-border hover:bg-muted')}>
+            {n} {db.modelos[i]?.itens.length ? <span className="opacity-70">({db.modelos[i].itens.length})</span> : ''}
+          </button>
+        ))}
+      </div>
+      <div className="text-sm text-muted-foreground mb-4">O modelo é o molde das grades deste dia da semana. Mudar o modelo vale para as grades geradas depois; as que já foram geradas não mudam. Os horários "em seguida" e os avisos abaixo usam os episódios que estão hoje nas pastas.</div>
+
+      <Cartao titulo={`Modelo de ${DIAS[dia].toLowerCase()}`} acoes={<Botao onClick={() => setEditando({ indice: null, item: item({ nome: '', tipo: 'gravado', inicio: { tipo: modelo.itens.length ? 'emSeguida' : 'fixo', horario: '' }, origem: { tipo: 'pasta', caminho: '' } }) })}>+ Item</Botao>}>
+        {modelo.itens.length === 0 && <div className="text-sm text-muted-foreground">Sem itens: neste dia o playout não age.</div>}
+        <div className="divide-y divide-border">
+          {linhas.map((l, i) => {
+            if (l.tipo === 'contingencia') return <div key={i} className="py-1.5 pl-32 text-xs italic text-muted-foreground tabular">contingência {hm(l.ini)} → {hm(l.fim)} ({duracaoTexto(l.fim - l.ini)})</div>;
+            const indice = modelo.itens.indexOf(l.item);
+            return (
+              <div key={l.item.id} className="py-2 flex gap-4">
+                <div className="w-28 tabular text-sm">
+                  {l.item.inicio.tipo === 'fixo' ? <><Selo cor="azul">FIXO</Selo> <b>{hm(lerHorario(l.item.inicio.horario))}</b></> : <><Selo>EM SEGUIDA</Selo><div className="text-xs text-muted-foreground mt-0.5">≈ {l.ini != null ? hm(l.ini) : '—'}</div></>}
+                </div>
+                <div className="flex-1">
+                  <div className="font-semibold">{l.item.nome} <span className="font-normal text-xs text-muted-foreground">· {l.item.tipo === 'live' ? 'Live SRT' : 'Gravado'} · {descreverTransicao(l.item.transicao)}</span></div>
+                  <DescricaoFonte linha={l} modelo />
+                  <LinhasDeGc gcs={l.item.gcs} />
+                  <SelosDaLinha linha={l} />
+                </div>
+                <div className="flex items-start gap-1">
+                  <Botao variante="fantasma" disabled={indice === 0} onClick={() => mover(indice, -1)} title="Subir">↑</Botao>
+                  <Botao variante="fantasma" disabled={indice === modelo.itens.length - 1} onClick={() => mover(indice, 1)} title="Descer">↓</Botao>
+                  <Botao variante="contorno" onClick={() => setEditando({ indice, item: l.item })}>Editar</Botao>
+                  <Botao variante="fantasma" onClick={() => setApagar(indice)}>✕</Botao>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Cartao>
+
+      <Cartao titulo="Gravações soltas (iniciar/parar num horário, fora de um item)" className="mt-4"
+        acoes={<Botao variante="contorno" onClick={() => salvarGravacoes([...modelo.gravacoes, { id: novoId(), horario: '', comando: 'iniciar' }])}>+ Gravação</Botao>}>
+        {modelo.gravacoes.length === 0 && <div className="text-sm text-muted-foreground">Nenhuma. Para gravar um item inteiro, marque "gravar" no próprio item.</div>}
+        {modelo.gravacoes.map((g, i) => (
+          <div key={g.id} className="flex items-center gap-2 mb-2 text-sm">
+            <input className={cn(classeEntrada, 'w-28 tabular')} placeholder="HH:MM" value={g.horario} onChange={(e) => salvarGravacoes(modelo.gravacoes.map((x, j) => (j === i ? { ...x, horario: e.target.value } : x)))} />
+            <select className={cn(classeEntrada, 'w-40')} value={g.comando} onChange={(e) => salvarGravacoes(modelo.gravacoes.map((x, j) => (j === i ? { ...x, comando: e.target.value } : x)))}>
+              <option value="iniciar">iniciar gravação</option><option value="parar">parar gravação</option>
+            </select>
+            {lerHorario(g.horario) == null && g.horario && <Selo cor="vermelho">horário inválido</Selo>}
+            <Botao variante="fantasma" onClick={() => salvarGravacoes(modelo.gravacoes.filter((_, j) => j !== i))}>✕</Botao>
+          </div>
+        ))}
+      </Cartao>
+
+      {editando && <DialogoItem data={proximaData} titulo={editando.indice == null ? `Novo item no modelo de ${DIAS[dia].toLowerCase()}` : `Editar "${editando.item.nome}" (modelo de ${DIAS[dia].toLowerCase()})`}
+        inicial={editando.item} arquivos={db.arquivos} onFechar={() => setEditando(null)}
+        onSalvar={(it) => {
+          const novos = clonar(modelo.itens);
+          if (editando.indice == null) novos.push(it); else novos[editando.indice] = it;
+          const e = salvarItens(novos);
+          if (!e) setEditando(null);
+          return e;
+        }} />}
+      {apagar != null && <Confirmar titulo="Tirar o item do modelo?" perigo botao="Tirar" texto={`"${modelo.itens[apagar].nome}" sai do modelo de ${DIAS[dia].toLowerCase()}. As grades já geradas não mudam.`}
+        onNao={() => setApagar(null)} onSim={() => { salvarItens(modelo.itens.filter((_, j) => j !== apagar), 'Item tirado do modelo'); setApagar(null); }} />}
+    </div>
+  );
+}
+
+/* ======================= tela: Fim de semana ======================= */
+function TelaSemana({ db, mudar, toast, dataInicial }) {
+  const s = db.simulador;
+  const datas = Array.from({ length: 15 }, (_, i) => somarDias(s.data, i)).filter((d) => db.grades[d] || db.modelos[diaDaSemana(d)]?.itens.length);
+  const [data, setData] = useState(dataInicial && datas.includes(dataInicial) ? dataInicial : datas[0]);
+  const [editando, setEditando] = useState(null);
+  const [dialogo, setDialogo] = useState(null);
+  const grade = db.grades[data];
+  const modelo = db.modelos[diaDaSemana(data ?? s.data)];
+  const linhas = grade ? montarLinha(grade.itens, db.arquivos, data) : [];
+  const comecou = grade && data === s.data && linhas.some((l) => l.tipo === 'item' && l.ini != null && l.ini <= s.segundos);
+  const conferencia = db.conferencias[data];
+
+  const salvarItens = (novos) => {
+    const e = validarDia(novos);
+    if (e) { toast(e, 'erro'); return e; }
+    mudar((d) => { d.grades[data].itens = novos; });
+    toast(grade.armada ? 'Grade armada alterada: o plano foi recalculado' : 'Grade salva');
+    return null;
+  };
+  const gerar = () => { mudar((d) => (d.grades[data] = gerarGrade(modelo, data))); toast(`Grade de ${dataCurta(data)} gerada do modelo`); };
+  const conferir = () => {
+    const problemas = problemasDaLinha(linhas);
+    const avisos = avisosDaLinha(linhas);
+    if (!s.servicos.vmix) problemas.push('vMix não responde: inputs fixos e saída externa não conferidos');
+    else ['Rede Minas', 'Contingência', 'Tela de segurança'].forEach((n) => { if (!VMIX_INPUTS.some((x) => x.titulo === n)) problemas.push(`Input fixo "${n}" não existe no vMix`); });
+    if (!s.servicos.ntvgc) problemas.push('NTV-GC não responde: GCs não conferidos');
+    const ok = [];
+    if (s.servicos.vmix) ok.push('Inputs fixos existem no vMix; saída externa ligada');
+    if (s.servicos.ntvgc) ok.push('GCs da grade existem e estão ativos no NTV-GC');
+    ok.push('Espaço em disco para gravações: 812 GB livres');
+    mudar((d) => (d.conferencias[data] = { em: `${dataCurta(s.data)} ${hms(s.segundos)}`, problemas, avisos, ok }));
+    toast(s.servicos.telegram ? 'Conferência feita; resumo enviado ao Telegram' : 'Conferência feita; Telegram sem resposta, o resumo fica na fila');
+  };
+  const armar = () => {
+    const problemas = problemasDaLinha(linhas);
+    if (comecou) return setDialogo({ titulo: 'Não dá para armar', texto: 'A grade já começou.' });
+    if (problemas.length) return setDialogo({ titulo: 'Não dá para armar', texto: `Resolva antes:\n\n• ${problemas.join('\n• ')}` });
+    mudar((d) => { congelar(d.grades[data], d.arquivos); d.grades[data].armada = true; d.grades[data].armadaEm = `${s.data}T${hm(s.segundos)}`; });
+    const avisos = avisosDaLinha(linhas);
+    if (avisos.length) setDialogo({ titulo: 'Grade armada, com avisos', texto: `Os vídeos foram fixados (congelados). Avisos:\n\n• ${avisos.join('\n• ')}` });
+    else toast('Grade armada: os vídeos foram fixados');
+  };
+
+  return (
+    <div className="flex gap-6">
+      <div className="w-56 shrink-0">
+        <div className="text-sm font-medium mb-2">Próximas datas</div>
+        <div className="space-y-1">
+          {datas.map((d) => {
+            const g = db.grades[d];
+            return (
+              <button key={d} onClick={() => setData(d)} className={cn('w-full text-left px-3 py-2 rounded border text-sm', d === data ? 'border-primary bg-blue-50' : 'border-border hover:bg-muted')}>
+                <div className="font-medium">{DIAS[diaDaSemana(d)]} {dataCurta(d)}</div>
+                <div className="mt-0.5">{g?.armada ? <Selo cor="verde">armada</Selo> : g ? <Selo cor="ambar">não armada</Selo> : <Selo>não gerada</Selo>}</div>
+              </button>
+            );
+          })}
+        </div>
+        <div className="text-xs text-muted-foreground mt-3">Aparecem as datas cujo dia da semana tem modelo. As que já passaram estão no Registro.</div>
+      </div>
+
+      <div className="flex-1 min-w-0">
+        {!data && <div className="text-sm text-muted-foreground">Nenhum dia com modelo. Monte a grade modelo primeiro.</div>}
+        {data && (
+          <>
+            <div className="flex items-center gap-3 mb-4">
+              <div className="text-xl font-semibold">{DIAS[diaDaSemana(data)]}, {dataBr(data)}</div>
+              {grade?.armada && <Selo cor="verde">armada em {quando(grade.armadaEm)}</Selo>}
+              {grade && !grade.armada && <Selo cor="ambar">não armada: o playout não vai agir neste dia</Selo>}
+              <div className="ml-auto flex gap-2">
+                {grade && <Botao variante="contorno" onClick={conferir}>Conferir</Botao>}
+                {grade && !grade.armada && <Botao onClick={armar}>Armar</Botao>}
+                {grade?.armada && <Botao variante="contorno" disabled={comecou} title={comecou ? 'A grade já começou: use Assumir manual' : ''} onClick={() => setDialogo({ confirmar: 'desarmar' })}>Desarmar</Botao>}
+                {grade && !grade.armada && <Botao variante="fantasma" onClick={() => setDialogo({ confirmar: 'regerar' })}>Gerar de novo do modelo</Botao>}
+              </div>
+            </div>
+
+            {!grade && (
+              <Cartao>
+                <div className="text-sm mb-3">Esta data ainda não tem grade.</div>
+                <Botao onClick={gerar}>Gerar do modelo de {DIAS[diaDaSemana(data)].toLowerCase()}</Botao>
+              </Cartao>
+            )}
+
+            {conferencia && grade && (
+              <Cartao className="mb-4" titulo={conferencia.problemas.length ? `Conferência: ${conferencia.problemas.length} problema(s)` : 'Conferência: OK'} acoes={<span className="text-xs text-muted-foreground">em {conferencia.em}</span>}>
+                {conferencia.problemas.map((p, i) => <div key={i} className="text-sm text-red-700">✕ {p}</div>)}
+                {conferencia.avisos.map((p, i) => <div key={i} className="text-sm text-amber-800">⚠ {p}</div>)}
+                {conferencia.ok.map((p, i) => <div key={i} className="text-sm text-green-700">✓ {p}</div>)}
+              </Cartao>
+            )}
+
+            {grade && (
+              <Cartao titulo="Itens" acoes={<Botao variante="contorno" onClick={() => setEditando({ indice: null, item: { ...item({ nome: '', tipo: 'live', inicio: { tipo: 'fixo', horario: '' }, input: 'SRT-1', limite: '', reserva: null }), congelado: null, excecao: 'incluido' } })}>+ Incluir item nesta data</Botao>}>
+                <div className="text-xs text-muted-foreground mb-3">Mudanças aqui são exceções só de {dataBr(data)}: o modelo não muda.{grade.armada && ' Numa grade armada, só dá para mexer nos itens que ainda não foram ao ar.'}</div>
+                {grade.itens.length === 0 && <div className="text-sm text-muted-foreground">Grade vazia.</div>}
+                <div className="divide-y divide-border">
+                  {linhas.map((l, i) => {
+                    if (l.tipo === 'contingencia') return <div key={i} className="py-1.5 pl-32 text-xs italic text-muted-foreground tabular">contingência {hm(l.ini)} → {hm(l.fim)} ({duracaoTexto(l.fim - l.ini)})</div>;
+                    const indice = grade.itens.indexOf(l.item);
+                    const foiAoAr = grade.armada && data === s.data && l.ini != null && l.ini <= s.segundos;
+                    const pastaAtual = l.item.tipo === 'gravado' && l.item.origem.tipo === 'pasta' ? resolver(l.item.origem, db.arquivos, data) : null;
+                    const maisNovo = grade.armada && l.res?.congelado && pastaAtual?.arquivo && pastaAtual.arquivo.nome !== l.res.arquivo.nome ? pastaAtual.arquivo : null;
+                    return (
+                      <div key={l.item.id} className={cn('py-2 flex gap-4', foiAoAr && 'opacity-50')}>
+                        <div className="w-28 tabular text-sm">
+                          <b>{l.ini != null ? hm(l.ini) : '—'}</b>{l.fim != null && <span className="text-muted-foreground">–{hm(l.fim)}</span>}
+                          <div className="mt-0.5">{l.item.inicio.tipo === 'fixo' ? <Selo cor="azul">FIXO</Selo> : <Selo>EM SEGUIDA</Selo>}</div>
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="font-semibold">{l.item.nome} <span className="font-normal text-xs text-muted-foreground">· {l.item.tipo === 'live' ? 'Live SRT' : 'Gravado'} · {descreverTransicao(l.item.transicao)}</span></div>
+                          <DescricaoFonte linha={l} />
+                          <LinhasDeGc gcs={l.item.gcs} />
+                          <SelosDaLinha linha={l} />
+                          {maisNovo && (
+                            <div className="mt-1 text-xs bg-blue-50 border border-blue-200 rounded px-2 py-1 flex items-center gap-2">
+                              Chegou episódio mais novo: <b>{maisNovo.nome}</b> ({quando(maisNovo.modificado)})
+                              <Botao variante="contorno" className="ml-auto py-0.5" onClick={() => { mudar((d) => { d.grades[data].itens[indice].congelado = { arquivo: { ...maisNovo, caminho: `${l.item.origem.caminho}\\${maisNovo.nome}` } }; }); toast(`${l.item.nome}: trocado para ${maisNovo.nome}`); }}>Trocar para este</Botao>
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-start gap-1">
+                          {foiAoAr ? <span className="text-xs text-muted-foreground">já foi ao ar</span> : <>
+                            <Botao variante="contorno" onClick={() => setEditando({ indice, item: l.item })}>Editar</Botao>
+                            <Botao variante="fantasma" onClick={() => setDialogo({ confirmar: 'tirar', indice })}>✕</Botao>
+                          </>}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {grade.removidos?.length > 0 && <div className="text-xs text-muted-foreground mt-3">Tirados só nesta data: {grade.removidos.join(', ')}</div>}
+              </Cartao>
+            )}
+          </>
+        )}
+      </div>
+
+      {editando && <DialogoItem data={data} titulo={editando.indice == null ? `Incluir item em ${dataBr(data)}` : `Editar "${editando.item.nome}" em ${dataBr(data)}`}
+        inicial={editando.item} arquivos={db.arquivos} onFechar={() => setEditando(null)}
+        onSalvar={(it) => {
+          const novos = clonar(grade.itens);
+          if (editando.indice == null) novos.push({ ...it, excecao: 'incluido' });
+          else {
+            const antes = novos[editando.indice];
+            const mudouVideo = JSON.stringify(antes.origem) !== JSON.stringify(it.origem) || JSON.stringify(antes.reserva) !== JSON.stringify(it.reserva);
+            novos[editando.indice] = { ...it, excecao: antes.excecao ?? 'alterado', congelado: grade.armada && mudouVideo ? null : antes.congelado };
+            if (grade.armada && mudouVideo) {
+              const n = novos[editando.indice];
+              if (n.tipo === 'gravado') n.congelado = { arquivo: resolver(n.origem, db.arquivos, data).arquivo };
+              else n.congelado = { reserva: n.reserva ? resolver(n.reserva, db.arquivos, data).arquivo ?? null : null };
+            }
+          }
+          const e = salvarItens(novos);
+          if (!e) setEditando(null);
+          return e;
+        }} />}
+      {dialogo?.titulo && <Dialogo titulo={dialogo.titulo} onFechar={() => setDialogo(null)} rodape={<Botao onClick={() => setDialogo(null)}>Ok</Botao>}><div className="text-sm whitespace-pre-line">{dialogo.texto}</div></Dialogo>}
+      {dialogo?.confirmar === 'desarmar' && <Confirmar titulo="Desarmar a grade?" perigo botao="Desarmar" texto={'O playout deixa de agir nesta data.\nOs vídeos fixados ao armar são soltos: ao armar de novo, ele escolhe outra vez.'}
+        onNao={() => setDialogo(null)} onSim={() => { mudar((d) => { const g = d.grades[data]; g.armada = false; g.armadaEm = null; g.itens.forEach((x) => (x.congelado = null)); }); setDialogo(null); toast('Grade desarmada'); }} />}
+      {dialogo?.confirmar === 'regerar' && <Confirmar titulo="Gerar de novo do modelo?" perigo botao="Gerar de novo" texto="As exceções desta data (itens alterados, incluídos ou tirados) se perdem."
+        onNao={() => setDialogo(null)} onSim={() => { gerar(); setDialogo(null); }} />}
+      {dialogo?.confirmar === 'tirar' && <Confirmar titulo="Tirar o item desta data?" perigo botao="Tirar" texto={`"${grade.itens[dialogo.indice].nome}" sai só de ${dataBr(data)}. O modelo não muda.`}
+        onNao={() => setDialogo(null)} onSim={() => { const nome = grade.itens[dialogo.indice].nome; const novos = grade.itens.filter((_, j) => j !== dialogo.indice); if (!salvarItens(novos)) mudar((d) => d.grades[data].removidos = [...(d.grades[data].removidos ?? []), nome]); setDialogo(null); }} />}
+    </div>
+  );
+}
+
+/* ======================= tela: Registro ======================= */
+function TelaRegistro() {
+  const datas = Object.keys(REGISTROS).sort().reverse();
+  const [data, setData] = useState(datas[0]);
+  const r = REGISTROS[data];
+  const baixarCsv = () => {
+    const linhas = [['data', 'item', 'tipo', 'previsto_inicio', 'previsto_fim', 'real_inicio', 'real_fim', 'resultado'], ...r.itens.map((x) => [data, ...x])];
+    const csv = linhas.map((l) => l.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+    a.download = `registro-${data}.csv`;
+    a.click();
+  };
+  const corDoResultado = (t) => (t.startsWith('ok') ? 'verde' : t.startsWith('pulado') || t.startsWith('falhou') ? 'vermelho' : 'ambar');
+  return (
+    <div>
+      <div className="flex items-center gap-3 mb-4">
+        <select className={cn(classeEntrada, 'w-56')} value={data} onChange={(e) => setData(e.target.value)}>
+          {datas.map((d) => <option key={d} value={d}>{DIAS[diaDaSemana(d)]} {dataBr(d)}</option>)}
+        </select>
+        <Botao variante="contorno" className="ml-auto" onClick={baixarCsv}>Baixar CSV</Botao>
+      </div>
+      <Cartao titulo="O que foi ao ar">
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-muted-foreground"><tr><th className="py-1">Item</th><th>Previsto</th><th>Real</th><th>Resultado</th></tr></thead>
+          <tbody className="divide-y divide-border">
+            {r.itens.map((x, i) => <tr key={i}><td className="py-1.5">{x[0]} <span className="text-xs text-muted-foreground">({x[1]})</span></td><td className="tabular">{x[2]}–{x[3]}</td><td className="tabular">{x[4]}–{x[5]}</td><td><Selo cor={corDoResultado(x[6])}>{x[6]}</Selo></td></tr>)}
+          </tbody>
+        </table>
+      </Cartao>
+      <Cartao titulo="GCs" className="mt-4">
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-muted-foreground"><tr><th className="py-1">Item</th><th>GC</th><th>Previsto</th><th>Real</th><th>Resultado</th></tr></thead>
+          <tbody className="divide-y divide-border">
+            {r.gcs.map((x, i) => <tr key={i}><td className="py-1.5">{x[0]}</td><td>{x[1]}</td><td className="tabular">{x[2]}</td><td className="tabular">{x[3]}–{x[4]}</td><td><Selo cor={corDoResultado(x[5])}>{x[5]}</Selo></td></tr>)}
+          </tbody>
+        </table>
+      </Cartao>
+      <Cartao titulo="Eventos e avisos" className="mt-4">
+        {r.eventos.map((x, i) => <div key={i} className="text-sm py-1 flex gap-3"><span className="tabular text-muted-foreground w-20">{x[0]}</span><Selo>{x[1]}</Selo><span>{x[2]}</span></div>)}
+      </Cartao>
+    </div>
+  );
+}
+
+/* ======================= tela: Contingência ======================= */
+function TelaContingencia({ db }) {
+  const existe = (n) => VMIX_INPUTS.some((x) => x.titulo === n);
+  return (
+    <div className="max-w-3xl space-y-4">
+      <Cartao titulo="Como a contingência funciona">
+        <div className="text-sm space-y-2">
+          <p>A contingência é um <b>input fixo do preset do vMix</b>: uma lista de peças curtas (vinhetas, chamadas, institucionais) tocando em loop. Ela é montada e mantida no próprio vMix, não aqui.</p>
+          <p>Ela entra quando sobra tempo antes de um horário fixo, quando uma live não chega ou cai, e quando um vídeo falha. Na hora do fixo, o corte é seco, mesmo no meio de uma peça.</p>
+          <p>Se a contingência falhar, entra a <b>tela de segurança</b> (outro input fixo: imagem com logo). Nunca fica preto.</p>
+        </div>
+        <div className="flex items-center gap-2 text-sm mt-4">
+          <span className="border border-border rounded px-3 py-1.5">Item da grade</span>→
+          <span className="border border-border rounded px-3 py-1.5">Contingência</span>→
+          <span className="border border-border rounded px-3 py-1.5">Tela de segurança</span>
+        </div>
+      </Cartao>
+      <Cartao titulo="Inputs fixos no vMix agora">
+        {[['Contingência', 'Contingência'], ['Tela de segurança', 'Tela de segurança'], ['Rede Minas', 'Rede Minas']].map(([papel, titulo]) => (
+          <div key={papel} className="flex items-center gap-2 text-sm py-1">
+            <Ponto ok={db.simulador.servicos.vmix && existe(titulo)} /> <span className="w-40">{papel}</span>
+            <span className="text-muted-foreground">input "{titulo}" {!db.simulador.servicos.vmix ? '(vMix sem resposta)' : existe(titulo) ? `(nº ${VMIX_INPUTS.find((x) => x.titulo === titulo).numero})` : 'não encontrado'}</span>
+          </div>
+        ))}
+        <div className="text-xs text-muted-foreground mt-2">Para trocar as peças, edite a lista do input "Contingência" no vMix e salve o preset.</div>
+      </Cartao>
+    </div>
+  );
+}
+
+/* ======================= tela: Configurações ======================= */
+function TelaConfig() {
+  const linha = (k, v) => <div className="flex text-sm py-1"><span className="w-64 text-muted-foreground">{k}</span><span className="font-mono">{v}</span></div>;
+  return (
+    <div className="max-w-3xl space-y-4">
+      <div className="text-sm bg-muted rounded px-4 py-3">Só leitura. Para mudar, edite <span className="font-mono">C:\playout\playout.config.json</span> e reinicie o serviço (veja o SERVICO.md).</div>
+      <Cartao titulo="vMix">
+        {linha('Endereço', 'http://127.0.0.1:8088')}
+        {linha('Input da Rede Minas', 'Rede Minas')}
+        {linha('Input da contingência', 'Contingência')}
+        {linha('Input da tela de segurança', 'Tela de segurança')}
+        {linha('Pasta dos snapshots', 'C:\\playout\\snapshots')}
+        {linha('Pasta das gravações', 'D:\\Gravacoes')}
+      </Cartao>
+      <Cartao titulo="NTV-GC">{linha('Endereço', 'http://localhost:3100/api')}</Cartao>
+      <Cartao titulo="Avisos">
+        {linha('Telegram', 'configurado (o token não é mostrado)')}
+        {linha('Sinal de vida externo', 'configurado')}
+      </Cartao>
+      <Cartao titulo="Vídeos">
+        {linha('Pastas liberadas para escolher', RAIZES.join('   '))}
+        {linha('ffprobe', 'C:\\ffmpeg\\bin\\ffprobe.exe')}
+        {linha('ffmpeg', 'C:\\ffmpeg\\bin\\ffmpeg.exe')}
+      </Cartao>
+      <Cartao titulo="Conferência">
+        {linha('Conferência semanal', 'sexta-feira, 18:00')}
+        {linha('Espaço mínimo para gravações', '50 GB')}
+      </Cartao>
+      <Cartao titulo="Tempos">
+        {linha('Paciência no começo de uma live', '5 min')}
+        {linha('Queda durante a live', '15 s')}
+        {linha('Live dada como encerrada', '60 s sem sinal')}
+        {linha('Preparo antes do primeiro item', '10 min')}
+      </Cartao>
+      <Cartao titulo="Serviço">
+        {linha('Porta', '3200')}
+        {linha('Banco', 'dados\\playout.sqlite')}
+      </Cartao>
+    </div>
+  );
+}
+
+/* ======================= simulador ======================= */
+const CENARIOS = [
+  ['Quarta 09/12 14:30 — semana, sem grade', '2026-12-09', 14 * 3600 + 30 * 60],
+  ['Sábado 12/12 05:52 — antes do primeiro item', '2026-12-12', 5 * 3600 + 52 * 60],
+  ['Sábado 12/12 07:42 — contingência antes do fixo', '2026-12-12', 7 * 3600 + 42 * 60],
+  ['Domingo 13/12 10:20 — live SRT-1', '2026-12-13', 10 * 3600 + 20 * 60],
+  ['Domingo 13/12 12:49:50 — GC "A seguir"', '2026-12-13', 12 * 3600 + 49 * 60 + 50],
+  ['Domingo 13/12 13:28 — Programa D perto do corte', '2026-12-13', 13 * 3600 + 28 * 60],
+];
+function Simulador({ db, mudar, resetar, toast }) {
+  const [aberto, setAberto] = useState(true);
+  const s = db.simulador;
+  if (!aberto) return <button className="fixed bottom-4 right-4 bg-amber-400 text-amber-950 rounded-full px-4 py-2 shadow-lg text-sm font-semibold z-30" onClick={() => setAberto(true)}>Simulador</button>;
+  const chegaEpisodio = () => {
+    mudar((d) => {
+      const p = d.arquivos['D:\\Programas\\Programa C'];
+      const n = p.arquivos.length + 40;
+      p.arquivos.push({ nome: `programa-c-ep-${n}.mp4`, modificado: `${s.data}T${hm(s.segundos)}`, duracao: 51 * 60 });
+    });
+    toast('Chegou um episódio novo na pasta do Programa C');
+  };
+  return (
+    <div className="fixed bottom-4 right-4 w-80 bg-amber-50 border-2 border-amber-400 rounded-lg shadow-xl z-30 text-sm">
+      <div className="px-3 py-2 border-b border-amber-300 flex items-center font-semibold text-amber-950">Simulador (só no protótipo)<button className="ml-auto" onClick={() => setAberto(false)}>—</button></div>
+      <div className="p-3 space-y-3">
+        <div>
+          <div className="text-xs font-medium mb-1">Ir para</div>
+          <select className={classeEntrada} value="" onChange={(e) => { const c = CENARIOS[+e.target.value]; mudar((d) => { d.simulador.data = c[1]; d.simulador.segundos = c[2]; d.manual = null; }); }}>
+            <option value="">{DIAS_CURTOS[diaDaSemana(s.data)]} {dataCurta(s.data)} {hms(s.segundos)} — escolher…</option>
+            {CENARIOS.map((c, i) => <option key={i} value={i}>{c[0]}</option>)}
+          </select>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium">Velocidade</span>
+          {[1, 10, 60].map((v) => <button key={v} onClick={() => mudar((d) => (d.simulador.velocidade = v))} className={cn('px-2 py-0.5 rounded border text-xs', s.velocidade === v ? 'bg-amber-400 border-amber-500' : 'border-amber-300')}>{v}×</button>)}
+          <button className="ml-auto text-xs underline" onClick={() => mudar((d) => (d.simulador.segundos = Math.min(86399, d.simulador.segundos + 60)))}>+1 min</button>
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          {Object.keys(s.sinais).map((k) => <label key={k} className="flex items-center gap-1"><input type="checkbox" checked={s.sinais[k]} onChange={(e) => mudar((d) => (d.simulador.sinais[k] = e.target.checked))} /> sinal {k}</label>)}
+          {[['vmix', 'vMix responde'], ['ntvgc', 'NTV-GC responde'], ['telegram', 'Telegram responde']].map(([k, n]) => <label key={k} className="flex items-center gap-1"><input type="checkbox" checked={s.servicos[k]} onChange={(e) => mudar((d) => (d.simulador.servicos[k] = e.target.checked))} /> {n}</label>)}
+        </div>
+        <div className="flex flex-col gap-1">
+          <Botao variante="contorno" onClick={chegaEpisodio}>Chega episódio novo do Programa C</Botao>
+          <Botao variante="fantasma" className="text-xs" onClick={resetar}>Voltar os dados ao começo</Botao>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ======================= app ======================= */
+const ABAS = [['noar', 'No ar'], ['modelo', 'Grade modelo'], ['semana', 'Fim de semana'], ['registro', 'Registro'], ['contingencia', 'Contingência'], ['config', 'Configurações']];
+function App() {
+  const [db, setDb] = useState(carregar);
+  const [aba, setAba] = useState(() => (ABAS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : 'noar'));
+  useEffect(() => { history.replaceState(null, '', `${location.pathname}${location.search}#${aba}`); }, [aba]);
+  const [dataAberta, setDataAberta] = useState(null);
+  const [aviso, setAviso] = useState(null);
+  useEffect(() => { localStorage.setItem(CHAVE, JSON.stringify(db)); }, [db]);
+  useEffect(() => {
+    // A tela "No ar" consulta a API a cada 500 ms; aqui o relógio do simulador anda no mesmo ritmo.
+    const t = setInterval(() => setDb((d) => ({ ...d, simulador: { ...d.simulador, segundos: Math.min(86399, d.simulador.segundos + 0.5 * d.simulador.velocidade) } })), 500);
+    return () => clearInterval(t);
+  }, []);
+  const mudar = (fn) => setDb((d) => { const c = clonar(d); fn(c); return c; });
+  const toast = (texto, tipo) => { setAviso({ texto, tipo, id: Math.random() }); };
+  useEffect(() => { if (!aviso) return; const t = setTimeout(() => setAviso(null), 4000); return () => clearTimeout(t); }, [aviso]);
+  const irPara = (a, data) => { setDataAberta(data ?? null); setAba(a); };
+  const props = { db, mudar, toast, irPara };
+  return (
+    <div className="min-h-screen flex flex-col">
+      <header className="bg-primary text-primary-foreground px-6 py-3 flex items-center gap-6">
+        <h1 className="font-bold text-lg">NTV Playout</h1>
+        <nav className="flex gap-2">
+          {ABAS.map(([k, n]) => <button key={k} onClick={() => irPara(k)} className={cn('px-3 py-1 rounded transition', aba === k ? 'bg-white/15' : 'hover:bg-white/10')}>{n}</button>)}
+        </nav>
+        <div className="ml-auto text-sm tabular opacity-90">{DIAS_CURTOS[diaDaSemana(db.simulador.data)]} {dataCurta(db.simulador.data)} · {hms(db.simulador.segundos)}</div>
+      </header>
+      <div className="bg-amber-100 text-amber-900 text-xs px-6 py-1">Protótipo: dados de mentira, guardados só neste navegador. Nada fala com o vMix. Use o simulador (canto inferior direito) para mudar a hora e provocar situações.</div>
+      <main className="flex-1 p-6 max-w-6xl w-full mx-auto pb-72">
+        {aba === 'noar' && <TelaNoAr {...props} />}
+        {aba === 'modelo' && <TelaModelo {...props} />}
+        {aba === 'semana' && <TelaSemana key={dataAberta ?? 'x'} {...props} dataInicial={dataAberta} />}
+        {aba === 'registro' && <TelaRegistro />}
+        {aba === 'contingencia' && <TelaContingencia db={db} />}
+        {aba === 'config' && <TelaConfig />}
+      </main>
+      <Simulador db={db} mudar={mudar} toast={toast} resetar={() => { setDb(estadoInicial()); toast('Dados voltaram ao começo'); }} />
+      {aviso && <div key={aviso.id} className={cn('fixed top-16 right-6 z-50 px-4 py-2 rounded shadow-lg text-sm max-w-md', aviso.tipo === 'erro' ? 'bg-red-600 text-white' : 'bg-gray-900 text-white')}>{aviso.texto}</div>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('raiz')).render(<App />);
+</script>
+</body>
+</html>
