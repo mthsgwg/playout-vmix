@@ -1,5 +1,6 @@
 import { screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactElement } from 'react';
 import { Toaster } from 'sonner';
 import { describe, expect, it } from 'vitest';
 import type { EstadoDosServicos, GcPadrao, ItemModelo, ModeloDoDia, ResumoDaGrade, SituacaoNoAr } from '@/api/tipos';
@@ -66,13 +67,14 @@ function semMotor(extra: Partial<SituacaoNoAr>): SituacaoNoAr {
   });
 }
 
-function abrir(rotas: Record<string, RotaFalsa>) {
+/** A tela com as `rotas` falsas; `avisos` é o `Toaster` (um com outra duração, para ver o aviso que não some). */
+function abrir(rotas: Record<string, RotaFalsa>, avisos: ReactElement = <Toaster />) {
   const falsa = instalarApiFalsa({ 'GET /servicos': () => SERVICOS, 'GET /gcs': () => GCS, ...rotas });
   const user = userEvent.setup();
   renderizar(
     <>
       <TelaNoAr />
-      <Toaster />
+      {avisos}
     </>,
     { rota: '/no-ar' },
   );
@@ -259,6 +261,101 @@ describe('Tela No ar — grade em andamento', () => {
     expect(await screen.findByText('nenhuma grade no ar')).toBeInTheDocument();
     expect(screen.queryByText(/Automação parada/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Assumir manual' })).toBeEnabled();
+  });
+
+  describe('o comando que valeu mas não foi gravado (500), ou sem resposta: o aviso fica até o operador fechar', () => {
+    const MANUAL_SEM_GRAVAR = 'o manual vale agora, mas não foi gravado: se o serviço reiniciar, ele volta ao automático';
+    const RETOMADA_SEM_GRAVAR =
+      'a automação foi retomada agora, mas isso não foi gravado: se o serviço reiniciar, ele volta ao manual';
+    // Aqui os avisos comuns somem em 200 ms: o que não pode sumir tem que ficar bem depois disso.
+    const AVISO_CURTO = <Toaster duration={200} />;
+    const esperar = (ms: number) => new Promise((pronto) => setTimeout(pronto, ms));
+
+    it.each([
+      ['assumir manual, 500', 'Assumir manual', false, 'POST /no-ar/assumir-manual', falhaDaApi(500, [MANUAL_SEM_GRAVAR]), MANUAL_SEM_GRAVAR],
+      ['retomar, 500', 'Retomar', true, 'POST /no-ar/retomar', falhaDaApi(500, [RETOMADA_SEM_GRAVAR]), RETOMADA_SEM_GRAVAR],
+      ['assumir manual, sem resposta', 'Assumir manual', false, 'POST /no-ar/assumir-manual', falhaDeRede(), 'o serviço do playout não respondeu'],
+    ])('%s', async (_nome, botao, manual, rota, falha, texto) => {
+      const { user } = abrir(
+        {
+          'GET /no-ar': () => noAr(manual ? { manual: true, manualDesde: t('10:05') } : {}),
+          [rota]: () => {
+            throw falha;
+          },
+        },
+        AVISO_CURTO,
+      );
+      await user.click((await screen.findAllByRole('button', { name: botao }))[0]);
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: botao }));
+
+      const aviso = (await screen.findByText(texto)).closest<HTMLElement>('[data-sonner-toast]')!;
+      await esperar(800);
+      expect(screen.getByText(texto)).toBeInTheDocument();
+      await user.click(within(aviso).getByRole('button', { name: 'Close toast' }));
+      await waitFor(() => expect(screen.queryByText(texto)).toBeNull());
+    });
+
+    it('a recusa (409) é um aviso comum: some sozinho', async () => {
+      const { user } = abrir(
+        {
+          'GET /no-ar': () => noAr(),
+          'POST /no-ar/assumir-manual': () => {
+            throw falhaDaApi(409, ['nenhuma grade no ar']);
+          },
+        },
+        AVISO_CURTO,
+      );
+      await user.click(await screen.findByRole('button', { name: 'Assumir manual' }));
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Assumir manual' }));
+      const aviso = (await screen.findByText('nenhuma grade no ar')).closest<HTMLElement>('[data-sonner-toast]')!;
+      expect(within(aviso).queryByRole('button', { name: 'Close toast' })).toBeNull();
+      await waitFor(() => expect(screen.queryByText('nenhuma grade no ar')).toBeNull(), { timeout: 2000 });
+    });
+  });
+
+  describe('a pergunta fecha se o estado muda com ela aberta (outra pessoa, a grade que acaba), sem mandar nada', () => {
+    it('"Assumir manual?" aberta e o serviço passa ao manual', async () => {
+      let manual = false;
+      const { falsa, user } = abrir({
+        'GET /no-ar': () => noAr(manual ? { manual: true, manualDesde: t('10:10') } : {}),
+        'POST /no-ar/assumir-manual': () => noAr({ manual: true, manualDesde: t('10:10') }),
+      });
+      await user.click(await screen.findByRole('button', { name: 'Assumir manual' }));
+      expect(screen.getByRole('dialog', { name: 'Assumir manual?' })).toBeInTheDocument();
+
+      manual = true;
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 3000 });
+      expect(screen.getByText('Automação parada — operação manual desde 10:10:00')).toBeInTheDocument();
+      expect(falsa.chamadas.some((c) => c.metodo === 'POST')).toBe(false);
+    });
+
+    it('"Assumir manual?" aberta e a grade acaba: a pergunta não volta quando o estado volta', async () => {
+      let estado = noAr();
+      const { falsa, user } = abrir({ 'GET /no-ar': () => estado });
+      await user.click(await screen.findByRole('button', { name: 'Assumir manual' }));
+
+      estado = semMotor({ fase: 'encerrada', agora: t('12:01') });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 3000 });
+      estado = noAr();
+      await screen.findByRole('button', { name: 'Assumir manual' }, { timeout: 3000 });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(falsa.chamadas.some((c) => c.metodo === 'POST')).toBe(false);
+    });
+
+    it('"Retomar a automação?" aberta e o serviço volta ao automático', async () => {
+      let manual = true;
+      const { falsa, user } = abrir({
+        'GET /no-ar': () => noAr(manual ? { manual: true, manualDesde: t('10:05') } : {}),
+        'POST /no-ar/retomar': () => noAr(),
+      });
+      await user.click((await screen.findAllByRole('button', { name: 'Retomar' }))[0]);
+      expect(screen.getByRole('dialog', { name: 'Retomar a automação?' })).toBeInTheDocument();
+
+      manual = false;
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 3000 });
+      expect(screen.getByRole('button', { name: 'Assumir manual' })).toBeInTheDocument();
+      expect(falsa.chamadas.some((c) => c.metodo === 'POST')).toBe(false);
+    });
   });
 
   it('manual: faixa com o desde, cartão esmaecido com "Pelo relógio, agora seria:" e Retomar', async () => {

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { enviar, mensagensDoErro } from '@/api/cliente';
+import { enviar, mensagensDoErro, statusDoErro } from '@/api/cliente';
 import { chaves, useGcs, useNoAr } from '@/api/consultas';
 import type { SituacaoNoAr } from '@/api/tipos';
 import { Button } from '@/componentes/ui/button';
@@ -91,7 +91,14 @@ export function TelaNoAr() {
       queryClient.setQueryData(chaves.noAr, nova);
       toast.success(COMANDOS[qual].feito);
     },
-    onError: (erro) => toast.error(mensagensDoErro(erro).join('; ')),
+    onError: (erro) => {
+      const texto = mensagensDoErro(erro).join('; ');
+      const status = statusDoErro(erro);
+      // A recusa (4xx) não mudou nada: aviso comum. O 500 é o comando que valeu mas não foi gravado (um reinício o
+      // desfaz), e sem resposta não se sabe se valeu: o aviso fica até o operador fechar.
+      if (status !== null && status < 500) toast.error(texto);
+      else toast.error(texto, { duration: Infinity, closeButton: true });
+    },
   });
 
   const executar = (qual: Comando) => {
@@ -119,6 +126,10 @@ export function TelaNoAr() {
   // A consulta falhou depois de ter dado certo: o que a tela tem é o da última resposta boa.
   const velho = consulta.isError;
   const emAndamento = s.atual !== null && (s.fase === 'noAr' || s.fase === 'preparo');
+  // Cada pergunta só vale enquanto o botão dela está na tela: se o estado muda com ela aberta (outra pessoa assumiu ou
+  // retomou, a grade acabou), ela fecha sem mandar nada, e não volta sozinha se o estado voltar.
+  const oferecido: Record<Comando, boolean> = { assumir: emAndamento && !s.manual, retomar: s.manual };
+  if (confirmar !== null && !oferecido[confirmar]) setConfirmar(null);
 
   return (
     <div>
@@ -180,7 +191,7 @@ export function TelaNoAr() {
         )}
       </div>
 
-      {confirmar === 'assumir' && (
+      {confirmar === 'assumir' && oferecido.assumir && (
         <Confirmar
           titulo="Assumir manual?"
           perigo
@@ -193,7 +204,7 @@ export function TelaNoAr() {
           onSim={() => executar('assumir')}
         />
       )}
-      {confirmar === 'retomar' && (
+      {confirmar === 'retomar' && oferecido.retomar && (
         <Confirmar
           titulo="Retomar a automação?"
           botao="Retomar"

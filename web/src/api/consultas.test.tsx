@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
-import { falhaDaApi, instalarApiFalsa } from '@/testes/api-falsa';
+import { falhaDaApi, falhaDeRede, instalarApiFalsa } from '@/testes/api-falsa';
 import {
   chaves,
   useGcs,
@@ -87,6 +87,25 @@ describe('consultas compartilhadas', () => {
     const consulta = client.getQueryCache().find({ queryKey: chaves.noAr })!;
     expect(consulta.observers[0].options.refetchInterval).toBe(500);
     expect(falsa.chamadas[0]).toMatchObject({ metodo: 'GET', url: '/no-ar', timeout: 3_000 });
+  });
+
+  it('No ar não repete o pedido que falhou (a nova tentativa é a próxima pergunta): o erro chega depois de uma falha', async () => {
+    let pedidos = 0;
+    instalarApiFalsa({
+      'GET /no-ar': () => {
+        pedidos++;
+        throw falhaDeRede();
+      },
+    });
+    // Como o cliente do app (`main.tsx`), que repete uma vez a consulta que falhou, esperando 1 s.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: 1 } } });
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const noAr = renderHook(() => useNoAr(), { wrapper });
+    await waitFor(() => expect(noAr.result.current.isError).toBe(true), { timeout: 400 });
+    expect(noAr.result.current.failureCount).toBe(1);
+    expect(pedidos).toBe(1);
+    noAr.unmount();
+    client.clear();
   });
 
   it('modelos e grades aceitam repetir a pergunta a cada tanto', () => {

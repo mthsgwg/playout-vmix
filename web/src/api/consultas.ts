@@ -72,12 +72,15 @@ interface Repetir {
 /**
  * O que está no ar agora. A tela pergunta a cada 500 ms; o serviço responde da memória, então um pedido que passa de
  * 3 s já é serviço com problema: o prazo curto faz a tela avisar logo, em vez de mostrar o estado velho como o de agora.
+ * Sem repetir o pedido que falhou (a próxima pergunta, 500 ms depois, é a nova tentativa): a faixa de "não responde"
+ * aparece na primeira falha, e não depois da espera de repetir.
  */
 export const useNoAr = () =>
   useQuery({
     queryKey: chaves.noAr,
     queryFn: () => ler<SituacaoNoAr>('/no-ar', undefined, { timeoutMs: 3_000 }),
     refetchInterval: 500,
+    retry: false,
   });
 
 /** O vMix, o NTV-GC e o Telegram respondem? Pergunta de novo a cada 5 s. */
