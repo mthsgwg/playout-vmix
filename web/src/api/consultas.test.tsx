@@ -3,7 +3,17 @@ import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { falhaDaApi, instalarApiFalsa } from '@/testes/api-falsa';
-import { chaves, useGcs, useGradesEntre, useInputsDoVmix, useModelos, useNoAr, useServicos } from './consultas';
+import {
+  chaves,
+  useGcs,
+  useGradesEntre,
+  useInputsDoVmix,
+  useModelo,
+  useModelos,
+  useNoAr,
+  usePlanoDoModelo,
+  useServicos,
+} from './consultas';
 
 function comQuery() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -82,5 +92,31 @@ describe('consultas compartilhadas', () => {
     const grades = client.getQueryCache().find({ queryKey: chaves.gradesEntre('2026-12-09', '2026-12-23') })!;
     expect(modelos.observers[0].options.refetchInterval).toBe(30_000);
     expect(grades.observers[0].options.refetchInterval).toBe(30_000);
+  });
+  it('o modelo de um dia e o plano dele; as chaves ficam sob "modelos", para quem invalida os modelos', async () => {
+    const plano = { data: '2026-12-12', itens: [], contingencias: [], conflitos: [], problemas: [] };
+    const falsa = instalarApiFalsa({
+      'GET /modelos/6': () => ({ diaSemana: 6, itens: [], gravacoes: [], versao: 77 }),
+      'GET /modelos/6/plano': () => plano,
+    });
+    const { wrapper } = comQuery();
+    const modelo = renderHook(() => useModelo(6), { wrapper });
+    const doModelo = renderHook(() => usePlanoDoModelo(6, 77), { wrapper });
+    await waitFor(() => expect(modelo.result.current.data?.versao).toBe(77));
+    await waitFor(() => expect(doModelo.result.current.data).toEqual(plano));
+    // O plano roda o ffprobe dos vídeos que ainda não estão no cache, um por vez: prazo maior que os 10 s de sempre.
+    expect(falsa.chamadas.find((c) => c.url === '/modelos/6/plano')?.timeout).toBeGreaterThanOrEqual(60_000);
+    expect(chaves.modelo(6).slice(0, 1)).toEqual(chaves.modelos);
+    expect(chaves.planoDoModelo(6, 77).slice(0, 2)).toEqual(chaves.modelo(6));
+  });
+
+  it('o plano é por versão do modelo; sem versão (o dia sem modelo) não pergunta: a API responderia 404', async () => {
+    const falsa = instalarApiFalsa({ 'GET /modelos/2/plano': () => ({}) });
+    const { wrapper } = comQuery();
+    const plano = renderHook(() => usePlanoDoModelo(2, null), { wrapper });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(plano.result.current.fetchStatus).toBe('idle');
+    expect(falsa.chamadas).toEqual([]);
+    expect(chaves.planoDoModelo(2, 5)).not.toEqual(chaves.planoDoModelo(2, 6));
   });
 });

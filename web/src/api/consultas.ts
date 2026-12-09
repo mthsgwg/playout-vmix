@@ -7,6 +7,7 @@ import type {
   InputDoVmix,
   ModeloDoDia,
   Origem,
+  PlanoPrevisto,
   PreviaDeOrigem,
   ResumoDaGrade,
   SituacaoNoAr,
@@ -21,6 +22,10 @@ export const chaves = {
   servicos: ['servicos'] as const,
   gcs: ['gcs'] as const,
   modelos: ['modelos'] as const,
+  /** O modelo de um dia: fica sob `modelos`, e invalidar os modelos o inclui. */
+  modelo: (dia: number) => ['modelos', dia] as const,
+  /** O plano de uma versão do modelo do dia (cada versão salva tem o seu). */
+  planoDoModelo: (dia: number, versao: number | null) => ['modelos', dia, 'plano', versao] as const,
   /** Todas as listas de grades, de qualquer intervalo: para invalidar depois de gerar, armar, apagar. */
   grades: ['grades'] as const,
   gradesEntre: (de: string, ate: string) => ['grades', de, ate] as const,
@@ -38,6 +43,12 @@ const PRAZO_DA_PASTA_MS = 30_000;
  * de outros.
  */
 const PRAZO_DO_FFPROBE_MS = 60_000;
+
+/**
+ * O plano previsto roda o ffprobe de cada vídeo que ainda não está no cache de durações, um por vez (até 15 s cada): na
+ * primeira vez, uma grade com muitos vídeos novos passa fácil dos 10 s de sempre.
+ */
+const PRAZO_DO_PLANO_MS = 120_000;
 
 /** O que uma tela pode pedir a mais de uma consulta compartilhada: perguntar de novo a cada tanto (ms). */
 interface Repetir {
@@ -77,6 +88,27 @@ export const useModelos = (opcoes: Repetir = {}) =>
     queryKey: chaves.modelos,
     queryFn: () => ler<ModeloDoDia[]>('/modelos'),
     ...opcoes,
+  });
+
+/** O modelo de um dia da semana (0 = domingo ... 6 = sábado), com a `versao` que o PUT leva de volta. */
+export const useModelo = (dia: number) =>
+  useQuery({
+    queryKey: chaves.modelo(dia),
+    queryFn: () => ler<ModeloDoDia>(`/modelos/${dia}`),
+  });
+
+/**
+ * O plano do modelo do dia na próxima data dele: horários, contingências, conflitos e problemas com os vídeos que estão
+ * hoje nas pastas. Um por `versao`: salvar o modelo muda a versão, e o plano é pedido de novo. Sem versão (o dia sem
+ * modelo), não pergunta: a API responderia 404.
+ */
+export const usePlanoDoModelo = (dia: number, versao: number | null) =>
+  useQuery({
+    queryKey: chaves.planoDoModelo(dia, versao),
+    queryFn:
+      versao === null
+        ? skipToken
+        : () => ler<PlanoPrevisto>(`/modelos/${dia}/plano`, undefined, { timeoutMs: PRAZO_DO_PLANO_MS }),
   });
 
 /** As grades de `de` a `ate`, as duas inclusive (a API aceita até 31 dias depois de `de`). */

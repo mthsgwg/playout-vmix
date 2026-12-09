@@ -1,0 +1,341 @@
+import { useState } from 'react';
+import type { AcaoGc, Excecoes, GcPadrao, ItemModelo, ItemPrevisto, PlanoPrevisto, Previa } from '@/api/tipos';
+import { Button } from '@/componentes/ui/button';
+import { Confirmar } from '@/componentes/ui/confirmar';
+import { Selo } from '@/componentes/ui/selo';
+import { duracaoTexto, horaDe, msParaHms, quando } from '@/lib/tempo';
+import { descreverTransicao, nomeDoCaminho } from '@/lib/texto';
+import { cn } from '@/lib/utils';
+import { selosDoItem } from './selos';
+
+type Modo = 'modelo' | 'data';
+
+/** Uma linha da lista: um item, ou a contingência entre dois itens. */
+type Linha =
+  | { tipo: 'item'; item: ItemModelo; indice: number; previsto: ItemPrevisto | undefined }
+  | { tipo: 'contingencia'; inicio: number; fim: number };
+
+const NENHUM: ReadonlySet<string> = new Set();
+
+/** 'HH:MM' de um horário 'HH:MM:SS'; com os segundos, se não são zero. */
+const horarioCurto = (horario: string): string => (horario.endsWith(':00') ? horario.slice(0, 5) : horario);
+
+/**
+ * Os itens na ordem, cada um com o que o plano previu para ele (pelo id), e cada contingência do plano logo antes do
+ * primeiro item que começa depois dela.
+ */
+function montarLinhas(itens: readonly ItemModelo[], plano: PlanoPrevisto | undefined): Linha[] {
+  const previstos = new Map(plano?.itens.map((p) => [p.itemId, p]));
+  const contingencias = [...(plano?.contingencias ?? [])];
+  const linhas: Linha[] = [];
+  itens.forEach((item, indice) => {
+    const previsto = previstos.get(item.id);
+    while (previsto !== undefined && contingencias.length > 0 && contingencias[0].fim <= previsto.inicio) {
+      linhas.push({ tipo: 'contingencia', ...contingencias.shift()! });
+    }
+    linhas.push({ tipo: 'item', item, indice, previsto });
+  });
+  for (const c of contingencias) linhas.push({ tipo: 'contingencia', ...c });
+  return linhas;
+}
+
+/** `+00:00:05 GC "Programa C" por 8 s`: depois do início (+) ou antes do fim (−). */
+function textoDoGc(gc: AcaoGc, gcs: readonly GcPadrao[]): string {
+  const nome = gcs.find((g) => g.id === gc.gcPadraoId)?.nome ?? gc.gcPadraoId;
+  const sinal = gc.referencia === 'inicio' ? '+' : '−';
+  const segundos = String(gc.duracaoMs / 1000).replace('.', ',');
+  return `${sinal}${msParaHms(gc.deslocamentoMs)} GC "${nome}" por ${segundos} s`;
+}
+
+/** A coluna da esquerda: no modelo, FIXO e o horário ou EM SEGUIDA e "≈" o previsto; na data, o previsto inteiro. */
+function Horario({ item, previsto, modo }: { item: ItemModelo; previsto: ItemPrevisto | undefined; modo: Modo }) {
+  const fixo = item.inicio.tipo === 'fixo';
+  if (modo === 'data') {
+    return (
+      <>
+        <div className="font-semibold">
+          {previsto === undefined ? '…' : `${horaDe(previsto.inicio)}–${horaDe(previsto.fim)}`}
+        </div>
+        <div className="mt-0.5">{fixo ? <Selo cor="azul">FIXO</Selo> : <Selo>EM SEGUIDA</Selo>}</div>
+      </>
+    );
+  }
+  if (item.inicio.tipo === 'fixo') {
+    return (
+      <>
+        <Selo cor="azul">FIXO</Selo> <span className="font-semibold">{horarioCurto(item.inicio.horario)}</span>
+      </>
+    );
+  }
+  return (
+    <>
+      <Selo>EM SEGUIDA</Selo>
+      <div className="mt-0.5 text-xs text-muted-foreground">≈ {previsto === undefined ? '…' : horaDe(previsto.inicio)}</div>
+    </>
+  );
+}
+
+/**
+ * De onde vem o vídeo. A live: input, limite e reserva (na data, o arquivo da reserva). O gravado: a pasta ou o arquivo
+ * e o vídeo do plano ("hoje seria" no modelo; "vai entrar" na data; o selo "congelado" na data armada).
+ */
+function Fonte({
+  item,
+  previsto,
+  modo,
+  armada,
+}: {
+  item: ItemModelo;
+  previsto: ItemPrevisto | undefined;
+  modo: Modo;
+  armada: boolean;
+}) {
+  if (item.tipo === 'live') {
+    const reserva = previsto?.reserva ?? null;
+    return (
+      <div className="text-sm">
+        <div>
+          Input <b>{item.input}</b> · limite {horarioCurto(item.limite)}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          Reserva:{' '}
+          {item.reserva === null ? (
+            'nenhuma'
+          ) : (
+            <>
+              {item.reserva.tipo === 'pasta' ? 'pasta' : 'arquivo'}{' '}
+              <span className="font-mono">{nomeDoCaminho(item.reserva.caminho)}</span>
+              {modo === 'data' && reserva !== null && (
+                <>
+                  {' '}
+                  → {nomeDoCaminho(reserva.caminho)} ({quando(reserva.modificadoEm)})
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+  const arquivo = previsto?.arquivo ?? null;
+  const detalhes = [arquivo?.duracaoMs == null ? null : duracaoTexto(arquivo.duracaoMs), arquivo && quando(arquivo.modificadoEm)]
+    .filter((d) => d !== null)
+    .join(' · ');
+  return (
+    <div className="text-sm">
+      <div className="font-mono text-xs">
+        {item.origem.tipo === 'pasta' ? '📁 ' : '🎞 '}
+        {item.origem.caminho}
+      </div>
+      {arquivo !== null && (
+        <div className="mt-0.5 text-xs">
+          {modo === 'data' && armada ? (
+            <Selo cor="azul" title="Escolhido quando a grade foi armada">
+              congelado
+            </Selo>
+          ) : (
+            <span className="text-muted-foreground">{modo === 'modelo' ? 'hoje seria' : 'vai entrar'}</span>
+          )}{' '}
+          <b>{nomeDoCaminho(arquivo.caminho)}</b> <span className="text-muted-foreground">{`· ${detalhes}`}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A lista dos itens de um dia, como no protótipo, para a Grade modelo (`modo` 'modelo') e para a grade de uma data
+ * (`modo` 'data', com as `excecoes`, a `previa` e, armada, o selo "congelado" e o episódio mais novo). Os horários, os
+ * vídeos, as contingências, os conflitos e os problemas vêm do `plano` (sem ele, "…"). As ações dizem o índice do item;
+ * tirar pergunta antes. Os itens em `semAcoes` (os que já foram ao ar) ficam esmaecidos e sem ações; `ocupado`
+ * (salvando) desliga todas. `dia` é o que o texto de tirar diz: no modelo, o nome do dia ('sábado'); na data, a data
+ * ('12/12/2026').
+ */
+export function ListaDeItens({
+  itens,
+  plano,
+  modo,
+  dia,
+  excecoes,
+  previa,
+  armada = false,
+  semAcoes = NENHUM,
+  ocupado = false,
+  gcs,
+  onSubir,
+  onDescer,
+  onEditar,
+  onTirar,
+  onTrocarEpisodio,
+}: {
+  itens: readonly ItemModelo[];
+  plano: PlanoPrevisto | undefined;
+  modo: Modo;
+  dia: string;
+  excecoes?: Excecoes;
+  previa?: readonly Previa[];
+  armada?: boolean;
+  semAcoes?: ReadonlySet<string>;
+  ocupado?: boolean;
+  gcs: readonly GcPadrao[];
+  onSubir: (indice: number) => void;
+  onDescer: (indice: number) => void;
+  onEditar: (indice: number) => void;
+  onTirar: (indice: number) => void;
+  onTrocarEpisodio?: (indice: number) => void;
+}) {
+  // O id, e não o índice: se a lista mudar com a pergunta aberta, tira o item certo (ou nenhum).
+  const [tirando, setTirando] = useState<string | null>(null);
+  const aTirar = itens.find((item) => item.id === tirando);
+
+  const textoDeTirar = (nome: string): string =>
+    modo === 'modelo'
+      ? `"${nome}" sai do modelo de ${dia}. As grades já geradas não mudam.`
+      : `"${nome}" sai só de ${dia}. O modelo não muda.`;
+
+  return (
+    <div>
+      {itens.length === 0 && (
+        <div className="text-sm text-muted-foreground">
+          {modo === 'modelo' ? 'Sem itens: neste dia o playout não age.' : 'Grade vazia.'}
+        </div>
+      )}
+      <ul aria-label="Itens" className="divide-y divide-border">
+        {montarLinhas(itens, plano).map((linha) => {
+          if (linha.tipo === 'contingencia') {
+            return (
+              <li
+                key={`contingencia-${linha.inicio}`}
+                className="flex gap-4 bg-muted/60 px-1 py-1.5 text-xs italic text-muted-foreground"
+              >
+                <span className="w-28 shrink-0 tabular-nums">{`${horaDe(linha.inicio)}–${horaDe(linha.fim)}`}</span>
+                <span>contingência · {duracaoTexto(linha.fim - linha.inicio)}</span>
+              </li>
+            );
+          }
+          const { item, indice, previsto } = linha;
+          const semAcao = semAcoes.has(item.id);
+          const anterior = itens[indice - 1];
+          const maisNovo = armada && !semAcao ? (previa?.find((p) => p.itemId === item.id)?.maisNovo ?? null) : null;
+          const selos = selosDoItem({
+            item,
+            previsto,
+            problemas: plano?.problemas.filter((p) => p.itemId === item.id).map((p) => p.texto) ?? [],
+            conflito: plano?.conflitos.find((c) => c.itemId === item.id)?.texto ?? null,
+            excecao: excecoes?.itens[item.id],
+          });
+          return (
+            <li key={item.id} aria-label={item.nome} className={cn('flex gap-4 px-1 py-2', semAcao && 'opacity-50')}>
+              <div className="w-28 shrink-0 text-sm tabular-nums">
+                <Horario item={item} previsto={previsto} modo={modo} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div>
+                  <span className="font-semibold">{item.nome}</span>{' '}
+                  <span className="text-xs text-muted-foreground">
+                    {`· ${item.tipo === 'live' ? 'Live SRT' : 'Gravado'} · ${descreverTransicao(item.transicao)}`}
+                  </span>
+                </div>
+                <Fonte item={item} previsto={previsto} modo={modo} armada={armada} />
+                {item.gcs.length > 0 && (
+                  <div className="mt-1 space-y-0.5">
+                    {item.gcs.map((gc, i) => (
+                      <div key={i} className="text-xs tabular-nums text-muted-foreground">
+                        {textoDoGc(gc, gcs)}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {selos.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {selos.map((selo, i) => (
+                      <Selo key={i} cor={selo.cor}>
+                        {selo.texto}
+                      </Selo>
+                    ))}
+                  </div>
+                )}
+                {maisNovo !== null && (
+                  <div className="mt-1 flex items-center gap-2 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-xs">
+                    <span>
+                      Chegou episódio mais novo: <b>{nomeDoCaminho(maisNovo.caminho)}</b> ({quando(maisNovo.modificadoEm)})
+                    </span>
+                    {onTrocarEpisodio && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="ml-auto h-6"
+                        disabled={ocupado}
+                        onClick={() => onTrocarEpisodio(indice)}
+                      >
+                        Trocar para este
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+              <div className="flex shrink-0 items-start gap-1">
+                {semAcao ? (
+                  <span className="text-xs text-muted-foreground">já foi ao ar</span>
+                ) : (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Subir"
+                      title="Subir"
+                      // O item de cima já foi ao ar: não dá para passar à frente dele.
+                      disabled={ocupado || anterior === undefined || semAcoes.has(anterior.id)}
+                      onClick={() => onSubir(indice)}
+                    >
+                      ↑
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Descer"
+                      title="Descer"
+                      disabled={ocupado || indice === itens.length - 1}
+                      onClick={() => onDescer(indice)}
+                    >
+                      ↓
+                    </Button>
+                    <Button variant="outline" size="sm" disabled={ocupado} onClick={() => onEditar(indice)}>
+                      Editar
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Tirar"
+                      title="Tirar"
+                      disabled={ocupado}
+                      onClick={() => setTirando(item.id)}
+                    >
+                      ✕
+                    </Button>
+                  </>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {excecoes !== undefined && excecoes.tirados.length > 0 && (
+        <p className="mt-3 text-xs text-muted-foreground">Tirados só nesta data: {excecoes.tirados.join(', ')}</p>
+      )}
+      {aTirar !== undefined && (
+        <Confirmar
+          titulo={modo === 'modelo' ? 'Tirar o item do modelo?' : 'Tirar o item desta data?'}
+          texto={textoDeTirar(aTirar.nome)}
+          botao="Tirar"
+          perigo
+          onNao={() => setTirando(null)}
+          onSim={() => {
+            setTirando(null);
+            onTirar(itens.indexOf(aTirar));
+          }}
+        />
+      )}
+    </div>
+  );
+}
