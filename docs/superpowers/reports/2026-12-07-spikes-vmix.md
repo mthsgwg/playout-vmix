@@ -294,10 +294,21 @@ novo). A conferência do estado continua valendo para o caso de depois de um rei
 
 | # | O quê | Onde | Quando |
 |---|---|---|---|
-| 1 | Na troca de uma gravação para outra, mandar `StartRecording` sem conferir o estado (hoje o segundo item seguido não é gravado) | `executor.ts` / `adaptador-vmix.ts` | correção do código existente |
-| 2 | "Imagem igual" por PSNR ≥ 45 dB (ffmpeg), não por hash (hoje uma tela congelada na origem e sem som vai ao ar) | `detector-de-sinal.ts` / `snapshots-vmix.ts`, config do `ffmpeg` | correção do código existente |
+| 1 | Na troca de uma gravação para outra, mandar `StartRecording` sem conferir o estado (o segundo item seguido não era gravado) | `adaptador-vmix.ts` | **feita** (2026-12-09): até 1 s depois do pedido oposto, não confere o estado |
+| 2 | "Imagem igual" por PSNR ≥ 45 dB (ffmpeg), não por hash (uma tela congelada na origem e sem som ia ao ar) | `detector-de-sinal.ts` / `snapshots-vmix.ts` / `cinza-ffmpeg.ts`, `midia.ffmpeg` | **feita** (2026-12-09); veja abaixo |
 | 3 | Reabrir o vMix por uma tarefa agendada interativa do usuário do vMix, disparada pelo serviço; nunca matar o vMix sem esse caminho | instalador e runtime | Plano 5 |
 | 4 | Depois de reabrir, `StartExternal` e conferir `<external>` | runtime | Plano 5 |
 | 5 | Login automático: Autologon da Sysinternals para conta de domínio; avisar que senha que expira quebra a volta sozinha | instalador e documentação | Plano 5 |
 | 6 | Registro: guardar o `filename1` do `<recording>` (arquivo em que cada item foi gravado) | registro | Plano 4 ou 5 (opcional) |
+
+**Como ficou a correção 2.** Conferida com os snapshots do S1 pelo código novo (`CinzaFfmpeg` + `psnrDb`): imagem
+congelada na origem, 53,1 a 64,2 dB entre snapshots seguidos e 54,2 a 55,3 dB contra o primeiro da série (todos ≥ 45);
+SRT caído, snapshots idênticos; imagem andando, 2,0 a 36 dB, menos os dois cartões parados de 70,9 dB, que tinham som.
+O ffmpeg levou ~27 ms por snapshot (Mac). Sem ffmpeg na máquina, só o hash decide, como antes. Se o ffmpeg falha
+depois de ter funcionado, o snapshot sem a imagem em cinza não decide nada, e com o áudio zerado por 10 s sem imagem
+comparável a live é tratada como sem sinal. Resta uma janela pequena: o detector é recriado a cada grade, e se o
+ffmpeg falhar já nos dois primeiros snapshots de uma grade, esses dois são comparados só pelo hash.
+
+**No ensaio:** o passo 6 do teste das lives (`api/ENSAIO.md`) congela a imagem no envio, sem som; a contingência deve
+entrar em ~15 s.
 
