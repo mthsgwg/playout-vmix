@@ -8,12 +8,16 @@ import {
   useGcs,
   useGrade,
   useGradesEntre,
+  useConfiguracao,
+  useDatasDoRegistro,
   useInputsDoVmix,
+  useInputsFixos,
   useModelo,
   useModelos,
   useNoAr,
   usePlanoDaGrade,
   usePlanoDoModelo,
+  useRegistro,
   useServicos,
 } from './consultas';
 
@@ -160,5 +164,51 @@ describe('consultas compartilhadas', () => {
     // O plano fica sob a grade da data; nenhum dos dois é uma lista de grades.
     expect(chaves.planoDaGrade('2026-12-12', 77).slice(0, 2)).toEqual(chaves.grade('2026-12-12'));
     expect(chaves.grade('2026-12-12')[0]).not.toEqual(chaves.grades[0]);
+  });
+
+  it('o registro: as datas, o registro de uma data (as duas sob "registro") e o que o serviço devolve', async () => {
+    const registro = { data: '2026-12-10', itens: [], gcs: [], eventos: [] };
+    const falsa = instalarApiFalsa({
+      'GET /registro': () => ['2026-12-10', '2026-12-05'],
+      'GET /registro/2026-12-10': () => registro,
+    });
+    const { client, wrapper } = comQuery();
+    const datas = renderHook(() => useDatasDoRegistro(), { wrapper });
+    const doDia = renderHook(() => useRegistro('2026-12-10'), { wrapper });
+    await waitFor(() => expect(datas.result.current.data).toEqual(['2026-12-10', '2026-12-05']));
+    await waitFor(() => expect(doDia.result.current.data).toEqual(registro));
+    expect(falsa.chamadas.map((c) => c.url).sort()).toEqual(['/registro', '/registro/2026-12-10']);
+    // O registro do dia em andamento muda a cada item que termina: a tela o lê de novo; a lista de datas, de vez em quando.
+    expect(client.getQueryCache().find({ queryKey: chaves.registroDaData('2026-12-10') })!.observers[0].options.refetchInterval).toBe(10_000);
+    expect(client.getQueryCache().find({ queryKey: chaves.registro, exact: true })!.observers[0].options.refetchInterval).toBe(60_000);
+    expect(chaves.registroDaData('2026-12-10').slice(0, 1)).toEqual(chaves.registro);
+    expect(chaves.registroDaData('2026-12-10')).not.toEqual(chaves.registroDaData('2026-12-05'));
+  });
+
+  it('os inputs fixos (lidos a cada 5 s; com o vMix fora, é erro) e a configuração (lida uma vez)', async () => {
+    const fixos = [{ papel: 'redeMinas', ref: '2', numero: 2, titulo: 'Rede Minas', problema: null }];
+    instalarApiFalsa({
+      'GET /vmix/fixos': () => fixos,
+      'GET /configuracao': () => ({ servico: { porta: 3200, banco: 'dados/playout.sqlite' } }),
+    });
+    const { client, wrapper } = comQuery();
+    const doVmix = renderHook(() => useInputsFixos(), { wrapper });
+    const config = renderHook(() => useConfiguracao(), { wrapper });
+    await waitFor(() => expect(doVmix.result.current.data).toEqual(fixos));
+    await waitFor(() => expect(config.result.current.data?.servico.porta).toBe(3200));
+    expect(client.getQueryCache().find({ queryKey: chaves.inputsFixos })!.observers[0].options.refetchInterval).toBe(5_000);
+    // A configuração só muda com o serviço reiniciado: uma leitura por abertura da tela, sem repetir o pedido à toa.
+    expect(client.getQueryCache().find({ queryKey: chaves.configuracao })!.observers[0].options.refetchInterval).toBeFalsy();
+  });
+
+  it('vMix fora: os inputs fixos chegam como erro 422 ao gancho', async () => {
+    instalarApiFalsa({
+      'GET /vmix/fixos': () => {
+        throw falhaDaApi(422, ['vMix não respondeu (tempo esgotado)']);
+      },
+    });
+    const { wrapper } = comQuery();
+    const fixos = renderHook(() => useInputsFixos(), { wrapper });
+    await waitFor(() => expect(fixos.result.current.isError).toBe(true));
   });
 });

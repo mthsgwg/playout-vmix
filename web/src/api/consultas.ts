@@ -1,15 +1,18 @@
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { ler, statusDoErro } from './cliente';
 import type {
+  ConfiguracaoPublica,
   ConteudoDePasta,
   EstadoDosServicos,
   GcPadrao,
   GradeDaTela,
   InputDoVmix,
+  InputFixo,
   ModeloDoDia,
   Origem,
   PlanoPrevisto,
   PreviaDeOrigem,
+  RegistroDoDia,
   ResumoDaGrade,
   SituacaoNoAr,
 } from './tipos';
@@ -35,9 +38,15 @@ export const chaves = {
   /** O plano de uma versão da grade da data (cada versão salva tem o seu). */
   planoDaGrade: (data: string, versao: number | null) => ['grade', data, 'plano', versao] as const,
   inputsDoVmix: ['vmix', 'inputs'] as const,
+  inputsFixos: ['vmix', 'fixos'] as const,
   /** O que a pasta tem; `null`, as pastas liberadas. */
   pasta: (pasta: string | null) => ['arquivos', 'pasta', pasta] as const,
   previaDeOrigem: (origem: Origem, data: string) => ['arquivos', 'origem', origem.tipo, origem.caminho, data] as const,
+  /** As datas que têm registro. */
+  registro: ['registro'] as const,
+  /** O registro de uma data: fica sob `registro`, e invalidar o registro o inclui. */
+  registroDaData: (data: string) => ['registro', data] as const,
+  configuracao: ['configuracao'] as const,
 };
 
 /** Listar uma pasta grande na rede demora mais que os 10 s de sempre. */
@@ -198,3 +207,40 @@ export const usePreviaDeOrigem = (origem: Origem | null, data: string) => {
  */
 export const lerDuracaoDoVideo = (caminho: string): Promise<{ duracaoMs: number }> =>
   ler<{ duracaoMs: number }>('/arquivos/duracao', { caminho }, { timeoutMs: PRAZO_DO_FFPROBE_MS });
+
+/** As datas que têm registro (as grades armadas até hoje), da mais nova; a lista só muda quando uma grade é armada. */
+export const useDatasDoRegistro = () =>
+  useQuery({
+    queryKey: chaves.registro,
+    queryFn: () => ler<string[]>('/registro'),
+    refetchInterval: 60_000,
+  });
+
+/**
+ * O que foi ao ar na data até agora: previsto e real de cada item e GC que já terminou, e os eventos. O dia em andamento
+ * muda a cada item que termina, então a tela pergunta de novo a cada 10 s (nas datas passadas, a resposta é a mesma).
+ */
+export const useRegistro = (data: string) =>
+  useQuery({
+    queryKey: chaves.registroDaData(data),
+    queryFn: () => ler<RegistroDoDia>(`/registro/${data}`),
+    refetchInterval: 10_000,
+  });
+
+/**
+ * Os três inputs fixos da configuração como o vMix os tem agora (número e título, ou o problema de quem não serve). Pergunta
+ * de novo a cada 5 s: quem arruma o preset no vMix vê a tela mudar. Com o vMix fora a API responde 422.
+ */
+export const useInputsFixos = () =>
+  useQuery({
+    queryKey: chaves.inputsFixos,
+    queryFn: () => ler<InputFixo[]>('/vmix/fixos'),
+    refetchInterval: 5_000,
+  });
+
+/** A configuração do serviço como a tela a vê (sem segredos). Só muda com o serviço reiniciado: não precisa perguntar de novo. */
+export const useConfiguracao = () =>
+  useQuery({
+    queryKey: chaves.configuracao,
+    queryFn: () => ler<ConfiguracaoPublica>('/configuracao'),
+  });
