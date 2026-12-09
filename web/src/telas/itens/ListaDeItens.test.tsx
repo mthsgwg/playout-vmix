@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
@@ -80,6 +80,9 @@ const PLANO: PlanoPrevisto = {
   problemas: [],
 };
 
+/** O episódio da Missa congelado ao armar (o mesmo do plano). */
+const EP2_CONGELADO = { caminho: 'D:\\P\\Missa\\ep2.mp4', modificadoEm: t('08:00', '2026-12-11'), tamanho: 1000 };
+
 /** Como o `GET /api/grades/:data` responde a prévia (`api/src/grades/tipos.ts`). */
 const previaDe = (itemId: string, extra: Partial<Previa> = {}): Previa => ({
   itemId,
@@ -133,13 +136,66 @@ describe('ListaDeItens — modo data', () => {
 
   it('armada: o arquivo vem com o selo "congelado"; chegou episódio mais novo → Trocar para este', async () => {
     const maisNovo = { caminho: 'D:\\P\\Missa\\ep3.mp4', modificadoEm: t('07:00'), tamanho: 1000 };
-    const { user, onTrocarEpisodio } = desenhar({ armada: true, previa: [previaDe('missa', { maisNovo }), previaDe('novela')] });
+    const { user, onTrocarEpisodio } = desenhar({
+      armada: true,
+      previa: [previaDe('missa', { arquivo: EP2_CONGELADO, maisNovo }), previaDe('novela')],
+    });
     expect(within(linha('Missa')).getByText('congelado')).toBeInTheDocument();
     expect(within(linha('Missa')).queryByText('vai entrar')).toBeNull();
     expect(linha('Missa')).toHaveTextContent('Chegou episódio mais novo: ep3.mp4 (12/12 07:00)');
     expect(within(linha('Novela')).queryByText(/Chegou episódio/)).toBeNull();
     await user.click(within(linha('Missa')).getByRole('button', { name: 'Trocar para este' }));
     expect(onTrocarEpisodio).toHaveBeenCalledWith(0);
+  });
+
+  it('armada: o congelado saiu da pasta e ela escolheria um mais velho → diz isso, com Trocar para este', async () => {
+    const maisVelho = { caminho: 'D:\\P\\Missa\\ep1.mp4', modificadoEm: t('08:00', '2026-12-05'), tamanho: 900 };
+    const { user, onTrocarEpisodio } = desenhar({
+      armada: true,
+      previa: [previaDe('missa', { arquivo: EP2_CONGELADO, maisNovo: maisVelho })],
+    });
+    expect(linha('Missa')).toHaveTextContent(
+      'O episódio congelado não está mais na pasta; o playout escolheria: ep1.mp4 (05/12 08:00)',
+    );
+    expect(screen.queryByText(/Chegou episódio/)).toBeNull();
+    await user.click(within(linha('Missa')).getByRole('button', { name: 'Trocar para este' }));
+    expect(onTrocarEpisodio).toHaveBeenCalledWith(0);
+  });
+
+  it('armada: a reserva da live também avisa (mais novo, ou o congelado que saiu da pasta) → Trocar para este', async () => {
+    const r1 = { caminho: 'E:\\Reservas\\Culto\\r1.mp4', modificadoEm: t('09:00', '2026-12-11'), tamanho: 1000 };
+    const r2 = { caminho: 'E:\\Reservas\\Culto\\r2.mp4', modificadoEm: t('06:00'), tamanho: 1000 };
+    const r0 = { caminho: 'E:\\Reservas\\Culto\\r0.mp4', modificadoEm: t('09:00', '2026-12-04'), tamanho: 1000 };
+    const reservaDe = (maisNovo: typeof r1) => previaDe('culto', { reserva: { arquivo: r1, antigo: false, erro: null, maisNovo } });
+
+    const { user, onTrocarEpisodio } = desenhar({ armada: true, previa: [reservaDe(r2)] });
+    expect(linha('Culto')).toHaveTextContent('Reserva: chegou episódio mais novo: r2.mp4 (12/12 06:00)');
+    await user.click(within(linha('Culto')).getByRole('button', { name: 'Trocar para este' }));
+    expect(onTrocarEpisodio).toHaveBeenCalledWith(2);
+    cleanup();
+
+    desenhar({ armada: true, previa: [reservaDe(r0)] });
+    expect(linha('Culto')).toHaveTextContent(
+      'Reserva: o episódio congelado não está mais na pasta; o playout escolheria: r0.mp4 (04/12 09:00)',
+    );
+    expect(within(linha('Culto')).getByRole('button', { name: 'Trocar para este' })).toBeEnabled();
+  });
+
+  it('item que já foi ao ar (semAcoes): nem o aviso do episódio, nem o Trocar para este', () => {
+    const maisNovo = { caminho: 'D:\\P\\Missa\\ep3.mp4', modificadoEm: t('07:00'), tamanho: 1000 };
+    const r2 = { caminho: 'E:\\Reservas\\Culto\\r2.mp4', modificadoEm: t('06:00'), tamanho: 1000 };
+    desenhar({
+      armada: true,
+      semAcoes: new Set(['missa', 'culto']),
+      previa: [
+        previaDe('missa', { arquivo: EP2_CONGELADO, maisNovo }),
+        previaDe('culto', { reserva: { arquivo: null, antigo: false, erro: null, maisNovo: r2 } }),
+      ],
+    });
+    for (const nome of ['Missa', 'Culto']) {
+      expect(within(linha(nome)).queryByText(/episódio/)).toBeNull();
+      expect(within(linha(nome)).queryByRole('button', { name: 'Trocar para este' })).toBeNull();
+    }
   });
 
   it('não armada: o "mais novo" da prévia não aparece', () => {

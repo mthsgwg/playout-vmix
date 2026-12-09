@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import type { AcaoGc, Excecoes, GcPadrao, ItemModelo, ItemPrevisto, PlanoPrevisto, Previa } from '@/api/tipos';
+import type {
+  AcaoGc,
+  Excecoes,
+  GcPadrao,
+  InfoArquivo,
+  ItemModelo,
+  ItemPrevisto,
+  PlanoPrevisto,
+  Previa,
+  PreviaDoArquivo,
+} from '@/api/tipos';
 import { Button } from '@/componentes/ui/button';
 import { Confirmar } from '@/componentes/ui/confirmar';
 import { Selo } from '@/componentes/ui/selo';
@@ -37,6 +47,30 @@ function montarLinhas(itens: readonly ItemModelo[], plano: PlanoPrevisto | undef
   });
   for (const c of contingencias) linhas.push({ tipo: 'contingencia', ...c });
   return linhas;
+}
+
+/** O episódio que a pasta escolheria agora, se não é o congelado: o do gravado, ou o da reserva da live. */
+interface OutroEpisodio {
+  arquivo: InfoArquivo;
+  reserva: boolean;
+  /** É mais velho que o congelado: o congelado saiu da pasta (ou foi trocado por um mais velho). */
+  maisVelho: boolean;
+}
+
+function outroEpisodio(previa: Previa | undefined): OutroEpisodio | null {
+  const de = ({ arquivo, maisNovo }: PreviaDoArquivo, reserva: boolean): OutroEpisodio | null =>
+    maisNovo === null
+      ? null
+      : { arquivo: maisNovo, reserva, maisVelho: arquivo !== null && maisNovo.modificadoEm < arquivo.modificadoEm };
+  if (previa === undefined) return null;
+  return de(previa, false) ?? (previa.reserva === null ? null : de(previa.reserva, true));
+}
+
+function textoDoOutroEpisodio({ reserva, maisVelho }: OutroEpisodio): string {
+  const texto = maisVelho
+    ? 'o episódio congelado não está mais na pasta; o playout escolheria:'
+    : 'chegou episódio mais novo:';
+  return reserva ? `Reserva: ${texto}` : texto[0].toUpperCase() + texto.slice(1);
 }
 
 /** `+00:00:05 GC "Programa C" por 8 s`: depois do início (+) ou antes do fim (−). */
@@ -145,10 +179,11 @@ function Fonte({
 
 /**
  * A lista dos itens de um dia, como no protótipo, para a Grade modelo (`modo` 'modelo') e para a grade de uma data
- * (`modo` 'data', com as `excecoes`, a `previa` e, armada, o selo "congelado" e o episódio mais novo). Os horários, os
- * vídeos, as contingências, os conflitos e os problemas vêm do `plano` (sem ele, "…"). As ações dizem o índice do item;
- * tirar pergunta antes. Os itens em `semAcoes` (os que já foram ao ar) ficam esmaecidos e sem ações; `ocupado`
- * (salvando) desliga todas. `dia` é o que o texto de tirar diz: no modelo, o nome do dia ('sábado'); na data, a data
+ * (`modo` 'data', com as `excecoes`, a `previa` e, armada, o selo "congelado" e o episódio que a pasta escolheria agora,
+ * do gravado ou da reserva da live, quando não é o congelado: o mais novo, ou o que sobrou se o congelado saiu). Os
+ * horários, os vídeos, as contingências, os conflitos e os problemas vêm do `plano` (sem ele, "…"). As ações dizem o
+ * índice do item; tirar pergunta antes. Os itens em `semAcoes` (os que já foram ao ar) ficam esmaecidos, sem ações e
+ * sem o aviso do episódio; `ocupado` (salvando) desliga todas. `dia` é o que o texto de tirar diz: no modelo, o nome do dia ('sábado'); na data, a data
  * ('12/12/2026'). `gravacoesSoltas` é quantas o dia tem: no modelo, tirar o último item leva as gravações junto (a API
  * apaga o modelo do dia que fica sem itens) e a pergunta avisa; a grade de uma data continua existindo sem itens, com
  * as gravações, e no modo data nada muda.
@@ -223,7 +258,7 @@ export function ListaDeItens({
           const { item, indice, previsto } = linha;
           const semAcao = semAcoes.has(item.id);
           const anterior = itens[indice - 1];
-          const maisNovo = armada && !semAcao ? (previa?.find((p) => p.itemId === item.id)?.maisNovo ?? null) : null;
+          const outro = armada && !semAcao ? outroEpisodio(previa?.find((p) => p.itemId === item.id)) : null;
           const selos = selosDoItem({
             item,
             previsto,
@@ -262,10 +297,11 @@ export function ListaDeItens({
                     ))}
                   </div>
                 )}
-                {maisNovo !== null && (
+                {outro !== null && (
                   <div className="mt-1 flex items-center gap-2 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-xs">
                     <span>
-                      Chegou episódio mais novo: <b>{nomeDoCaminho(maisNovo.caminho)}</b> ({quando(maisNovo.modificadoEm)})
+                      {textoDoOutroEpisodio(outro)} <b>{nomeDoCaminho(outro.arquivo.caminho)}</b>{' '}
+                      {`(${quando(outro.arquivo.modificadoEm)})`}
                     </span>
                     {onTrocarEpisodio && (
                       <Button
