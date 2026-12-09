@@ -78,6 +78,7 @@ export class AdaptadorVmix implements PortaVmix {
   private readonly esperaCargaMs: number;
   private readonly intervaloMs: number;
   private readonly lembrarAbandonoMs: number;
+  private readonly atrasoGravacaoMs: number;
   private readonly log: Registrador;
   /** Chave do motor -> key do input no vMix, dos inputs carregados ou adotados por esta instância. */
   private readonly guardados = new Map<string, string>();
@@ -102,17 +103,24 @@ export class AdaptadorVmix implements PortaVmix {
   private readonly semRespostaNoAddInput = new Map<string, { chavesAntes: ReadonlySet<string>; em: number }>();
   /** Cargas, descargas e limpeza de órfãos em fila: nunca duas ao mesmo tempo. Nunca rejeita. */
   private fila: Promise<void> = Promise.resolve();
-  /** O último `StartRecording`/`StopRecording` que o vMix aceitou desta instância; `null` antes do primeiro. */
-  private ultimoPedidoDeGravacao: 'iniciar' | 'parar' | null = null;
+  /** O último `StartRecording`/`StopRecording` que o vMix aceitou desta instância e quando; `null` antes do primeiro. */
+  private ultimoPedidoDeGravacao: { pedido: 'iniciar' | 'parar'; em: number } | null = null;
 
   constructor(
     private readonly cliente: ClienteVmix,
     private readonly fixos: InputsFixos,
-    opcoes: { esperaCargaMs?: number; intervaloMs?: number; lembrarAbandonoMs?: number; log?: Registrador } = {},
+    opcoes: {
+      esperaCargaMs?: number;
+      intervaloMs?: number;
+      lembrarAbandonoMs?: number;
+      atrasoGravacaoMs?: number;
+      log?: Registrador;
+    } = {},
   ) {
     this.esperaCargaMs = opcoes.esperaCargaMs ?? 10_000;
     this.intervaloMs = opcoes.intervaloMs ?? 100;
     this.lembrarAbandonoMs = opcoes.lembrarAbandonoMs ?? 300_000;
+    this.atrasoGravacaoMs = opcoes.atrasoGravacaoMs ?? 1000;
     this.log = opcoes.log ?? registradorMudo;
   }
 
@@ -170,21 +178,27 @@ export class AdaptadorVmix implements PortaVmix {
   }
 
   /**
-   * Idempotente pelo estado do vMix, menos logo depois do pedido oposto desta instância: o `<recording>` atrasa
-   * (spike S5: continua `True` ~60 ms depois do `StopRecording` e `False` ~0,1 s depois do `StartRecording`), e o
-   * executor para e inicia na hora entre dois itens seguidos com gravação.
+   * Idempotente pelo estado do vMix, menos até `atrasoGravacaoMs` (1 s) depois do pedido oposto desta instância: o
+   * `<recording>` atrasa (spike S5: continua `True` ~60 ms depois do `StopRecording` e `False` ~0,1 s depois do
+   * `StartRecording`), e o executor para e inicia na hora entre dois itens seguidos com gravação.
    */
   async iniciarGravacao(): Promise<void> {
-    if (this.ultimoPedidoDeGravacao !== 'parar' && (await this.cliente.estado()).gravando) return;
+    if (!this.logoDepoisDe('parar') && (await this.cliente.estado()).gravando) return;
     await this.cliente.funcao('StartRecording');
-    this.ultimoPedidoDeGravacao = 'iniciar';
+    this.ultimoPedidoDeGravacao = { pedido: 'iniciar', em: Date.now() };
   }
 
   /** Como `iniciarGravacao`, ao contrário. */
   async pararGravacao(): Promise<void> {
-    if (this.ultimoPedidoDeGravacao !== 'iniciar' && !(await this.cliente.estado()).gravando) return;
+    if (!this.logoDepoisDe('iniciar') && !(await this.cliente.estado()).gravando) return;
     await this.cliente.funcao('StopRecording');
-    this.ultimoPedidoDeGravacao = 'parar';
+    this.ultimoPedidoDeGravacao = { pedido: 'parar', em: Date.now() };
+  }
+
+  /** O último pedido de gravação aceito foi `pedido`, há menos de `atrasoGravacaoMs`: o estado do vMix ainda atrasa. */
+  private logoDepoisDe(pedido: 'iniciar' | 'parar'): boolean {
+    const ultimo = this.ultimoPedidoDeGravacao;
+    return ultimo !== null && ultimo.pedido === pedido && Date.now() - ultimo.em < this.atrasoGravacaoMs;
   }
 
   private serializar<T>(tarefa: () => Promise<T>): Promise<T> {

@@ -81,6 +81,45 @@ describe('CinzaFfmpeg', () => {
     await expect(l.cinza('snap.jpg')).rejects.toThrow('ffmpeg não respondeu em 2.5 s');
   });
 
+  /** A mensagem com que `cinza` rejeitou. */
+  const motivo = (promessa: Promise<unknown>): Promise<string> =>
+    promessa.then(
+      () => 'não rejeitou',
+      (erro: Error) => erro.message,
+    );
+
+  // O ffmpeg põe no começo da linha o componente e o endereço dele na memória, que muda a cada execução; a fonte de
+  // snapshots só repete no log a mensagem que muda.
+  it.each([
+    ['macOS/Linux', '[mjpeg @ 0x7afcc38380] No JPEG data found in image\n'],
+    ['Windows', '[mjpeg @ 000001e7b8b1e3c0] No JPEG data found in image\r\n'],
+  ])('a primeira linha do stderr sai sem o endereço do ffmpeg (%s)', async (_, texto) => {
+    const { leitor: l } = leitor({ erro: erroDoExecFile({ code: 1, stderr: Buffer.from(texto) }) });
+
+    expect(await motivo(l.cinza('snap.jpg'))).toBe('o ffmpeg não leu o snapshot: No JPEG data found in image');
+  });
+
+  it('a primeira linha do stderr sai sem o caminho do snapshot', async () => {
+    const stderr = Buffer.from('Error opening input file C:\\playout\\snapshots\\k-srt-17.jpg.\n');
+    const { leitor: l } = leitor({ erro: erroDoExecFile({ code: 1, stderr }) });
+
+    expect(await motivo(l.cinza('C:\\playout\\snapshots\\k-srt-17.jpg'))).toBe(
+      'o ffmpeg não leu o snapshot: Error opening input file.',
+    );
+  });
+
+  it('sem stderr: o código de saída, nunca a linha de comando (ela tem o caminho do snapshot)', async () => {
+    const erro = Object.assign(
+      erroDoExecFile({ code: 3221225781 }),
+      { message: 'Command failed: ffmpeg -v error -i C:\\playout\\snapshots\\k-srt-17.jpg -vf scale=480:270' },
+    );
+    const { leitor: l } = leitor({ erro });
+
+    expect(await motivo(l.cinza('C:\\playout\\snapshots\\k-srt-17.jpg'))).toBe(
+      'o ffmpeg não leu o snapshot (saiu com o código 3221225781)',
+    );
+  });
+
   it('saída diferente de 0: a primeira linha do stderr, sem o caminho do arquivo', async () => {
     const stderr = Buffer.from('\nInvalid data found when processing input\nmais uma linha\n');
     const { leitor: l } = leitor({ erro: erroDoExecFile({ code: 1, stderr }) });

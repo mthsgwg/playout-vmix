@@ -38,9 +38,23 @@ const TAMANHO = LARGURA_CINZA * ALTURA_CINZA;
 const primeiraLinha = (texto: string): string => texto.split(/\r?\n/).find((l) => l.trim() !== '')?.trim() ?? '';
 
 /**
+ * A linha do ffmpeg sem o que muda a cada execução: o `[componente @ endereço]` que ele põe no começo
+ * (`[mjpeg @ 0x7afcc38380]`; no Windows, `[mjpeg @ 000001e7b8b1e3c0]`) e o caminho do snapshot.
+ */
+function semOQueMuda(linha: string, arquivo: string): string {
+  return linha
+    .replace(/\[[^\]@]*@ (?:0x)?[0-9a-f]+\]\s*/gi, '')
+    .split(arquivo)
+    .join('')
+    .replace(/\s+([.,:;])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
  * A imagem do snapshot em cinza pelo `ffmpeg`: decodifica o JPEG e reduz para 480×270, 1 byte por pixel, na saída
- * padrão. As mensagens de erro não levam o caminho do arquivo: a fonte de snapshots só repete no log a mensagem que
- * muda, e o nome do arquivo muda a cada snapshot.
+ * padrão. As mensagens de erro não levam nada que muda a cada snapshot (o caminho do arquivo, o endereço que o ffmpeg
+ * põe no começo da linha, a linha de comando): a fonte de snapshots só repete no log a mensagem que muda.
  */
 export class CinzaFfmpeg implements LeitorDeCinza {
   private readonly ffmpeg: string;
@@ -66,18 +80,20 @@ export class CinzaFfmpeg implements LeitorDeCinza {
     try {
       saida = await this.executar(this.ffmpeg, args, { timeoutMs: this.timeoutMs, maxBytes: 2 * TAMANHO });
     } catch (erro) {
-      throw this.erroDe(erro as ErroDeExecucao);
+      throw this.erroDe(erro as ErroDeExecucao, arquivo);
     }
     if (saida.length !== TAMANHO) throw new Error(`o ffmpeg devolveu ${saida.length} bytes; esperava ${TAMANHO}`);
     return new Uint8Array(saida.buffer, saida.byteOffset, saida.length);
   }
 
-  private erroDe(erro: ErroDeExecucao): Error {
+  private erroDe(erro: ErroDeExecucao, arquivo: string): Error {
     if (erro.code === 'ENOENT') {
       return new Error(`ffmpeg não encontrado ("${this.ffmpeg}"); confira midia.ffmpeg na configuração`);
     }
     if (erro.killed) return new Error(`ffmpeg não respondeu em ${this.timeoutMs / 1000} s`);
-    const motivo = primeiraLinha(String(erro.stderr ?? '')) || primeiraLinha(erro.message);
-    return new Error(`o ffmpeg não leu o snapshot: ${motivo}`);
+    // Nunca a mensagem do `execFile`: ela é a linha de comando, com o caminho do snapshot.
+    const motivo = semOQueMuda(primeiraLinha(String(erro.stderr ?? '')), arquivo);
+    if (motivo !== '') return new Error(`o ffmpeg não leu o snapshot: ${motivo}`);
+    return new Error(`o ffmpeg não leu o snapshot (saiu com o código ${erro.code ?? 'desconhecido'})`);
   }
 }

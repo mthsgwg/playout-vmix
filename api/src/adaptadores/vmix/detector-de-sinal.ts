@@ -28,8 +28,14 @@ interface SituacaoDoInput {
   zeroDesde: Instante | null;
   /** Quando foi o último snapshot pedido (mesmo o que não veio): mede o intervalo e atravessa as sequências. */
   ultimoSnapshotEm: Instante | null;
-  /** Snapshot de referência: o primeiro da série atual de imagens iguais (o último que mudou). */
+  /** O último snapshot que veio desta sequência de zeros: o hash do próximo é comparado com o dele. */
   anterior: Snapshot | null;
+  /**
+   * A imagem em cinza com que a próxima é comparada: a primeira da série atual de imagens iguais (um movimento lento
+   * acumula diferença e acaba contando como imagem que andou; o ruído de uma imagem congelada na origem não acumula).
+   * Um snapshot sem imagem em cinza (o ffmpeg falhou) não a troca.
+   */
+  referenciaCinza: Uint8Array | null;
   /** Quando foi pedido o último snapshot utilizável (que veio) desta sequência de zeros; `null` se nenhum veio. */
   ultimaImagemEm: Instante | null;
   /** Início da série atual de imagens iguais: o instante do snapshot que mostrou a imagem pela primeira vez. */
@@ -50,12 +56,16 @@ interface SituacaoDoInput {
  * basta: **sem sinal = medidores em zero e duas imagens seguidas iguais**. Uma tela congelada nunca vai ao ar.
  * Iguais = o mesmo arquivo (o SRT que cai repete o quadro) ou PSNR no limite ou acima entre as imagens em cinza: a
  * imagem congelada na origem chega recomprimida e cada snapshot sai um pouco diferente (spike S1, 2026-12-09: 53 a
- * 64 dB; imagem andando nunca passou de 36 dB). Sem as imagens em cinza (ffmpeg falhou), só o mesmo arquivo conta.
+ * 64 dB; imagem andando nunca passou de 36 dB).
  *
  * - Medidor acima de zero: presente na hora e a sequência de snapshots é esquecida.
  * - Medidor em zero: tira um snapshot a cada `intervaloSnapshotMs` (no máximo), mesmo depois de decidir "ausente",
- *   e compara cada um com o **anterior**. Igual: ausente. Diferente: presente (a imagem andou). O snapshot que não
- *   veio não decide nada e não conta como imagem igual nem diferente.
+ *   e compara cada um com os de antes: o hash com o do snapshot anterior; a imagem em cinza com a primeira da série
+ *   atual de imagens iguais. Igual: ausente. Diferente: presente (a imagem andou). O snapshot que não veio não decide
+ *   nada e não conta como imagem igual nem diferente.
+ * - Snapshot sem a imagem em cinza (o ffmpeg falhou), de hash diferente: se o anterior também não tinha, só o hash
+ *   decide (diferente: presente); se tinha, não decide, como o snapshot que não veio (uma falha do ffmpeg no meio de
+ *   uma imagem congelada não pode pôr a imagem no ar), e o próximo com imagem em cinza compara com a de antes da falha.
  * - Medidor em zero por `semImagemAusenteAposMs` (10 s) **sem snapshot utilizável** nesse tempo (contado do início do
  *   zero ou do último snapshot que veio, o que for mais tarde): ausente, com `em` no início do zero. Se o SRT cai e a
  *   imagem para de vir (pasta sem permissão, vMix que não grava), a tela congelada ficaria no ar para sempre; o S1 só
@@ -97,6 +107,7 @@ export class DetectorDeSinal {
         zeroDesde: null,
         ultimoSnapshotEm: null,
         anterior: null,
+        referenciaCinza: null,
         ultimaImagemEm: null,
         iguaisDesde: null,
         avisouSemSnapshot: false,
@@ -183,30 +194,47 @@ export class DetectorDeSinal {
     if (situacao.anterior === null) {
       // Primeira imagem da sequência: não há com o que comparar; a série de imagens iguais começa no zero.
       situacao.anterior = snapshot;
+      situacao.referenciaCinza = snapshot.cinza;
       situacao.iguaisDesde = zeroDesde;
       return;
     }
-    if (this.mesmaImagem(snapshot, situacao.anterior)) {
-      // A referência fica a primeira imagem da série de iguais: um movimento lento acumula diferença e acaba
-      // contando como imagem que andou; o ruído de uma imagem congelada na origem não acumula.
+    const comparacao = this.comparar(snapshot, situacao.anterior, situacao.referenciaCinza);
+    situacao.anterior = snapshot;
+    if (comparacao === 'sem comparação') {
+      if (snapshot.cinza !== null) situacao.referenciaCinza = snapshot.cinza;
+      return;
+    }
+    if (comparacao === 'igual') {
+      situacao.referenciaCinza ??= snapshot.cinza;
       this.decidir(key, situacao, false, situacao.iguaisDesde ?? zeroDesde);
       return;
     }
-    situacao.anterior = snapshot;
+    situacao.referenciaCinza = snapshot.cinza;
     situacao.iguaisDesde = agora;
     this.decidir(key, situacao, true, agora);
   }
 
-  /** Mesmo arquivo, ou imagens em cinza com PSNR no limite ou acima (sem as duas em cinza, só o hash decide). */
-  private mesmaImagem(a: Snapshot, b: Snapshot): boolean {
-    if (a.hash === b.hash) return true;
-    if (a.cinza === null || b.cinza === null || a.cinza.length !== b.cinza.length) return false;
-    return psnrDb(a.cinza, b.cinza) >= this.limiteImagemIgualDb;
+  /**
+   * Igual: o mesmo arquivo do anterior, ou PSNR no limite ou acima com a imagem em cinza de referência. Sem imagem em
+   * cinza nos dois (sem ffmpeg), só o hash: diferente. Só um dos lados com ela: não há como saber.
+   */
+  private comparar(
+    novo: Snapshot,
+    anterior: Snapshot,
+    referenciaCinza: Uint8Array | null,
+  ): 'igual' | 'diferente' | 'sem comparação' {
+    if (novo.hash === anterior.hash) return 'igual';
+    if (novo.cinza !== null && referenciaCinza !== null && novo.cinza.length === referenciaCinza.length) {
+      return psnrDb(novo.cinza, referenciaCinza) >= this.limiteImagemIgualDb ? 'igual' : 'diferente';
+    }
+    if (novo.cinza === null && anterior.cinza === null) return 'diferente';
+    return 'sem comparação';
   }
 
   private esquecerSequencia(situacao: SituacaoDoInput): void {
     situacao.zeroDesde = null;
     situacao.anterior = null;
+    situacao.referenciaCinza = null;
     situacao.ultimaImagemEm = null;
     situacao.iguaisDesde = null;
     situacao.avisouSemSnapshot = false;

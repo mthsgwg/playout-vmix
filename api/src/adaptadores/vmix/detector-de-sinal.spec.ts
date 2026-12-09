@@ -156,13 +156,38 @@ describe('DetectorDeSinal', () => {
     expect(aoMudar).toHaveBeenCalledWith(SRT, true, seg(1));
   });
 
-  it('sem a imagem em cinza de um dos dois (ffmpeg falhou), só o hash decide', async () => {
+  it('uma falha do ffmpeg no meio da imagem congelada não decide presente', async () => {
     fonte.roteirizar(
       SRT,
       { hash: 'quadro-1', cinza: cinza(128) },
-      { hash: 'quadro-2', cinza: null }, // seria igual pelo PSNR, mas não há com o que comparar: hash diferente
-      { hash: 'quadro-2', cinza: null }, // hash igual: ausente
+      { hash: 'quadro-2', cinza: cinza(129) },
+      { hash: 'quadro-3', cinza: null }, // o ffmpeg falhou: não há com o que comparar, não decide
+      { hash: 'quadro-4', cinza: cinza(128) }, // compara com a imagem em cinza de antes da falha
+      { hash: 'quadro-5', cinza: cinza(129) },
     );
+    const detector = novo();
+
+    for (let s = 0; s <= 4; s += 1) await detector.observar(ZERADO(), seg(s));
+
+    expect(aoMudar.mock.calls).toEqual([[SRT, false, seg(0)]]);
+  });
+
+  it('uma falha do ffmpeg no meio da imagem andando: a próxima compara com a de antes da falha', async () => {
+    fonte.roteirizar(
+      SRT,
+      { hash: 'quadro-1', cinza: cinza(100) },
+      { hash: 'quadro-2', cinza: null },
+      { hash: 'quadro-3', cinza: cinza(110) }, // 28,1 dB com a de antes da falha
+    );
+    const detector = novo();
+
+    for (let s = 0; s <= 2; s += 1) await detector.observar(ZERADO(), seg(s));
+
+    expect(aoMudar.mock.calls).toEqual([[SRT, true, seg(2)]]);
+  });
+
+  it('sem o ffmpeg, só o hash decide', async () => {
+    fonte.roteirizar(SRT, 'quadro-1', 'quadro-2', 'quadro-2');
     const detector = novo();
 
     await detector.observar(ZERADO(), seg(0));
@@ -171,6 +196,41 @@ describe('DetectorDeSinal', () => {
 
     await detector.observar(ZERADO(), seg(2));
     expect(aoMudar).toHaveBeenLastCalledWith(SRT, false, seg(1));
+  });
+
+  it('o ffmpeg que para no meio da sequência: depois da primeira falha, só o hash decide', async () => {
+    fonte.roteirizar(
+      SRT,
+      { hash: 'quadro-1', cinza: cinza(128) },
+      { hash: 'quadro-2', cinza: null }, // não decide
+      { hash: 'quadro-3', cinza: null }, // os dois sem cinza: hash diferente, presente
+      { hash: 'quadro-3', cinza: null }, // hash igual: ausente
+    );
+    const detector = novo();
+
+    await detector.observar(ZERADO(), seg(0));
+    await detector.observar(ZERADO(), seg(1));
+    expect(aoMudar).not.toHaveBeenCalled();
+
+    await detector.observar(ZERADO(), seg(2));
+    expect(aoMudar).toHaveBeenLastCalledWith(SRT, true, seg(2));
+
+    await detector.observar(ZERADO(), seg(3));
+    expect(aoMudar).toHaveBeenLastCalledWith(SRT, false, seg(2));
+  });
+
+  it('o ffmpeg que volta no meio da sequência: a primeira imagem em cinza vira a referência', async () => {
+    fonte.roteirizar(
+      SRT,
+      { hash: 'quadro-1', cinza: null },
+      { hash: 'quadro-2', cinza: cinza(128) }, // não decide
+      { hash: 'quadro-3', cinza: cinza(129) }, // 48,1 dB: ausente
+    );
+    const detector = novo();
+
+    for (let s = 0; s <= 2; s += 1) await detector.observar(ZERADO(), seg(s));
+
+    expect(aoMudar.mock.calls).toEqual([[SRT, false, seg(0)]]);
   });
 
   it('o zero conta desde a primeira leitura zerada, não desde o primeiro snapshot que apareceu', async () => {

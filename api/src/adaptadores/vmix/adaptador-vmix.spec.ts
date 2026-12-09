@@ -1085,6 +1085,18 @@ describe('AdaptadorVmix', () => {
       expect(nomes()).toEqual(['StartRecording', 'StopRecording']);
     });
 
+    it('passado o tempo do atraso do vMix, volta a conferir o estado', async () => {
+      adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 1000, intervaloMs: 10, atrasoGravacaoMs: 50, log: registrador });
+      falso.gravando = true;
+      falso.aoReceber = (nome) => (nome === 'StopRecording' ? 200 : undefined); // o vMix ainda diz que grava
+
+      await adaptador.pararGravacao();
+      await new Promise((r) => setTimeout(r, 80));
+      await adaptador.iniciarGravacao();
+
+      expect(nomes()).toEqual(['StopRecording']);
+    });
+
     it('repetir o mesmo pedido continua conferindo o estado', async () => {
       await adaptador.iniciarGravacao();
       await adaptador.iniciarGravacao();

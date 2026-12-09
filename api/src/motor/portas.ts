@@ -36,9 +36,12 @@ export interface PortaVmix {
   carregar(chave: string, caminho: string): Promise<void>;
   descarregar(chave: string): Promise<void>;
   colocarNoAr(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void>;
-  /** Idempotente: não faz nada se o vMix já está gravando. */
+  /**
+   * Idempotente: não faz nada se o vMix já está gravando. Logo depois de `pararGravacao` inicia mesmo assim: o vMix
+   * demora a mostrar que parou, e dois itens seguidos com gravação param e iniciam na hora.
+   */
   iniciarGravacao(): Promise<void>;
-  /** Idempotente: não faz nada se o vMix já está parado. */
+  /** Idempotente: não faz nada se o vMix já está parado (logo depois de `iniciarGravacao`, para mesmo assim). */
   pararGravacao(): Promise<void>;
 }
 
