@@ -6,11 +6,13 @@ import { falhaDaApi, instalarApiFalsa } from '@/testes/api-falsa';
 import {
   chaves,
   useGcs,
+  useGrade,
   useGradesEntre,
   useInputsDoVmix,
   useModelo,
   useModelos,
   useNoAr,
+  usePlanoDaGrade,
   usePlanoDoModelo,
   useServicos,
 } from './consultas';
@@ -118,5 +120,45 @@ describe('consultas compartilhadas', () => {
     expect(plano.result.current.fetchStatus).toBe('idle');
     expect(falsa.chamadas).toEqual([]);
     expect(chaves.planoDoModelo(2, 5)).not.toEqual(chaves.planoDoModelo(2, 6));
+  });
+  it('a grade de uma data com a prévia e as exceções; sem grade (404) é null, e não erro', async () => {
+    const tela = {
+      grade: { data: '2026-12-12', armada: false, armadaEm: null, itens: [], gravacoes: [], versao: 77 },
+      previa: [],
+      excecoes: { itens: {}, tirados: [] },
+    };
+    instalarApiFalsa({
+      'GET /grades/2026-12-12': () => tela,
+      'GET /grades/2026-12-19': () => {
+        throw falhaDaApi(404, ['não há grade de sábado 19/12']);
+      },
+      'GET /grades/2026-12-26': () => {
+        throw falhaDaApi(500, ['o banco não respondeu']);
+      },
+    });
+    const { wrapper } = comQuery();
+    const com = renderHook(() => useGrade('2026-12-12'), { wrapper });
+    const sem = renderHook(() => useGrade('2026-12-19'), { wrapper });
+    const falhou = renderHook(() => useGrade('2026-12-26'), { wrapper });
+    await waitFor(() => expect(com.result.current.data).toEqual(tela));
+    await waitFor(() => expect(sem.result.current.isSuccess).toBe(true));
+    expect(sem.result.current.data).toBeNull();
+    await waitFor(() => expect(falhou.result.current.isError).toBe(true));
+  });
+
+  it('o plano da grade é por versão, com prazo longo; sem versão (a data sem grade) não pergunta', async () => {
+    const plano = { data: '2026-12-12', itens: [], contingencias: [], conflitos: [], problemas: [] };
+    const falsa = instalarApiFalsa({ 'GET /grades/2026-12-12/plano': () => plano });
+    const { wrapper } = comQuery();
+    const daGrade = renderHook(() => usePlanoDaGrade('2026-12-12', 77), { wrapper });
+    const semGrade = renderHook(() => usePlanoDaGrade('2026-12-19', null), { wrapper });
+    await waitFor(() => expect(daGrade.result.current.data).toEqual(plano));
+    expect(falsa.chamadas.find((c) => c.url === '/grades/2026-12-12/plano')?.timeout).toBeGreaterThanOrEqual(60_000);
+    expect(semGrade.result.current.fetchStatus).toBe('idle');
+    expect(falsa.chamadas.map((c) => c.url)).toEqual(['/grades/2026-12-12/plano']);
+    expect(chaves.planoDaGrade('2026-12-12', 77)).not.toEqual(chaves.planoDaGrade('2026-12-12', 78));
+    // O plano fica sob a grade da data; nenhum dos dois é uma lista de grades.
+    expect(chaves.planoDaGrade('2026-12-12', 77).slice(0, 2)).toEqual(chaves.grade('2026-12-12'));
+    expect(chaves.grade('2026-12-12')[0]).not.toEqual(chaves.grades[0]);
   });
 });

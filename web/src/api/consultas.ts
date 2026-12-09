@@ -1,9 +1,10 @@
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { ler } from './cliente';
+import { ler, statusDoErro } from './cliente';
 import type {
   ConteudoDePasta,
   EstadoDosServicos,
   GcPadrao,
+  GradeDaTela,
   InputDoVmix,
   ModeloDoDia,
   Origem,
@@ -29,6 +30,10 @@ export const chaves = {
   /** Todas as listas de grades, de qualquer intervalo: para invalidar depois de gerar, armar, apagar. */
   grades: ['grades'] as const,
   gradesEntre: (de: string, ate: string) => ['grades', de, ate] as const,
+  /** A grade de uma data, com a prévia e as exceções. Fora de `grades`: invalidar as listas não a lê de novo. */
+  grade: (data: string) => ['grade', data] as const,
+  /** O plano de uma versão da grade da data (cada versão salva tem o seu). */
+  planoDaGrade: (data: string, versao: number | null) => ['grade', data, 'plano', versao] as const,
   inputsDoVmix: ['vmix', 'inputs'] as const,
   /** O que a pasta tem; `null`, as pastas liberadas. */
   pasta: (pasta: string | null) => ['arquivos', 'pasta', pasta] as const,
@@ -117,6 +122,38 @@ export const useGradesEntre = (de: string, ate: string, opcoes: Repetir = {}) =>
     queryKey: chaves.gradesEntre(de, ate),
     queryFn: () => ler<ResumoDaGrade[]>('/grades', { de, ate }),
     ...opcoes,
+  });
+
+/**
+ * A grade da data (`GET /api/grades/:data`): a grade com a `versao` que o PUT leva de volta, a prévia de cada item (na
+ * armada, com o episódio mais novo de cada pasta) e as exceções. Sem grade a API responde 404: aqui é `null`, um estado
+ * da data, e não um erro (nem se repete o pedido). A prévia lista a pasta de cada item: prazo de pasta.
+ */
+export const useGrade = (data: string) =>
+  useQuery({
+    queryKey: chaves.grade(data),
+    queryFn: async (): Promise<GradeDaTela | null> => {
+      try {
+        return await ler<GradeDaTela>(`/grades/${data}`, undefined, { timeoutMs: PRAZO_DA_PASTA_MS });
+      } catch (erro) {
+        if (statusDoErro(erro) === 404) return null;
+        throw erro;
+      }
+    },
+  });
+
+/**
+ * O plano da grade da data: horários, contingências, conflitos e problemas (a armada, pelo congelado; as outras, pelos
+ * vídeos que estão hoje nas pastas). Um por `versao`: cada mudança salva muda a versão, e o plano é pedido de novo. Sem
+ * versão (a data sem grade), não pergunta: a API responderia 404.
+ */
+export const usePlanoDaGrade = (data: string, versao: number | null) =>
+  useQuery({
+    queryKey: chaves.planoDaGrade(data, versao),
+    queryFn:
+      versao === null
+        ? skipToken
+        : () => ler<PlanoPrevisto>(`/grades/${data}/plano`, undefined, { timeoutMs: PRAZO_DO_PLANO_MS }),
   });
 
 /** Os inputs do vMix (sem os do playout), para escolher o de uma live. Com o vMix fora a API responde 422. */
