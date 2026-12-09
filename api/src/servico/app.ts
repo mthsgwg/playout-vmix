@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DynamicModule, INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
@@ -41,8 +41,8 @@ export interface OpcoesApp {
    */
   lacos?: boolean;
   /**
-   * A pasta do `dist` da web, servida na raiz (as telas); ausente ou `null`: só a API. Sem `index.html` na pasta, o
-   * serviço não serve nada e o log avisa.
+   * A pasta do `dist` da web, servida na raiz (as telas); relativa, vale a partir da pasta de onde o serviço roda.
+   * Ausente, `null` ou em branco: só a API. Sem `index.html` na pasta, o serviço não serve nada e o log avisa.
    */
   web?: string | null;
 }
@@ -80,13 +80,16 @@ function temIndexHtml(pasta: string): boolean {
 }
 
 /**
- * A pasta da web que o serviço serve, ou `null`: sem `web`, ou numa pasta sem `index.html` (aí o log avisa, uma vez,
- * porque as telas não abrem mas a API funciona).
+ * A pasta da web que o serviço serve (caminho absoluto), ou `null`: sem `web` (ausente, `null` ou em branco), ou numa
+ * pasta sem `index.html` (aí o log avisa, uma vez, porque as telas não abrem mas a API funciona). O caminho é
+ * resolvido a partir da pasta de onde o serviço roda: o `serve-static` entrega o `index.html` das rotas de tela com
+ * `sendFile`, que recusa caminho relativo (`WEB_DIST=../web/dist` daria 500 em toda tela, menos na raiz).
  */
 function pastaDaWebServida(web: string | null | undefined, log: Registrador): string | null {
-  if (web === undefined || web === null) return null;
-  if (temIndexHtml(web)) return web;
-  escreverNoLog(log, 'erro', `A pasta da web (${web}) não tem index.html: as telas não abrem; a API funciona`);
+  if (web === undefined || web === null || web.trim() === '') return null;
+  const pasta = resolve(web);
+  if (temIndexHtml(pasta)) return pasta;
+  escreverNoLog(log, 'erro', `A pasta da web (${pasta}) não tem index.html: as telas não abrem; a API funciona`);
   return null;
 }
 

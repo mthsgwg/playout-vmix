@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { AppDeTeste, criarAppDeTeste } from './testes/app-de-teste';
 
 const INDEX = '<!doctype html><html><body><div id="root"></div><script src="/assets/app.js"></script></body></html>';
@@ -62,6 +62,20 @@ describe('a web servida pelo serviço', () => {
       expect(res.headers['content-type']).toMatch(/javascript/);
     });
 
+    it('pasta relativa à pasta de onde o serviço roda (WEB_DIST=../web/dist): as telas abrem como com a absoluta', async () => {
+      const relativa = relative(process.cwd(), webCompleta());
+      expect(relativa).not.toBe(resolve(relativa));
+      const linhas: string[] = [];
+      const { http } = await subir(relativa, linhas);
+
+      const tela = await http.get('/fim-de-semana').expect(200);
+      expect(tela.text).toContain('<div id="root">');
+      await http.get('/').expect(200);
+      await http.get('/assets/app.js').expect(200);
+      await http.get('/api/nada').expect(404);
+      expect(linhas).toEqual([]);
+    });
+
     it('a API continua no prefixo /api', async () => {
       const { http } = await subir(webCompleta());
       const res = await http.get('/api/saude').expect(200);
@@ -94,6 +108,8 @@ describe('a web servida pelo serviço', () => {
     it.each([
       ['ausente', undefined],
       ['null', null],
+      ['vazia', ''],
+      ['em branco', '  '],
     ])('web %s: a API funciona, a tela não é servida e o log fica quieto', async (_nome, web) => {
       const linhas: string[] = [];
       const { http } = await subir(web, linhas);
@@ -114,6 +130,17 @@ describe('a web servida pelo serviço', () => {
       await http.get('/sobra.txt').expect(404);
       expect(linhas.filter((l) => l.includes('não tem index.html'))).toEqual([
         `A pasta da web (${pasta}) não tem index.html: as telas não abrem; a API funciona`,
+      ]);
+    });
+
+    it('pasta relativa sem index.html: o aviso traz o caminho inteiro', async () => {
+      const relativa = relative(process.cwd(), pastaTemporaria());
+      const linhas: string[] = [];
+      const { http } = await subir(relativa, linhas);
+
+      await http.get('/api/saude').expect(200);
+      expect(linhas).toEqual([
+        `A pasta da web (${resolve(relativa)}) não tem index.html: as telas não abrem; a API funciona`,
       ]);
     });
 
