@@ -25,7 +25,7 @@ describe('lerConfig', () => {
       sinalDeVida: null,
       tempos: TEMPOS_PADRAO,
       servico: { porta: 3200, banco: 'dados/playout.sqlite' },
-      midia: { ffprobe: 'ffprobe' },
+      midia: { ffprobe: 'ffprobe', ffmpeg: 'ffmpeg' },
       conferencia: { semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 },
     });
   });
@@ -33,7 +33,7 @@ describe('lerConfig', () => {
   it('campos novos têm padrão', () => {
     const config = lerConfig(minima());
     expect(config.servico).toEqual({ porta: 3200, banco: 'dados/playout.sqlite' });
-    expect(config.midia).toEqual({ ffprobe: 'ffprobe' });
+    expect(config.midia).toEqual({ ffprobe: 'ffprobe', ffmpeg: 'ffmpeg' });
     expect(config.vmix.pastaGravacoes).toBeNull();
     expect(config.conferencia).toEqual({ semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 });
   });
@@ -42,12 +42,12 @@ describe('lerConfig', () => {
     const config = ler((c) => {
       c.vmix.pastaGravacoes = 'D:\\gravacoes';
       c.servico = { porta: 8080, banco: 'D:\\playout\\banco.sqlite' };
-      c.midia = { ffprobe: 'C:\\ffmpeg\\ffprobe.exe' };
+      c.midia = { ffprobe: 'C:\\ffmpeg\\ffprobe.exe', ffmpeg: 'C:\\ffmpeg\\ffmpeg.exe' };
       c.conferencia = { semanal: { diaSemana: 0, horario: '09:30' }, espacoMinimoGb: 0 };
     });
     expect(config.vmix.pastaGravacoes).toBe('D:\\gravacoes');
     expect(config.servico).toEqual({ porta: 8080, banco: 'D:\\playout\\banco.sqlite' });
-    expect(config.midia).toEqual({ ffprobe: 'C:\\ffmpeg\\ffprobe.exe' });
+    expect(config.midia).toEqual({ ffprobe: 'C:\\ffmpeg\\ffprobe.exe', ffmpeg: 'C:\\ffmpeg\\ffmpeg.exe' });
     expect(config.conferencia).toEqual({ semanal: { diaSemana: 0, horario: '09:30' }, espacoMinimoGb: 0 });
     expect(ler((c) => (c.vmix.pastaGravacoes = null)).vmix.pastaGravacoes).toBeNull();
   });
@@ -151,6 +151,7 @@ describe('lerConfig', () => {
       ['porta fracionária', 'servico.porta', (c: any) => (c.servico = { porta: 3200.5 })],
       ['campo desconhecido em midia', 'midia.ffprob', (c: any) => (c.midia = { ffprob: 'x' })],
       ['ffprobe vazio', 'midia.ffprobe', (c: any) => (c.midia = { ffprobe: '' })],
+      ['ffmpeg vazio', 'midia.ffmpeg', (c: any) => (c.midia = { ffmpeg: '' })],
       ['campo desconhecido em conferencia', 'conferencia.mensal', (c: any) => (c.conferencia = { mensal: {} })],
       ['semanal que não é objeto', 'conferencia.semanal', (c: any) => (c.conferencia = { semanal: '18:00' })],
       ['campo desconhecido em semanal', 'conferencia.semanal.dia', (c: any) => (c.conferencia = { semanal: { dia: 5 } })],

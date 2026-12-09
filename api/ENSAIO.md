@@ -83,6 +83,7 @@ Copie `exemplos/playout.config.json` para uma pasta **fora do repositório** (po
 | `vmix.url` | Endereço do vMix. Padrão `http://127.0.0.1:8088`. |
 | `vmix.inputs.redeMinas` / `contingencia` / `telaSeguranca` | Os três inputs fixos. Escreva o **número** do input (o que aparece no vMix), o **título** ou a **key**. Os três são obrigatórios e precisam ser inputs diferentes. |
 | `vmix.pastaSnapshots` | A pasta dos snapshots (item 4 acima). Sem ela, usa a pasta `snapshots` ao lado de onde o ensaio roda. |
+| `midia.ffmpeg` | O `ffmpeg`, que compara os snapshots para ver a imagem congelada na origem. Padrão `ffmpeg` (no caminho do sistema); senão, o caminho inteiro, como `"C:\\ffmpeg\\bin\\ffmpeg.exe"`. |
 | `ntvGc.url` | Endereço do NTV-GC. Padrão `http://localhost:3100/api`. |
 | `telegram` | `null` (avisos só no log) ou `{ "token": "...", "chatId": "..." }`. |
 | `sinalDeVida` | `null` ou `{ "url": "..." }` (veja abaixo). |
@@ -378,6 +379,11 @@ interessa. Mande as anotações junto com o texto do log.
       então entra a contingência. Anote quanto tempo levou.
    5. **Volta ou fim:** ligue o envio de novo **antes de 60 s** desde a queda: a live deve voltar ao ar. Ou deixe
       desligado: passados os 60 s, a live é dada como "encerrada" e entra a Rede Minas.
+
+   6. **Imagem congelada na origem:** com a live no ar, congele a imagem **no envio** (uma imagem fixa no OBS, por
+      exemplo) **e tire o som**. É diferente de parar o envio: o vMix continua recebendo, mas a imagem não muda. Em
+      cerca de 15 s deve entrar a contingência, como numa queda. Volte a imagem e o som: a live volta. Repita com a
+      imagem congelada **com som**: a live deve continuar no ar (tela parada com som é live normal).
 
    Em todos os casos, depois da contingência a **imagem congelada nunca pode voltar ao ar**: anote se voltou. Anote
    também se a live foi ao ar **com som** (veja o áudio do input SRT em [Preparar o vMix](#2-preparar-o-vmix)) e se

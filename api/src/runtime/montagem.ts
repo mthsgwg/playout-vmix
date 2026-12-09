@@ -5,12 +5,15 @@ import { AvisosNoLog, AvisosTelegram } from '../adaptadores/telegram';
 import { AdaptadorVmix } from '../adaptadores/vmix/adaptador-vmix';
 import { ClienteVmix } from '../adaptadores/vmix/cliente-vmix';
 import { DetectorDeSinal } from '../adaptadores/vmix/detector-de-sinal';
+import { CinzaFfmpeg } from '../adaptadores/vmix/cinza-ffmpeg';
 import { SnapshotsVmix } from '../adaptadores/vmix/snapshots-vmix';
 import { PortaAvisos } from '../motor';
 import { ConfigPlayout } from './config';
 import { DependenciasRuntime, FonteDeGrades, Runtime } from './runtime';
 
 export const TIMEOUT_VMIX_MS = 2000;
+/** O ffmpeg lê um snapshot em ~30 ms; o detector tira um por segundo. */
+export const TIMEOUT_FFMPEG_MS = 2000;
 const TIMEOUT_GC_MS = 1000;
 const TIMEOUT_TELEGRAM_MS = 10_000;
 const TIMEOUT_SINAL_DE_VIDA_MS = 10_000;
@@ -56,7 +59,10 @@ export function montarAdaptadores(
     gc: new AdaptadorGc({ url: config.ntvGc.url, timeoutMs: TIMEOUT_GC_MS }),
     telegram,
     avisos: telegram ?? new AvisosNoLog(log),
-    snapshots: new SnapshotsVmix(cliente, config.vmix.pastaSnapshots, { log }),
+    snapshots: new SnapshotsVmix(cliente, config.vmix.pastaSnapshots, {
+      cinza: new CinzaFfmpeg({ ffmpeg: config.midia.ffmpeg, timeoutMs: TIMEOUT_FFMPEG_MS }),
+      log,
+    }),
     sinalDeVida: config.sinalDeVida
       ? new SinalDeVida({ url: config.sinalDeVida.url, timeoutMs: TIMEOUT_SINAL_DE_VIDA_MS, log })
       : null,

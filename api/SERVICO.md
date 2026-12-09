@@ -36,17 +36,24 @@ O serviço acrescenta estes (todos opcionais):
 | `servico.porta` | `3200` | Porta em que o serviço ouve. |
 | `servico.banco` | `dados/playout.sqlite` | O arquivo do banco, relativo à pasta de onde o serviço roda. |
 | `midia.ffprobe` | `ffprobe` | O programa que lê a duração dos vídeos: o nome (se está no caminho do sistema) ou o caminho inteiro. |
+| `midia.ffmpeg` | `ffmpeg` | O programa que compara os snapshots das lives (imagem congelada na origem): o nome ou o caminho inteiro. |
 | `conferencia.semanal.diaSemana` | `5` | O dia da conferência semanal: 0 (domingo) a 6 (sábado). |
 | `conferencia.semanal.horario` | `18:00` | A hora dela, `HH:MM`, de Brasília. |
 | `conferencia.espacoMinimoGb` | `50` | Abaixo disso de espaço livre na pasta de gravações, a conferência avisa. |
 | `vmix.pastaGravacoes` | sem pasta | Onde o vMix grava. Sem ela, a conferência não olha o espaço em disco. |
 
-## ffprobe
+## ffprobe e ffmpeg
 
-O `ffprobe` (vem junto com o FFmpeg) **precisa estar instalado** na máquina, e o serviço precisa achá-lo: ou ele está no
-caminho do sistema (`ffprobe -version` funciona numa janela de comando nova), ou o caminho inteiro do executável vai em
-`midia.ffprobe`, por exemplo `"C:\\ffmpeg\\bin\\ffprobe.exe"`. Sem ele não há como saber a duração dos vídeos: armar
-uma grade e conferir os arquivos falham, com a mensagem `ffprobe não encontrado`.
+O `ffprobe` e o `ffmpeg` (os dois vêm no FFmpeg) **precisam estar instalados** na máquina, e o serviço precisa achá-los:
+ou eles estão no caminho do sistema (`ffprobe -version` e `ffmpeg -version` funcionam numa janela de comando nova), ou o
+caminho inteiro de cada executável vai em `midia.ffprobe` e `midia.ffmpeg`, por exemplo
+`"C:\\ffmpeg\\bin\\ffprobe.exe"`.
+
+- Sem o `ffprobe` não há como saber a duração dos vídeos: armar uma grade e conferir os arquivos falham, com a mensagem
+  `ffprobe não encontrado`.
+- Sem o `ffmpeg`, o detector de sinal só reconhece a imagem parada quando o SRT cai (o vMix repete o mesmo quadro). Uma
+  imagem **congelada na origem**, sem som, passaria por live normal e iria ao ar. O log diz isso uma vez por input:
+  `Imagem em cinza do snapshot do input ... falhou: ffmpeg não encontrado`.
 
 ## A agenda
 

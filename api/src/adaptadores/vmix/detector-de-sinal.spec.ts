@@ -1,7 +1,7 @@
 import { Instante } from '../../motor';
 import { h } from '../../motor/testes/tempo';
 import { Registrador } from '../registrador';
-import { DetectorDeSinal, FonteSnapshots } from './detector-de-sinal';
+import { DetectorDeSinal, FonteSnapshots, Snapshot } from './detector-de-sinal';
 import { EstadoVmix, InputVmix } from './estado-vmix';
 
 const SRT = 'k-srt';
@@ -32,21 +32,28 @@ const T0 = h('10:00:00');
 /** Instante `s` segundos depois de 10:00:00. */
 const seg = (s: number): Instante => T0 + Math.round(s * 1000);
 
-/** Fonte de snapshots com os hashes roteirizados por input; `null` = o arquivo não apareceu. */
+/** Imagem em cinza de 100 pixels, todos com o mesmo valor (o PSNR entre duas assim é fácil de prever). */
+const cinza = (valor: number): Uint8Array => new Uint8Array(100).fill(valor);
+
+/**
+ * Fonte de snapshots roteirizada por input: um texto é um snapshot só com o hash (sem a imagem em cinza, como
+ * quando o ffmpeg falha); `null` = o arquivo não apareceu.
+ */
 class FonteRoteirizada implements FonteSnapshots {
   readonly chamadas: string[] = [];
-  private readonly roteiros = new Map<string, Array<string | null>>();
+  private readonly roteiros = new Map<string, Array<string | Snapshot | null>>();
 
-  roteirizar(key: string, ...hashes: Array<string | null>): this {
-    this.roteiros.set(key, [...(this.roteiros.get(key) ?? []), ...hashes]);
+  roteirizar(key: string, ...snapshots: Array<string | Snapshot | null>): this {
+    this.roteiros.set(key, [...(this.roteiros.get(key) ?? []), ...snapshots]);
     return this;
   }
 
-  async tirar(inputKey: string): Promise<string | null> {
+  async tirar(inputKey: string): Promise<Snapshot | null> {
     this.chamadas.push(inputKey);
     const fila = this.roteiros.get(inputKey) ?? [];
     if (fila.length === 0) throw new Error(`roteiro de snapshots esgotado para ${inputKey}`);
-    return fila.shift() ?? null;
+    const proximo = fila.shift() ?? null;
+    return typeof proximo === 'string' ? { hash: proximo, cinza: null } : proximo;
   }
 }
 
@@ -113,6 +120,57 @@ describe('DetectorDeSinal', () => {
     expect(aoMudar).toHaveBeenCalledTimes(1);
     expect(aoMudar).toHaveBeenCalledWith(SRT, false, h('10:00:00'));
     expect(detector.pronto).toBe(true);
+  });
+
+  // S1, 2026-12-09: a imagem congelada na origem é recomprimida no envio, e cada snapshot sai um pouco diferente
+  // (hash diferente, 53 a 64 dB de PSNR); com a imagem andando, nunca passou de 36 dB.
+  it('áudio zero e imagem congelada na origem (hash diferente, PSNR acima do limite): ausente', async () => {
+    fonte.roteirizar(SRT, { hash: 'quadro-1', cinza: cinza(128) }, { hash: 'quadro-2', cinza: cinza(129) }); // 48,1 dB
+    const detector = novo();
+
+    await detector.observar(ZERADO(), seg(0));
+    await detector.observar(ZERADO(), seg(1));
+
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(aoMudar).toHaveBeenCalledWith(SRT, false, seg(0));
+  });
+
+  it('áudio zero e imagem andando (PSNR abaixo do limite): presente', async () => {
+    fonte.roteirizar(SRT, { hash: 'quadro-1', cinza: cinza(100) }, { hash: 'quadro-2', cinza: cinza(110) }); // 28,1 dB
+    const detector = novo();
+
+    await detector.observar(ZERADO(), seg(0));
+    await detector.observar(ZERADO(), seg(1));
+
+    expect(aoMudar).toHaveBeenCalledTimes(1);
+    expect(aoMudar).toHaveBeenCalledWith(SRT, true, seg(1));
+  });
+
+  it('o limite de PSNR é configurável', async () => {
+    fonte.roteirizar(SRT, { hash: 'quadro-1', cinza: cinza(128) }, { hash: 'quadro-2', cinza: cinza(129) }); // 48,1 dB
+    const detector = new DetectorDeSinal([SRT], fonte, aoMudar, { limiteImagemIgualDb: 50, log });
+
+    await detector.observar(ZERADO(), seg(0));
+    await detector.observar(ZERADO(), seg(1));
+
+    expect(aoMudar).toHaveBeenCalledWith(SRT, true, seg(1));
+  });
+
+  it('sem a imagem em cinza de um dos dois (ffmpeg falhou), só o hash decide', async () => {
+    fonte.roteirizar(
+      SRT,
+      { hash: 'quadro-1', cinza: cinza(128) },
+      { hash: 'quadro-2', cinza: null }, // seria igual pelo PSNR, mas não há com o que comparar: hash diferente
+      { hash: 'quadro-2', cinza: null }, // hash igual: ausente
+    );
+    const detector = novo();
+
+    await detector.observar(ZERADO(), seg(0));
+    await detector.observar(ZERADO(), seg(1));
+    expect(aoMudar).toHaveBeenLastCalledWith(SRT, true, seg(1));
+
+    await detector.observar(ZERADO(), seg(2));
+    expect(aoMudar).toHaveBeenLastCalledWith(SRT, false, seg(1));
   });
 
   it('o zero conta desde a primeira leitura zerada, não desde o primeiro snapshot que apareceu', async () => {
@@ -398,7 +456,7 @@ describe('DetectorDeSinal', () => {
           eventos.push(`início ${key}`);
           await new Promise((r) => setTimeout(r, 40));
           eventos.push(`fim ${key}`);
-          return `imagem-${key}`;
+          return { hash: `imagem-${key}`, cinza: null };
         },
       };
       const detector = new DetectorDeSinal([SRT, OUTRO], lenta, aoMudar, { log });
@@ -498,7 +556,7 @@ describe('DetectorDeSinal', () => {
           eventos.push(`início ${key}`);
           await new Promise((r) => setTimeout(r, 40));
           eventos.push(`fim ${key}`);
-          return 'imagem-igual';
+          return { hash: 'imagem-igual', cinza: null };
         },
       };
       aoMudar.mockImplementation(recusa);

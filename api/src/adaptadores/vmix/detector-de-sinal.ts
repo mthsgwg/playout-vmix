@@ -1,10 +1,20 @@
 import { Instante } from '../../motor';
 import { Registrador, registradorMudo } from '../registrador';
 import { EstadoVmix } from './estado-vmix';
+import { LIMITE_IMAGEM_IGUAL_DB, psnrDb } from './imagem';
 
-/** De onde o detector tira a imagem atual de um input: o hash do conteúdo, ou `null` se a imagem não veio. */
+/**
+ * Um snapshot de um input: o hash do arquivo e, quando deu para ler, a imagem reduzida em cinza (`imagem.ts`) para
+ * comparar com tolerância. `cinza` é `null` quando o ffmpeg falhou: aí só o hash decide.
+ */
+export interface Snapshot {
+  hash: string;
+  cinza: Uint8Array | null;
+}
+
+/** De onde o detector tira a imagem atual de um input; `null` se a imagem não veio. */
 export interface FonteSnapshots {
-  tirar(inputKey: string): Promise<string | null>;
+  tirar(inputKey: string): Promise<Snapshot | null>;
 }
 
 export type AoMudarSinal = (input: string, presente: boolean, em: Instante) => void;
@@ -18,8 +28,8 @@ interface SituacaoDoInput {
   zeroDesde: Instante | null;
   /** Quando foi o último snapshot pedido (mesmo o que não veio): mede o intervalo e atravessa as sequências. */
   ultimoSnapshotEm: Instante | null;
-  /** Último snapshot da sequência; o próximo é comparado com ele, não com o primeiro. */
-  hashAnterior: string | null;
+  /** Snapshot de referência: o primeiro da série atual de imagens iguais (o último que mudou). */
+  anterior: Snapshot | null;
   /** Quando foi pedido o último snapshot utilizável (que veio) desta sequência de zeros; `null` se nenhum veio. */
   ultimaImagemEm: Instante | null;
   /** Início da série atual de imagens iguais: o instante do snapshot que mostrou a imagem pela primeira vez. */
@@ -38,6 +48,9 @@ interface SituacaoDoInput {
  * Com o SRT caído o vMix congela o último quadro e os dois medidores ficam em zero exato; com sinal nunca ficam
  * (piso de ruído de ~0,0006), mas zeros curtos acontecem com sinal (2 s e 0,2 s foram vistos). Por isso zero não
  * basta: **sem sinal = medidores em zero e duas imagens seguidas iguais**. Uma tela congelada nunca vai ao ar.
+ * Iguais = o mesmo arquivo (o SRT que cai repete o quadro) ou PSNR no limite ou acima entre as imagens em cinza: a
+ * imagem congelada na origem chega recomprimida e cada snapshot sai um pouco diferente (spike S1, 2026-12-09: 53 a
+ * 64 dB; imagem andando nunca passou de 36 dB). Sem as imagens em cinza (ffmpeg falhou), só o mesmo arquivo conta.
  *
  * - Medidor acima de zero: presente na hora e a sequência de snapshots é esquecida.
  * - Medidor em zero: tira um snapshot a cada `intervaloSnapshotMs` (no máximo), mesmo depois de decidir "ausente",
@@ -64,16 +77,18 @@ export class DetectorDeSinal {
   private readonly situacoes = new Map<string, SituacaoDoInput>();
   private readonly intervaloSnapshotMs: number;
   private readonly semImagemAusenteAposMs: number;
+  private readonly limiteImagemIgualDb: number;
   private readonly log: Registrador;
 
   constructor(
     inputs: readonly string[],
     private readonly snapshots: FonteSnapshots,
     private readonly aoMudar: AoMudarSinal,
-    opcoes: { intervaloSnapshotMs?: number; semImagemAusenteAposMs?: number; log?: Registrador } = {},
+    opcoes: { intervaloSnapshotMs?: number; semImagemAusenteAposMs?: number; limiteImagemIgualDb?: number; log?: Registrador } = {},
   ) {
     this.intervaloSnapshotMs = opcoes.intervaloSnapshotMs ?? 1000;
     this.semImagemAusenteAposMs = opcoes.semImagemAusenteAposMs ?? 10_000;
+    this.limiteImagemIgualDb = opcoes.limiteImagemIgualDb ?? LIMITE_IMAGEM_IGUAL_DB;
     this.log = opcoes.log ?? registradorMudo;
     for (const key of inputs) {
       this.situacoes.set(key, {
@@ -81,7 +96,7 @@ export class DetectorDeSinal {
         ultimoEm: null,
         zeroDesde: null,
         ultimoSnapshotEm: null,
-        hashAnterior: null,
+        anterior: null,
         ultimaImagemEm: null,
         iguaisDesde: null,
         avisouSemSnapshot: false,
@@ -148,15 +163,15 @@ export class DetectorDeSinal {
 
   private async conferir(key: string, situacao: SituacaoDoInput, agora: Instante): Promise<void> {
     const zeroDesde = situacao.zeroDesde ?? agora;
-    let hash: string | null = null;
+    let snapshot: Snapshot | null = null;
     let motivo = 'o arquivo não apareceu';
     try {
-      hash = await this.snapshots.tirar(key);
+      snapshot = await this.snapshots.tirar(key);
     } catch (erro) {
       motivo = motivoDe(erro);
     }
 
-    if (hash === null) {
+    if (snapshot === null) {
       // Sem imagem não há como saber: não decide, mantém o estado e avisa uma vez por sequência de zeros.
       if (!situacao.avisouSemSnapshot) {
         situacao.avisouSemSnapshot = true;
@@ -165,24 +180,33 @@ export class DetectorDeSinal {
       return;
     }
     situacao.ultimaImagemEm = agora;
-    if (situacao.hashAnterior === null) {
+    if (situacao.anterior === null) {
       // Primeira imagem da sequência: não há com o que comparar; a série de imagens iguais começa no zero.
-      situacao.hashAnterior = hash;
+      situacao.anterior = snapshot;
       situacao.iguaisDesde = zeroDesde;
       return;
     }
-    if (hash === situacao.hashAnterior) {
+    if (this.mesmaImagem(snapshot, situacao.anterior)) {
+      // A referência fica a primeira imagem da série de iguais: um movimento lento acumula diferença e acaba
+      // contando como imagem que andou; o ruído de uma imagem congelada na origem não acumula.
       this.decidir(key, situacao, false, situacao.iguaisDesde ?? zeroDesde);
       return;
     }
-    situacao.hashAnterior = hash;
+    situacao.anterior = snapshot;
     situacao.iguaisDesde = agora;
     this.decidir(key, situacao, true, agora);
   }
 
+  /** Mesmo arquivo, ou imagens em cinza com PSNR no limite ou acima (sem as duas em cinza, só o hash decide). */
+  private mesmaImagem(a: Snapshot, b: Snapshot): boolean {
+    if (a.hash === b.hash) return true;
+    if (a.cinza === null || b.cinza === null || a.cinza.length !== b.cinza.length) return false;
+    return psnrDb(a.cinza, b.cinza) >= this.limiteImagemIgualDb;
+  }
+
   private esquecerSequencia(situacao: SituacaoDoInput): void {
     situacao.zeroDesde = null;
-    situacao.hashAnterior = null;
+    situacao.anterior = null;
     situacao.ultimaImagemEm = null;
     situacao.iguaisDesde = null;
     situacao.avisouSemSnapshot = false;

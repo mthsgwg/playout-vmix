@@ -33,6 +33,11 @@ export interface ConfigPlayout {
   midia: {
     /** Executável do ffprobe (nome no PATH ou caminho inteiro): a duração dos vídeos vem dele. */
     ffprobe: string;
+    /**
+     * Executável do ffmpeg (nome no PATH ou caminho inteiro): o detector de sinal compara os snapshots por ele, para
+     * ver a imagem congelada na origem. Sem ele, só snapshots idênticos contam como imagem parada.
+     */
+    ffmpeg: string;
   };
   conferencia: {
     /** A conferência semanal da grade da semana seguinte. */
@@ -55,6 +60,7 @@ export const PORTA_PADRAO = 3200;
 /** Relativo à pasta de onde o serviço roda. */
 export const BANCO_PADRAO = 'dados/playout.sqlite';
 export const FFPROBE_PADRAO = 'ffprobe';
+export const FFMPEG_PADRAO = 'ffmpeg';
 /** Sexta-feira. */
 export const DIA_DA_CONFERENCIA_PADRAO = 5;
 export const HORARIO_DA_CONFERENCIA_PADRAO = '18:00';
@@ -179,8 +185,11 @@ function lerServico(valor: unknown): ConfigPlayout['servico'] {
 }
 
 function lerMidia(valor: unknown): ConfigPlayout['midia'] {
-  const midia = bloco(valor, 'midia', ['ffprobe']);
-  return { ffprobe: textoOuPadrao(midia.ffprobe, 'midia.ffprobe', FFPROBE_PADRAO) };
+  const midia = bloco(valor, 'midia', ['ffprobe', 'ffmpeg']);
+  return {
+    ffprobe: textoOuPadrao(midia.ffprobe, 'midia.ffprobe', FFPROBE_PADRAO),
+    ffmpeg: textoOuPadrao(midia.ffmpeg, 'midia.ffmpeg', FFMPEG_PADRAO),
+  };
 }
 
 const HORARIO = /^([01]\d|2[0-3]):[0-5]\d$/;

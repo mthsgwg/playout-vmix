@@ -6,9 +6,13 @@ import { Registrador } from '../registrador';
 import { VmixHttpFalso } from '../testes/vmix-http-falso';
 import { ClienteVmix } from './cliente-vmix';
 import { InputVmix } from './estado-vmix';
+import { Snapshot } from './detector-de-sinal';
+import { LeitorDeCinza } from './imagem';
 import { SnapshotsVmix } from './snapshots-vmix';
 
 const sha1 = (conteudo: string): string => createHash('sha1').update(conteudo).digest('hex');
+/** Os testes que só olham o arquivo comparam o hash; a imagem em cinza tem os seus. */
+const hashDe = (snapshot: Snapshot | null): string | null => snapshot?.hash ?? null;
 
 function input(parcial: Partial<InputVmix>): InputVmix {
   return {
@@ -77,7 +81,7 @@ describe('SnapshotsVmix', () => {
   it('devolve o SHA-1 do conteúdo do arquivo e não deixa o arquivo na pasta', async () => {
     falso.imagemDe('k-srt', 'x');
 
-    const hash = await new SnapshotsVmix(cliente, pasta, { log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(cliente, pasta, { log }).tirar('k-srt').then(hashDe);
 
     expect(hash).toBe(sha1('x'));
     expect(hash).toBe('11f6ad8ec52a2984abaafd7c3b516503785c2072');
@@ -89,8 +93,8 @@ describe('SnapshotsVmix', () => {
     falso.imagemDe('k-srt', 'x');
     const snapshots = new SnapshotsVmix(cliente, pasta, { log });
 
-    await snapshots.tirar('k-srt');
-    await snapshots.tirar('k-srt');
+    await snapshots.tirar('k-srt').then(hashDe);
+    await snapshots.tirar('k-srt').then(hashDe);
 
     const pedidos = falso.chamadas.filter((c) => c.nome === 'SnapshotInput');
     expect(pedidos.map((c) => c.params.Input)).toEqual(['k-srt', 'k-srt']);
@@ -102,10 +106,10 @@ describe('SnapshotsVmix', () => {
     const snapshots = new SnapshotsVmix(cliente, pasta, { log });
 
     falso.imagemDe('k-srt', 'quadro-1');
-    const primeiro = await snapshots.tirar('k-srt');
-    const repetido = await snapshots.tirar('k-srt');
+    const primeiro = await snapshots.tirar('k-srt').then(hashDe);
+    const repetido = await snapshots.tirar('k-srt').then(hashDe);
     falso.imagemDe('k-srt', 'quadro-2');
-    const outro = await snapshots.tirar('k-srt');
+    const outro = await snapshots.tirar('k-srt').then(hashDe);
 
     expect(repetido).toBe(primeiro);
     expect(outro).not.toBe(primeiro);
@@ -114,7 +118,7 @@ describe('SnapshotsVmix', () => {
   it('sem imagem e esperaMs 200: null, sem arquivo e sem lançar', async () => {
     const inicio = Date.now();
 
-    const hash = await new SnapshotsVmix(cliente, pasta, { esperaMs: 200, log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(cliente, pasta, { esperaMs: 200, log }).tirar('k-srt').then(hashDe);
 
     expect(hash).toBeNull();
     expect(Date.now() - inicio).toBeGreaterThanOrEqual(180);
@@ -125,7 +129,7 @@ describe('SnapshotsVmix', () => {
     falso.imagemDe('k-srt', 'x');
     const funda = join(raiz, 'a', 'b', 'snapshots');
 
-    const hash = await new SnapshotsVmix(cliente, funda, { log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(cliente, funda, { log }).tirar('k-srt').then(hashDe);
 
     expect(hash).toBe(sha1('x'));
     expect((await stat(funda)).isDirectory()).toBe(true);
@@ -134,16 +138,16 @@ describe('SnapshotsVmix', () => {
   it('refaz a pasta que sumiu entre dois snapshots', async () => {
     falso.imagemDe('k-srt', 'x');
     const snapshots = new SnapshotsVmix(cliente, pasta, { log });
-    await snapshots.tirar('k-srt');
+    await snapshots.tirar('k-srt').then(hashDe);
     await rm(pasta, { recursive: true });
 
-    expect(await snapshots.tirar('k-srt')).toBe(sha1('x'));
+    expect(await snapshots.tirar('k-srt').then(hashDe)).toBe(sha1('x'));
   });
 
   it('espera o arquivo aparecer, até esperaMs', async () => {
     const lento = new ClienteQueGravaDepois(url, [{ aposMs: 150, conteudo: 'chegou-tarde' }]);
 
-    const hash = await new SnapshotsVmix(lento, pasta, { esperaMs: 1500, log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(lento, pasta, { esperaMs: 1500, log }).tirar('k-srt').then(hashDe);
     await Promise.all(lento.gravacoes);
 
     expect(hash).toBe(sha1('chegou-tarde'));
@@ -154,14 +158,14 @@ describe('SnapshotsVmix', () => {
     const lento = new ClienteQueGravaDepois(url, [{ aposMs: 600, conteudo: 'tarde-demais' }]);
     const snapshots = new SnapshotsVmix(lento, pasta, { esperaMs: 150, log });
 
-    const hash = await snapshots.tirar('k-srt');
+    const hash = await snapshots.tirar('k-srt').then(hashDe);
     await Promise.all(lento.gravacoes);
 
     expect(hash).toBeNull();
     expect(await readdir(pasta)).toEqual(['k-srt-1.jpg']); // o vMix gravou depois de desistirmos
 
     falso.imagemDe('k-srt', 'x');
-    expect(await snapshots.tirar('k-srt')).toBe(sha1('x'));
+    expect(await snapshots.tirar('k-srt').then(hashDe)).toBe(sha1('x'));
 
     expect(await readdir(pasta)).toEqual([]);
   });
@@ -174,7 +178,7 @@ describe('SnapshotsVmix', () => {
       const intocados = ['k-outro-3.jpg', 'k-srt-extra-2.jpg', 'k-srt-1.png', 'k-srt-.jpg', 'leia-me.txt'];
       for (const nome of [...sobras, ...intocados]) await writeFile(join(pasta, nome), 'conteúdo');
 
-      expect(await new SnapshotsVmix(cliente, pasta, { log }).tirar('k-srt')).toBe(sha1('x'));
+      expect(await new SnapshotsVmix(cliente, pasta, { log }).tirar('k-srt').then(hashDe)).toBe(sha1('x'));
 
       expect((await readdir(pasta)).sort()).toEqual([...intocados].sort());
       expect(log.erro).not.toHaveBeenCalled();
@@ -185,7 +189,7 @@ describe('SnapshotsVmix', () => {
       jest.spyOn(fsp, 'unlink').mockRejectedValue(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }));
       const snapshots = new SnapshotsVmix(cliente, pasta, { log });
 
-      for (let i = 0; i < 4; i += 1) expect(await snapshots.tirar('k-srt')).toBe(sha1('x'));
+      for (let i = 0; i < 4; i += 1) expect(await snapshots.tirar('k-srt').then(hashDe)).toBe(sha1('x'));
 
       expect(await readdir(pasta)).toEqual(['k-srt-4.jpg']);
       expect(log.erro).toHaveBeenCalledTimes(1);
@@ -196,8 +200,8 @@ describe('SnapshotsVmix', () => {
       const snapshots = new SnapshotsVmix(cliente, pasta, { log });
       jest.spyOn(fsp, 'readdir').mockRejectedValue(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
 
-      const primeiro = await snapshots.tirar('k-srt');
-      const segundo = await snapshots.tirar('k-srt');
+      const primeiro = await snapshots.tirar('k-srt').then(hashDe);
+      const segundo = await snapshots.tirar('k-srt').then(hashDe);
 
       expect([primeiro, segundo]).toEqual([sha1('x'), sha1('x')]);
       expect(log.erro).toHaveBeenCalledTimes(1);
@@ -211,7 +215,7 @@ describe('SnapshotsVmix', () => {
       { aposMs: 120, conteudo: 'imagem-completa' },
     ]);
 
-    const hash = await new SnapshotsVmix(lento, pasta, { esperaMs: 1500, log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(lento, pasta, { esperaMs: 1500, log }).tirar('k-srt').then(hashDe);
     await Promise.all(lento.gravacoes);
 
     expect(hash).toBe(sha1('imagem-completa'));
@@ -222,7 +226,7 @@ describe('SnapshotsVmix', () => {
     await fsp.mkdir(pasta, { recursive: true });
     await writeFile(join(pasta, 'k-srt-1.jpg'), 'sobra-velha');
 
-    const hash = await snapshots.tirar('k-srt'); // o vMix não grava nada desta vez
+    const hash = await snapshots.tirar('k-srt').then(hashDe); // o vMix não grava nada desta vez
 
     expect(hash).toBeNull();
     expect(await readdir(pasta)).toEqual([]);
@@ -232,7 +236,7 @@ describe('SnapshotsVmix', () => {
     falso.imagemDe('k-srt', 'x');
     jest.spyOn(fsp, 'unlink').mockRejectedValue(Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' }));
 
-    const hash = await new SnapshotsVmix(cliente, pasta, { log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(cliente, pasta, { log }).tirar('k-srt').then(hashDe);
 
     expect(hash).toBe(sha1('x'));
     expect(log.erro).toHaveBeenCalledTimes(1);
@@ -244,7 +248,7 @@ describe('SnapshotsVmix', () => {
     falso.falhar('SnapshotInput');
     const inicio = Date.now();
 
-    const hash = await new SnapshotsVmix(cliente, pasta, { esperaMs: 3000, log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(cliente, pasta, { esperaMs: 3000, log }).tirar('k-srt').then(hashDe);
 
     expect(hash).toBeNull();
     expect(Date.now() - inicio).toBeLessThan(1500);
@@ -257,7 +261,7 @@ describe('SnapshotsVmix', () => {
     falso.travar(500);
     const curto = new ClienteVmix({ url, timeoutMs: 100 });
 
-    const hash = await new SnapshotsVmix(curto, pasta, { esperaMs: 3000, log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(curto, pasta, { esperaMs: 3000, log }).tirar('k-srt').then(hashDe);
 
     expect(hash).toBeNull();
     expect(log.erro).toHaveBeenCalledTimes(1);
@@ -270,7 +274,7 @@ describe('SnapshotsVmix', () => {
     it('o vMix que não grava o snapshot: uma linha só no log, sem o caminho do arquivo', async () => {
       const snapshots = new SnapshotsVmix(cliente, pasta, { esperaMs: 60, log });
 
-      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt')).toBeNull();
+      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt').then(hashDe)).toBeNull();
 
       expect(log.erro).toHaveBeenCalledTimes(1);
       expect(log.erro.mock.calls[0][0]).not.toMatch(/k-srt-\d+\.jpg/);
@@ -287,7 +291,7 @@ describe('SnapshotsVmix', () => {
       });
       const snapshots = new SnapshotsVmix(cliente, pasta, { log });
 
-      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt')).toBe(sha1('x'));
+      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt').then(hashDe)).toBe(sha1('x'));
 
       expect(log.erro).toHaveBeenCalledTimes(1);
       expect(log.erro.mock.calls[0][0]).toContain('EBUSY');
@@ -305,7 +309,7 @@ describe('SnapshotsVmix', () => {
       });
       const snapshots = new SnapshotsVmix(cliente, pasta, { log });
 
-      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt')).toBeNull();
+      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt').then(hashDe)).toBeNull();
 
       expect(log.erro).toHaveBeenCalledTimes(1);
       expect(log.erro.mock.calls[0][0]).toContain('EACCES');
@@ -317,16 +321,16 @@ describe('SnapshotsVmix', () => {
     const snapshots = new SnapshotsVmix(cliente, pasta, { log });
     falso.falhar('SnapshotInput');
 
-    await snapshots.tirar('k-srt');
-    await snapshots.tirar('k-srt');
-    await snapshots.tirar('k-srt');
+    await snapshots.tirar('k-srt').then(hashDe);
+    await snapshots.tirar('k-srt').then(hashDe);
+    await snapshots.tirar('k-srt').then(hashDe);
     expect(log.erro).toHaveBeenCalledTimes(1);
 
     falso.falhar('SnapshotInput', false);
     falso.imagemDe('k-srt', 'x');
-    expect(await snapshots.tirar('k-srt')).toBe(sha1('x'));
+    expect(await snapshots.tirar('k-srt').then(hashDe)).toBe(sha1('x'));
     falso.falhar('SnapshotInput');
-    await snapshots.tirar('k-srt');
+    await snapshots.tirar('k-srt').then(hashDe);
 
     expect(log.erro).toHaveBeenCalledTimes(2);
   });
@@ -335,7 +339,7 @@ describe('SnapshotsVmix', () => {
     const ocupado = join(raiz, 'arquivo');
     await writeFile(ocupado, 'não sou uma pasta');
 
-    const hash = await new SnapshotsVmix(cliente, join(ocupado, 'snapshots'), { log }).tirar('k-srt');
+    const hash = await new SnapshotsVmix(cliente, join(ocupado, 'snapshots'), { log }).tirar('k-srt').then(hashDe);
 
     expect(hash).toBeNull();
     expect(log.erro).toHaveBeenCalledTimes(1);
@@ -346,9 +350,70 @@ describe('SnapshotsVmix', () => {
     falso.inputs = [input({ key: '../fora' })];
     falso.imagemDe('../fora', 'x');
 
-    await new SnapshotsVmix(cliente, pasta, { esperaMs: 200, log }).tirar('../fora');
+    await new SnapshotsVmix(cliente, pasta, { esperaMs: 200, log }).tirar('../fora').then(hashDe);
 
     const { Value } = falso.chamadas[0].params;
     expect(join(Value, '..')).toBe(pasta);
+  });
+
+  describe('imagem em cinza', () => {
+    /** Leitor que confere que o arquivo ainda existe quando é lido, e devolve o conteúdo dele como bytes. */
+    function leitorQueLe(): LeitorDeCinza & { arquivos: string[] } {
+      const arquivos: string[] = [];
+      return {
+        arquivos,
+        cinza: async (arquivo: string) => {
+          arquivos.push(arquivo);
+          return new Uint8Array(await fsp.readFile(arquivo));
+        },
+      };
+    }
+
+    it('com o leitor de cinza: o hash e a imagem em cinza, lida antes de o arquivo ser apagado', async () => {
+      falso.imagemDe('k-srt', 'x');
+      const leitor = leitorQueLe();
+
+      const snapshot = await new SnapshotsVmix(cliente, pasta, { cinza: leitor, log }).tirar('k-srt');
+
+      expect(snapshot?.hash).toBe(sha1('x'));
+      expect(Array.from(snapshot?.cinza ?? [])).toEqual([...Buffer.from('x')]);
+      expect(leitor.arquivos).toEqual([join(pasta, 'k-srt-1.jpg')]);
+      expect(await readdir(pasta)).toEqual([]);
+      expect(log.erro).not.toHaveBeenCalled();
+    });
+
+    it('sem leitor de cinza: só o hash', async () => {
+      falso.imagemDe('k-srt', 'x');
+
+      const snapshot = await new SnapshotsVmix(cliente, pasta, { log }).tirar('k-srt');
+
+      expect(snapshot).toEqual({ hash: sha1('x'), cinza: null });
+    });
+
+    it('leitor de cinza que falha: o snapshot sai só com o hash, e o log diz uma vez enquanto a falha durar', async () => {
+      falso.imagemDe('k-srt', 'x');
+      let falhar = true;
+      const leitor: LeitorDeCinza = {
+        cinza: async () => {
+          if (falhar) throw new Error('ffmpeg não encontrado ("ffmpeg"); confira midia.ffmpeg na configuração');
+          return new Uint8Array([1]);
+        },
+      };
+      const snapshots = new SnapshotsVmix(cliente, pasta, { cinza: leitor, log });
+
+      for (let i = 0; i < 3; i += 1) expect(await snapshots.tirar('k-srt')).toEqual({ hash: sha1('x'), cinza: null });
+      expect(log.erro).toHaveBeenCalledTimes(1);
+      expect(log.erro).toHaveBeenCalledWith(
+        'Imagem em cinza do snapshot do input k-srt falhou: ffmpeg não encontrado ("ffmpeg"); confira midia.ffmpeg ' +
+          'na configuração. Só snapshots idênticos contam como imagem parada (a imagem congelada na origem não é vista)',
+      );
+      expect(await readdir(pasta)).toEqual([]);
+
+      falhar = false;
+      expect((await snapshots.tirar('k-srt'))?.cinza).toEqual(new Uint8Array([1]));
+      falhar = true;
+      await snapshots.tirar('k-srt');
+      expect(log.erro).toHaveBeenCalledTimes(2);
+    });
   });
 });

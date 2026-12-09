@@ -3,7 +3,8 @@ import { mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Registrador, registradorMudo } from '../registrador';
 import { ClienteVmix } from './cliente-vmix';
-import { FonteSnapshots } from './detector-de-sinal';
+import { FonteSnapshots, Snapshot } from './detector-de-sinal';
+import { LeitorDeCinza } from './imagem';
 
 const INTERVALO_DE_LEITURA_MS = 25;
 
@@ -12,7 +13,9 @@ const dormir = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, m
 
 /**
  * Fonte de snapshots do detector de sinal: pede ao vMix o `SnapshotInput` do input para
- * `<pasta>/<key>-<n>.jpg`, espera o arquivo aparecer, devolve o SHA-1 do conteúdo e apaga o arquivo.
+ * `<pasta>/<key>-<n>.jpg`, espera o arquivo aparecer, devolve o SHA-1 do conteúdo e, com um `LeitorDeCinza`, a
+ * imagem reduzida em cinza para o detector comparar com tolerância; depois apaga o arquivo. Se a imagem em cinza
+ * falha, o snapshot sai só com o hash (e o log diz, uma vez enquanto a falha durar).
  *
  * O playout roda na máquina do vMix, então a pasta é local e o vMix grava nela. `tirar` nunca lança: qualquer
  * falha (vMix que não responde, pasta sem permissão, arquivo que não vem) devolve `null` e vai para o log, uma
@@ -25,6 +28,7 @@ const dormir = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, m
 export class SnapshotsVmix implements FonteSnapshots {
   private readonly pasta: string;
   private readonly esperaMs: number;
+  private readonly leitorDeCinza: LeitorDeCinza | null;
   private readonly log: Registrador;
   private contador = 0;
   /** Última mensagem registrada por input e categoria, para não repetir a mesma linha a cada segundo. */
@@ -33,15 +37,16 @@ export class SnapshotsVmix implements FonteSnapshots {
   constructor(
     private readonly cliente: ClienteVmix,
     pasta: string,
-    opcoes: { esperaMs?: number; log?: Registrador } = {},
+    opcoes: { esperaMs?: number; cinza?: LeitorDeCinza; log?: Registrador } = {},
   ) {
     // O vMix grava a partir do diretório dele, não do nosso: o caminho que ele recebe é sempre absoluto.
     this.pasta = resolve(pasta);
     this.esperaMs = opcoes.esperaMs ?? 1500;
+    this.leitorDeCinza = opcoes.cinza ?? null;
     this.log = opcoes.log ?? registradorMudo;
   }
 
-  async tirar(inputKey: string): Promise<string | null> {
+  async tirar(inputKey: string): Promise<Snapshot | null> {
     this.contador += 1;
     const nome = inputKey.replace(/[^A-Za-z0-9._-]/g, '_');
     const arquivo = join(this.pasta, `${nome}-${this.contador}.jpg`);
@@ -73,6 +78,7 @@ export class SnapshotsVmix implements FonteSnapshots {
       await this.limpar(arquivo);
       return this.falhou(inputKey, `não consegui ler o snapshot: ${motivoSemCaminho(erro)}`);
     }
+    const cinza = await this.lerCinza(inputKey, arquivo);
     try {
       await unlink(arquivo);
       this.ultimaMensagem.delete(chave(inputKey, 'apagar'));
@@ -81,7 +87,25 @@ export class SnapshotsVmix implements FonteSnapshots {
       this.registrar(inputKey, 'apagar', `não consegui apagar o snapshot do input ${inputKey} em ${this.pasta}: ${motivoSemCaminho(erro)}`);
     }
     this.ultimaMensagem.delete(chave(inputKey, 'falha'));
-    return createHash('sha1').update(conteudo).digest('hex');
+    return { hash: createHash('sha1').update(conteudo).digest('hex'), cinza };
+  }
+
+  /** A imagem em cinza do arquivo, ou `null` (sem leitor, ou o leitor falhou: o log diz uma vez). */
+  private async lerCinza(inputKey: string, arquivo: string): Promise<Uint8Array | null> {
+    if (this.leitorDeCinza === null) return null;
+    try {
+      const cinza = await this.leitorDeCinza.cinza(arquivo);
+      this.ultimaMensagem.delete(chave(inputKey, 'cinza'));
+      return cinza;
+    } catch (erro) {
+      this.registrar(
+        inputKey,
+        'cinza',
+        `Imagem em cinza do snapshot do input ${inputKey} falhou: ${motivoSemCaminho(erro)}. ` +
+          'Só snapshots idênticos contam como imagem parada (a imagem congelada na origem não é vista)',
+      );
+      return null;
+    }
   }
 
   /**
@@ -148,7 +172,7 @@ export class SnapshotsVmix implements FonteSnapshots {
   }
 }
 
-type Categoria = 'falha' | 'apagar' | 'varrer';
+type Categoria = 'falha' | 'apagar' | 'varrer' | 'cinza';
 const chave = (inputKey: string, categoria: Categoria): string => `${categoria}:${inputKey}`;
 
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));

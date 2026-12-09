@@ -191,7 +191,9 @@ O tipo de fonte deve ser extensível (no futuro: link do YouTube, outros protoco
 - **O que é sinal:** a live tem sinal quando há **imagem em movimento ou som**. Tela congelada
   sem som é **sem sinal**: no vMix, um SRT que cai segura o último quadro e zera o áudio (spike
   S1), então uma tela parada pode ser o "aguarde" de quem transmite ou um quadro velho de horas
-  antes. Tela congelada com som é live normal. **Uma tela congelada nunca vai ao ar.**
+  antes. Tela congelada com som é live normal. **Uma tela congelada nunca vai ao ar.** Imagem parada =
+  snapshots seguidos idênticos (o SRT que cai) ou com PSNR ≥ 45 dB entre eles (a imagem congelada na origem chega
+  recomprimida e cada snapshot sai um pouco diferente; spike S1, 2026-12-09).
 - **Paciência do início:** do começo da live até **5 min** depois (configurável), a contingência
   fica no ar enquanto não houver sinal; quando o sinal chegar, corta para a live. Se a live
   congelar dentro da paciência, volta para a contingência depois de **15 s** e continua
