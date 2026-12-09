@@ -24,8 +24,12 @@ const INTERVALO_PULSO_MS = 60_000;
  * isto: um ciclo preso, ou um motor cujo tick lança, para o sinal de vida.
  */
 const CICLO_RECENTE_MS = 10_000;
-/** Por quanto tempo o `gravando` do último estado lido do vMix vale para a tela "No ar". */
-const GRAVANDO_VALE_MS = 5_000;
+/**
+ * Por quanto tempo o `gravando` do último estado lido do vMix vale para a tela "No ar". Cerca de 3 vezes a leitura mais
+ * lenta (~5,5 s, quando o detector espera um snapshot de uma live sem sinal): a leitura presa não pode apagar o "● REC"
+ * a cada volta; só uma leitura que parou de vez o deixa sem saber.
+ */
+const GRAVANDO_VALE_MS = 15_000;
 
 export interface FonteDeGrades {
   /** A grade armada de agora, ou `null` se não há. Sem motor, é chamada a cada ciclo (250 ms): precisa ser barata. */
@@ -244,7 +248,7 @@ export class Runtime {
 
   /**
    * Se o vMix está gravando, pelo último estado lido por `lerSinais` (só há leitura com motor), se ele foi lido há no
-   * máximo 5 s; senão, `null` (não se sabe). Só memória: não lê o vMix.
+   * máximo 15 s (`GRAVANDO_VALE_MS`); senão, `null` (não se sabe). Só memória: não lê o vMix.
    */
   gravandoEm(agora: Instante): boolean | null {
     const lida = this.ultimaGravacaoLida;

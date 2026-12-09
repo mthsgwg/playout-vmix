@@ -1001,24 +1001,27 @@ describe('Runtime — troca de grade em andamento', () => {
 });
 
 describe('Runtime — o que a tela "No ar" lê', () => {
-  it('gravandoEm: o último estado lido vale 5 s', async () => {
+  it('gravandoEm: o último estado lido vale 15 s', async () => {
     const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
     await ciclo(h('09:55'));
     leitor.estadoAtual = { ...estadoVmix(), gravando: true };
     const t = h('10:00');
     await ler(t);
     expect(runtime.gravandoEm(t + 1_000)).toBe(true);
-    expect(runtime.gravandoEm(t + 5_000)).toBe(true);
-    expect(runtime.gravandoEm(t + 5_001)).toBeNull();
+    // Uma leitura presa num snapshot (~5,5 s, live sem sinal) não apaga o que se sabe da gravação.
+    expect(runtime.gravandoEm(t + 5_500)).toBe(true);
+    expect(runtime.gravandoEm(t + 14_000)).toBe(true);
+    expect(runtime.gravandoEm(t + 15_000)).toBe(true);
+    expect(runtime.gravandoEm(t + 15_001)).toBeNull();
 
     // A leitura seguinte troca o valor; a que falha não renova o último.
     leitor.estadoAtual = estadoVmix();
-    await ler(t + 6_000);
-    expect(runtime.gravandoEm(t + 6_000)).toBe(false);
+    await ler(t + 16_000);
+    expect(runtime.gravandoEm(t + 16_000)).toBe(false);
     leitor.falhaLeitura = new Error('vMix fora');
-    await ler(t + 7_000);
-    expect(runtime.gravandoEm(t + 11_000)).toBe(false);
-    expect(runtime.gravandoEm(t + 11_001)).toBeNull();
+    await ler(t + 17_000);
+    expect(runtime.gravandoEm(t + 31_000)).toBe(false);
+    expect(runtime.gravandoEm(t + 31_001)).toBeNull();
   });
 
   it('gravandoEm antes de qualquer leitura: null', async () => {

@@ -67,7 +67,7 @@ export interface SituacaoNoAr {
   /** A grade do dia: com motor, pela linha dele (o que aconteceu de fato); sem, pelo plano nominal. */
   lista: LinhaDoDia[];
   sinais: Array<{ input: string; presente: boolean | null }>;
-  /** Se o vMix está gravando, pela última leitura do runtime (há no máximo 5 s); `null` se não se sabe. */
+  /** Se o vMix está gravando, pela última leitura do runtime (há no máximo 15 s); `null` se não se sabe. */
   gravando: boolean | null;
   /** Os GCs que o motor conta como no ar e o fim da ação de cada um (`null`: nenhuma ação o põe no ar agora). */
   gcsNoAr: Array<{ gcPadraoId: string; ate: number | null }>;

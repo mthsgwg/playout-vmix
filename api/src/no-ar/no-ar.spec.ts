@@ -817,7 +817,7 @@ describe('no ar (o runtime dentro do serviço)', () => {
       await servico.teste.http.post('/api/no-ar/assumir-manual').send({}).expect(200);
       expect((await situacao(servico)).manualDesde).toBe(t('10:05'));
 
-      // Leitura do vMix velha (mais de 5 s): a gravação não é sabida.
+      // Leitura do vMix velha (a última foi às 10:05, há mais de 15 s): a gravação não é sabida.
       expect((await situacao(servico)).gravando).toBeNull();
 
       // Depois do fim, o motor em manual não fecha o ar e segue: a grade está encerrada; retomar limpa o desde.
