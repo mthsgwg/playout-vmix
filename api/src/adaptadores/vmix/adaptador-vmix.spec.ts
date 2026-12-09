@@ -1062,6 +1062,37 @@ describe('AdaptadorVmix', () => {
       expect(nomes()).toEqual(['StartRecording', 'StopRecording']);
       expect(falso.gravando).toBe(false);
     });
+
+    // S5: depois que o StopRecording responde, o <recording> continua True por ~60 ms; dois itens seguidos com
+    // gravação fazem parar e iniciar na hora, e o segundo item não podia ficar sem gravar.
+    it('logo depois de parar, inicia mesmo com o vMix ainda dizendo que grava', async () => {
+      falso.gravando = true;
+      falso.aoReceber = (nome) => (nome === 'StopRecording' ? 200 : undefined); // aceita, mas o estado ainda não mudou
+
+      await adaptador.pararGravacao();
+      await adaptador.iniciarGravacao();
+
+      expect(nomes()).toEqual(['StopRecording', 'StartRecording']);
+    });
+
+    // S5: depois do StartRecording, o <recording> fica False por ~0,1 s.
+    it('logo depois de iniciar, para mesmo com o vMix ainda dizendo que não grava', async () => {
+      falso.aoReceber = (nome) => (nome === 'StartRecording' ? 200 : undefined);
+
+      await adaptador.iniciarGravacao();
+      await adaptador.pararGravacao();
+
+      expect(nomes()).toEqual(['StartRecording', 'StopRecording']);
+    });
+
+    it('repetir o mesmo pedido continua conferindo o estado', async () => {
+      await adaptador.iniciarGravacao();
+      await adaptador.iniciarGravacao();
+      await adaptador.pararGravacao();
+      await adaptador.pararGravacao();
+
+      expect(nomes()).toEqual(['StartRecording', 'StopRecording']);
+    });
   });
 
   describe('removerOrfaos', () => {
