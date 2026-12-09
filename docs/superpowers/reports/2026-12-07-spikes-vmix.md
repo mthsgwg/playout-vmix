@@ -7,9 +7,9 @@ resultados lidos do `s1.csv` e do que ele observou na tela.
 |---|---|
 | S1 — sinal do SRT | **feito** (2026-12-07) |
 | S4 — edição do vMix | **feito** (2026-12-07) |
-| S2 — precisão do corte | carga e corte **feitos** (2026-12-09, script antigo); falta o `Play` e o `SetPosition` (script novo) |
+| S2 — precisão do corte | **feito** (2026-12-09) |
 | S3/S6 — reabrir o vMix e a saída SDI | usuário logado, saída externa e login automático **feitos** (2026-12-09); serviço e tarefa agendada pendentes |
-| S5 — gravação em sequência | **feito** (2026-12-09); achou um risco no executor, falta a fase "como o adaptador" |
+| S5 — gravação em sequência | **feito** (2026-12-09); confirmou um defeito no executor (gravação do segundo item seguido) |
 | S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09); achou que a imagem congelada na origem não é detectada |
 
 ## S1 — sinal do SRT
@@ -120,8 +120,32 @@ grade.
   checagem "já está no programa" do adaptador, logo depois de um reinício, veria o input antigo
   durante um fade em andamento.
 
-**Pendente (script novo, commit a3d71cc):** quanto o vídeo demora para **andar** depois do `Play`, e
-se o `SetPosition` funciona num arquivo que acabou de abrir (retomada no meio do item).
+### Pelo caminho do executor (script novo, 2026-12-09)
+
+10 repetições. Na hora marcada: `Play` e `Cut` (ou `Fade` de 1 s), com o arquivo carregado antes; e
+a retomada: `AddInput` na hora, espera abrir, `SetPosition` em 30 s, `Play` e `Cut`. Tempos contados
+da hora marcada:
+
+| Medida | mín | média | máx |
+|---|---|---|---|
+| `AddInput` até o arquivo abrir | 186 ms | 294 ms | 319 ms |
+| corte: vídeo começa a andar | 51 ms | 62 ms | 66 ms |
+| corte: input no programa | 83 ms | 103 ms | 130 ms |
+| fade: vídeo começa a andar | 25 ms | 56 ms | 67 ms |
+| fade: `<active>` muda (fim do fade) | 1031 ms | 1067 ms | 1089 ms |
+| retomada: vídeo anda | 241 ms | 253 ms | 266 ms |
+| retomada: input no programa | 277 ms | 292 ms | 309 ms |
+| atraso do próprio script | −1 ms | 0 ms | 2 ms |
+
+Na retomada, o vídeo entrou no programa em **30 034 a 30 075 ms** (pedido: 30 000 ms).
+
+**Resposta à pergunta do spec.**
+- Corte na hora certa: o programa troca ~0,1 s depois do comando e o vídeo já está andando. Como o
+  `Play` vai antes do `Cut`, os primeiros ~40 ms do vídeo tocam fora do ar (2 quadros a 60 fps).
+- A retomada funciona: o `SetPosition` vale num arquivo que acabou de abrir, e o vídeo entra no ar
+  ~0,3 s depois da hora, no ponto pedido (+34 a +75 ms).
+- Os 2 min de pré-carga sobram: mesmo sem pré-carga, o vídeo entra em 0,3 s.
+- Nada a mudar no executor por causa do S2.
 
 ## S3/S6 — reabrir o vMix e a saída SDI
 
@@ -187,11 +211,24 @@ criação do segundo passaram **30 ms e 37 ms** (cerca de 2 quadros a 60 fps). A
 - o atributo `filename1` traz o caminho do arquivo que está sendo gravado (útil para o registro
   dizer em que arquivo cada item foi gravado), e `duration` conta os segundos.
 
-**Risco no executor (Plano 2).** Entre dois itens seguidos com gravação, o executor chama
-`pararGravacao` e logo depois `iniciarGravacao`. O adaptador só manda `StartRecording` se o vMix
-**não** disser que está gravando, e o executor marca a gravação nova como feita mesmo quando o
-adaptador não mandou nada. Se a leitura logo depois do `StopRecording` ainda vier `True`, o
-segundo item **não é gravado** e ninguém tenta de novo. A fase 2 do script novo mede quanto o
-`<recording>` demora para ficar `False`. Como o vMix aceita o `StartRecording` logo depois do
-`StopRecording` (dois arquivos, 30 a 37 ms entre eles), a correção é simples: na troca de uma
-gravação para outra, mandar o `StartRecording` sem conferir o estado antes.
+**Script novo, com as duas fases (12:32).**
+
+| Fase | Arquivos | Entre um e outro |
+|---|---|---|
+| 1: `StopRecording` e `StartRecording` na hora | `12-32-10` (10,056 a 20,081) e `12-32-20` (criado 20,112) | 31 ms |
+| 2: como o adaptador, espera o `False` e inicia | `12-32-33` (33,136 a 43,166) e `12-32-43` (criado 43,201) | 35 ms |
+
+- Depois que o `StopRecording` responde, o `<recording>` continua **`True` por ~60 ms** (60 e 65 ms
+  medidos; a leitura 24 ms depois do comando ainda veio `True`, com `duration="0"`).
+- Depois do `StartRecording`, ele fica `False` por ~0,1 s (já com o nome do arquivo novo) e só
+  então vira `True`.
+- Esperar o `False` antes de iniciar não ganha nada: perde 35 ms, contra 31 ms do jeito direto.
+
+**Defeito confirmado no executor (Plano 2).** Entre dois itens seguidos com gravação, o executor
+chama `pararGravacao` e logo depois `iniciarGravacao` (`executor.ts`, `aplicarGravacao`). O
+adaptador só manda `StartRecording` se o vMix **não** disser que está gravando
+(`adaptador-vmix.ts`, `iniciarGravacao`), e a leitura logo depois do `StopRecording` vem `True`
+por ~60 ms. Então o adaptador não manda nada, o executor marca a gravação nova como feita e
+ninguém tenta de novo: **o segundo item não é gravado.** Correção: na troca de uma gravação para
+outra, mandar o `StartRecording` sem conferir o estado (o vMix aceita na hora e abre o arquivo
+novo). A conferência do estado continua valendo para o caso de depois de um reinício.
