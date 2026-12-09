@@ -10,7 +10,7 @@ resultados lidos do `s1.csv` e do que ele observou na tela.
 | S2 — precisão do corte | **feito** (2026-12-09) |
 | S3/S6 — reabrir o vMix e a saída SDI | **feito** (2026-12-09) |
 | S5 — gravação em sequência | **feito** (2026-12-09); confirmou um defeito no executor (gravação do segundo item seguido) |
-| S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09); achou que a imagem congelada na origem não é detectada |
+| S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09); a imagem congelada na origem não é detectada pelo hash; limite de PSNR medido |
 
 ## S1 — sinal do SRT
 
@@ -85,10 +85,36 @@ conferidos com o CSV:
   acima. A queda do SRT, que era o caso principal, continua detectada. Para separar o congelado
   do parado de verdade é preciso comparar as imagens com tolerância (por exemplo, SSIM pelo
   `ffmpeg`, que o instalador do Plano 5 já põe junto com o `ffprobe`), com um limite medido nos
-  snapshots desta rodada.
+  snapshots desta rodada (abaixo).
 - **Snapshots com o som tirado:** os 32 snapshots de 10:55:01 a 10:56:03 (um a cada 2 s) têm hashes
   MD5 todos diferentes. Com a imagem andando e o som cortado, o detector diz "com sinal": a live
   com o som cortado **não** vai para a contingência.
+
+### Tolerância para "imagem igual" (snapshots da segunda rodada)
+
+Os 308 snapshots (um a cada 2 s, 1920×1080) comparados com o anterior pelo `ffmpeg`, em tons de
+cinza e reduzidos para 480×270:
+
+| Trecho | Pares | PSNR | SSIM | Hash igual? |
+|---|---|---|---|---|
+| Queda do SRT (o vMix segura o quadro) | 53 | ∞ | 1,0000 | sim |
+| Imagem congelada na origem (10:57:07 a 10:58:05) | 30 | **53 a 64 dB** | 0,9984 a 1,0000 | não |
+| Imagem andando, som tirado | 31 | 11 a 35 dB | 0,45 a 0,97 | não |
+| Imagem andando, normal | 193 | 2 a 36 dB, e dois de 70 dB | até 0,98, e dois de 1,0000 | não |
+
+- Os dois pares de 70 dB são cartelas paradas **do próprio programa**: os créditos "BRDE / FSA" e o
+  logo "Vaca Amarela", com som (medidores entre 0,4 e 0,9). Como o detector só compara imagens com o
+  áudio zerado, uma cartela parada com som continua "com sinal", como a spec quer.
+- Fora as cartelas, imagem andando nunca passou de 36 dB; imagem congelada na origem nunca ficou
+  abaixo de 53 dB. **Um limite de ~45 dB separa os dois com ~10 dB de folga de cada lado.**
+- O envio de teste era um programa gravado (vinhetas, créditos), não uma câmera ao vivo. Uma câmera
+  parada num palco vazio e sem som pode passar do limite e contar como congelada; pela spec isso é
+  aceitável (tela parada sem som é sem sinal), mas o limite deve ser conferido no ensaio com a
+  câmera de verdade e com o intervalo de 1 s do detector (aqui foram 2 s).
+
+**Correção proposta:** com o áudio zerado, "imagem igual" passa a ser PSNR ≥ 45 dB entre o snapshot e
+o anterior (`ffmpeg`, cinza, 480×270), e não mais o hash igual. O hash igual continua valendo como
+atalho (a queda do SRT dá arquivos idênticos).
 
 ## S4 — edição do vMix
 
@@ -263,3 +289,15 @@ por ~60 ms. Então o adaptador não manda nada, o executor marca a gravação no
 ninguém tenta de novo: **o segundo item não é gravado.** Correção: na troca de uma gravação para
 outra, mandar o `StartRecording` sem conferir o estado (o vMix aceita na hora e abre o arquivo
 novo). A conferência do estado continua valendo para o caso de depois de um reinício.
+
+## Correções que os spikes trouxeram
+
+| # | O quê | Onde | Quando |
+|---|---|---|---|
+| 1 | Na troca de uma gravação para outra, mandar `StartRecording` sem conferir o estado (hoje o segundo item seguido não é gravado) | `executor.ts` / `adaptador-vmix.ts` | correção do código existente |
+| 2 | "Imagem igual" por PSNR ≥ 45 dB (ffmpeg), não por hash (hoje uma tela congelada na origem e sem som vai ao ar) | `detector-de-sinal.ts` / `snapshots-vmix.ts`, config do `ffmpeg` | correção do código existente |
+| 3 | Reabrir o vMix por uma tarefa agendada interativa do usuário do vMix, disparada pelo serviço; nunca matar o vMix sem esse caminho | instalador e runtime | Plano 5 |
+| 4 | Depois de reabrir, `StartExternal` e conferir `<external>` | runtime | Plano 5 |
+| 5 | Login automático: Autologon da Sysinternals para conta de domínio; avisar que senha que expira quebra a volta sozinha | instalador e documentação | Plano 5 |
+| 6 | Registro: guardar o `filename1` do `<recording>` (arquivo em que cada item foi gravado) | registro | Plano 4 ou 5 (opcional) |
+
