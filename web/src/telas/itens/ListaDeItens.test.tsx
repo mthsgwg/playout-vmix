@@ -181,6 +181,14 @@ describe('ListaDeItens — modo data', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('a grade de uma data continua existindo sem itens, com as gravações: tirar o último não avisa nada a mais', async () => {
+    const { user } = desenhar({ itens: [MISSA], gravacoesSoltas: 2 });
+    await user.click(within(linha('Missa')).getByRole('button', { name: 'Tirar' }));
+    expect(
+      within(screen.getByRole('dialog')).getByText('"Missa" sai só de 12/12/2026. O modelo não muda.'),
+    ).toBeInTheDocument();
+  });
+
   it('grade vazia', () => {
     desenhar({ itens: [], plano: { ...PLANO, itens: [], contingencias: [] } });
     expect(screen.getByText('Grade vazia.')).toBeInTheDocument();

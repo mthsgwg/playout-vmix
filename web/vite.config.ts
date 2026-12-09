@@ -9,6 +9,8 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
+  // A web é servida pela própria máquina do playout, na rede local: um pacote só, sem dividir, não pesa.
+  build: { chunkSizeWarningLimit: 1000 },
   server: {
     port: 5300,
     host: true,

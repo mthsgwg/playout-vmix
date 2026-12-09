@@ -149,7 +149,9 @@ function Fonte({
  * vídeos, as contingências, os conflitos e os problemas vêm do `plano` (sem ele, "…"). As ações dizem o índice do item;
  * tirar pergunta antes. Os itens em `semAcoes` (os que já foram ao ar) ficam esmaecidos e sem ações; `ocupado`
  * (salvando) desliga todas. `dia` é o que o texto de tirar diz: no modelo, o nome do dia ('sábado'); na data, a data
- * ('12/12/2026').
+ * ('12/12/2026'). `gravacoesSoltas` é quantas o dia tem: no modelo, tirar o último item leva as gravações junto (a API
+ * apaga o modelo do dia que fica sem itens) e a pergunta avisa; a grade de uma data continua existindo sem itens, com
+ * as gravações, e no modo data nada muda.
  */
 export function ListaDeItens({
   itens,
@@ -161,6 +163,7 @@ export function ListaDeItens({
   armada = false,
   semAcoes = NENHUM,
   ocupado = false,
+  gravacoesSoltas = 0,
   gcs,
   onSubir,
   onDescer,
@@ -177,6 +180,7 @@ export function ListaDeItens({
   armada?: boolean;
   semAcoes?: ReadonlySet<string>;
   ocupado?: boolean;
+  gravacoesSoltas?: number;
   gcs: readonly GcPadrao[];
   onSubir: (indice: number) => void;
   onDescer: (indice: number) => void;
@@ -188,10 +192,13 @@ export function ListaDeItens({
   const [tirando, setTirando] = useState<string | null>(null);
   const aTirar = itens.find((item) => item.id === tirando);
 
-  const textoDeTirar = (nome: string): string =>
-    modo === 'modelo'
-      ? `"${nome}" sai do modelo de ${dia}. As grades já geradas não mudam.`
-      : `"${nome}" sai só de ${dia}. O modelo não muda.`;
+  const textoDeTirar = (nome: string): string => {
+    if (modo === 'data') return `"${nome}" sai só de ${dia}. O modelo não muda.`;
+    const texto = `"${nome}" sai do modelo de ${dia}. As grades já geradas não mudam.`;
+    return itens.length === 1 && gravacoesSoltas > 0
+      ? `${texto} As gravações soltas de ${dia} também saem, porque o dia fica sem modelo.`
+      : texto;
+  };
 
   return (
     <div>

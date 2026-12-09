@@ -368,9 +368,43 @@ describe('Tela Grade modelo — cada ação salva o dia inteiro na hora', () => 
   it('tirar o último item: o dia fica sem modelo', async () => {
     const { user } = abrir({ modelos: { 6: doSabado([MISSA]) } });
     await user.click(within(await achar('Missa')).getByRole('button', { name: 'Tirar' }));
+    // Sem gravações soltas, só o texto do protótipo.
+    expect(
+      within(screen.getByRole('dialog')).getByText('"Missa" sai do modelo de sábado. As grades já geradas não mudam.'),
+    ).toBeInTheDocument();
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Tirar' }));
     expect(await screen.findByText('Sem itens: neste dia o playout não age.')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Sáb' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('tirar o último item de um dia com gravações soltas: a pergunta avisa que elas saem junto', async () => {
+    const gravacoes: GravacaoModelo[] = [{ horario: '06:00:00', comando: 'iniciar' }];
+    const { user, chamadas } = abrir({ modelos: { 6: doSabado([MISSA], { gravacoes }) } });
+    await user.click(within(await achar('Missa')).getByRole('button', { name: 'Tirar' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Tirar o item do modelo?' });
+    expect(
+      within(dialogo).getByText(
+        '"Missa" sai do modelo de sábado. As grades já geradas não mudam. As gravações soltas de sábado também saem, porque o dia fica sem modelo.',
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(dialogo).getByRole('button', { name: 'Tirar' }));
+    await waitFor(() => expect(chamadas('PUT /modelos/6')).toHaveLength(1));
+    expect(chamadas('PUT /modelos/6')[0].corpo).toEqual({ itens: [], gravacoes, versao: 77 });
+    // A API apagou o dia, com as gravações.
+    expect(await screen.findByText('Sem itens: neste dia o playout não age.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Horário da gravação')).toBeNull();
+  });
+
+  it('com gravações soltas, tirar um item que não é o último: só o texto do protótipo', async () => {
+    const { user } = abrir({
+      modelos: { 6: doSabado([MISSA, NOVELA], { gravacoes: [{ horario: '06:00:00', comando: 'iniciar' }] }) },
+    });
+    await user.click(within(await achar('Novela')).getByRole('button', { name: 'Tirar' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Tirar o item do modelo?' });
+    expect(
+      within(dialogo).getByText('"Novela" sai do modelo de sábado. As grades já geradas não mudam.'),
+    ).toBeInTheDocument();
+    expect(within(dialogo).queryByText(/gravações soltas/)).toBeNull();
   });
 });
 

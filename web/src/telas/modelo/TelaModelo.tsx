@@ -174,6 +174,7 @@ function Modelos({ modelos }: { modelos: readonly ModeloDoDia[] }) {
             dia={nome}
             gcs={gcs.data ?? []}
             ocupado={ocupado}
+            gravacoesSoltas={modelo.gravacoes.length}
             onSubir={(i) => agir({ itens: subir(itens, i) })}
             onDescer={(i) => agir({ itens: descer(itens, i) })}
             onEditar={(i) => setEditando({ item: itens[i] })}
