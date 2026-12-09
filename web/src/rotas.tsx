@@ -1,8 +1,5 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router';
 import { Casca } from '@/componentes/Casca';
-
-/** O comportamento do React Router 7 já ligado, igual no app e nos testes: sem o aviso a cada execução, e sem surpresa na troca. */
-export const FLAGS_DO_ROTEADOR = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 /** Enquanto a tela de verdade não chega: só o título. As tarefas seguintes trocam cada uma por a sua. */
 function TelaProvisoria({ titulo }: { titulo: string }) {
