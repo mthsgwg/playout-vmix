@@ -1,6 +1,16 @@
-import { useQuery } from '@tanstack/react-query';
+import { skipToken, useQuery } from '@tanstack/react-query';
 import { ler } from './cliente';
-import type { EstadoDosServicos, GcPadrao, InputDoVmix, ModeloDoDia, ResumoDaGrade, SituacaoNoAr } from './tipos';
+import type {
+  ConteudoDePasta,
+  EstadoDosServicos,
+  GcPadrao,
+  InputDoVmix,
+  ModeloDoDia,
+  Origem,
+  PreviaDeOrigem,
+  ResumoDaGrade,
+  SituacaoNoAr,
+} from './tipos';
 
 /**
  * Consultas que mais de uma tela usa; as de uma tela só ficam com ela. As chaves ficam aqui para quem muda algo
@@ -15,7 +25,19 @@ export const chaves = {
   grades: ['grades'] as const,
   gradesEntre: (de: string, ate: string) => ['grades', de, ate] as const,
   inputsDoVmix: ['vmix', 'inputs'] as const,
+  /** O que a pasta tem; `null`, as pastas liberadas. */
+  pasta: (pasta: string | null) => ['arquivos', 'pasta', pasta] as const,
+  previaDeOrigem: (origem: Origem, data: string) => ['arquivos', 'origem', origem.tipo, origem.caminho, data] as const,
 };
+
+/** Listar uma pasta grande na rede demora mais que os 10 s de sempre. */
+const PRAZO_DA_PASTA_MS = 30_000;
+
+/**
+ * Ler a duração de um vídeo espera o ffprobe, que o serviço roda um por vez (até 15 s cada): o pedido pode esperar a vez
+ * de outros.
+ */
+const PRAZO_DO_FFPROBE_MS = 60_000;
 
 /** O que uma tela pode pedir a mais de uma consulta compartilhada: perguntar de novo a cada tanto (ms). */
 interface Repetir {
@@ -71,3 +93,39 @@ export const useInputsDoVmix = () =>
     queryKey: chaves.inputsDoVmix,
     queryFn: () => ler<InputDoVmix[]>('/vmix/inputs'),
   });
+
+/**
+ * O que a pasta tem (subpastas e vídeos, o mais novo primeiro); `null`, as pastas liberadas (`midia.pastas`). Sem repetir
+ * o pedido que falhou: 403 e 404 não mudam repetindo, e quem escolhe vê a falha na hora.
+ */
+export const useConteudoDePasta = (pasta: string | null) =>
+  useQuery({
+    queryKey: chaves.pasta(pasta),
+    queryFn: () => ler<ConteudoDePasta>('/arquivos', pasta === null ? undefined : { pasta }, { timeoutMs: PRAZO_DA_PASTA_MS }),
+    retry: false,
+  });
+
+/** O que a origem tocaria na `data`: o arquivo, a duração, se é antigo, ou o erro. Sem origem (ou sem caminho), nada. */
+export const usePreviaDeOrigem = (origem: Origem | null, data: string) => {
+  const caminho = origem?.caminho.trim() ?? '';
+  const pedida: Origem | null = origem === null || caminho === '' ? null : { tipo: origem.tipo, caminho };
+  return useQuery({
+    queryKey: chaves.previaDeOrigem(pedida ?? { tipo: 'pasta', caminho: '' }, data),
+    queryFn:
+      pedida === null
+        ? skipToken
+        : () =>
+            ler<PreviaDeOrigem>(
+              '/arquivos/origem',
+              { tipo: pedida.tipo, caminho: pedida.caminho, data },
+              { timeoutMs: PRAZO_DO_FFPROBE_MS },
+            ),
+  });
+};
+
+/**
+ * A duração de um vídeo das pastas liberadas (o serviço roda o ffprobe e guarda). Não é consulta: o Escolher… pede uma
+ * por vez, na ordem da lista, e para quando a pasta muda.
+ */
+export const lerDuracaoDoVideo = (caminho: string): Promise<{ duracaoMs: number }> =>
+  ler<{ duracaoMs: number }>('/arquivos/duracao', { caminho }, { timeoutMs: PRAZO_DO_FFPROBE_MS });

@@ -1,0 +1,381 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { enviar } from '@/api/cliente';
+import type { ConteudoDePasta, GcPadrao, InputDoVmix, ItemModelo, PreviaDeOrigem } from '@/api/tipos';
+import { instante } from '@/lib/tempo';
+import { falhaDaApi, instalarApiFalsa, type RotaFalsa } from '@/testes/api-falsa';
+import { renderizar } from '@/testes/renderizar';
+import { DialogoItem } from './DialogoItem';
+
+const DATA = '2026-12-12';
+const MIN = 60_000;
+
+const GCS: GcPadrao[] = [
+  { id: 'gc1', nome: 'Programa C', ativo: true },
+  { id: 'gc2', nome: 'Antigo', ativo: false },
+];
+
+const INPUTS: InputDoVmix[] = [
+  { numero: 1, key: 'k1', titulo: 'Câmera 1', tipo: 'Capture' },
+  { numero: 2, key: 'k2', titulo: 'SRT-1', tipo: 'SRT' },
+  { numero: 3, key: 'k3', titulo: 'SRT-2', tipo: 'SRT' },
+];
+
+const PREVIA: PreviaDeOrigem = {
+  arquivo: { caminho: 'D:\\P\\Missa\\ep2.mp4', modificadoEm: instante(DATA, '08:00:00'), tamanho: 850 * 1024 * 1024 },
+  duracaoMs: 30 * MIN,
+  antigo: false,
+  erro: null,
+};
+
+const GRAVADO: ItemModelo = {
+  id: 'missa',
+  nome: 'Missa',
+  tipo: 'gravado',
+  inicio: { tipo: 'fixo', horario: '10:00:00' },
+  transicao: { tipo: 'corte' },
+  gravar: false,
+  origem: { tipo: 'pasta', caminho: 'D:\\P\\Missa' },
+  gcs: [{ gcPadraoId: 'gc1', referencia: 'inicio', deslocamentoMs: 5000, duracaoMs: 8000 }],
+};
+
+const LIVE: ItemModelo = {
+  id: 'culto',
+  nome: 'Culto',
+  tipo: 'live',
+  inicio: { tipo: 'fixo', horario: '19:00:00' },
+  transicao: { tipo: 'fade', duracaoMs: 1000 },
+  gravar: true,
+  input: 'SRT-9',
+  limite: '21:00:00',
+  reserva: { tipo: 'pasta', caminho: 'E:\\Reservas\\Culto' },
+  gcs: [],
+};
+
+function abrir({
+  inicial = null,
+  rotas = {},
+  onSalvar = vi.fn(async (_item: ItemModelo) => {}),
+}: {
+  inicial?: ItemModelo | null;
+  rotas?: Record<string, RotaFalsa>;
+  onSalvar?: (item: ItemModelo) => Promise<void>;
+} = {}) {
+  const falsa = instalarApiFalsa({
+    'GET /gcs': () => GCS,
+    'GET /vmix/inputs': () => INPUTS,
+    'GET /arquivos/origem': () => PREVIA,
+    ...rotas,
+  });
+  const onFechar = vi.fn();
+  const user = userEvent.setup();
+  renderizar(
+    <DialogoItem titulo={inicial === null ? 'Novo item' : 'Editar item'} inicial={inicial} data={DATA} onSalvar={onSalvar} onFechar={onFechar} />,
+  );
+  const pedidos = (url: string) => falsa.chamadas.filter((c) => c.url === url);
+  return { falsa, user, onSalvar, onFechar, pedidos };
+}
+
+const salvar = (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Salvar' }));
+
+/** Os textos das opções de um `<select>`, e quais estão desabilitadas. */
+const opcoes = (select: HTMLElement) =>
+  within(select)
+    .getAllByRole('option')
+    .map((o) => ((o as HTMLOptionElement).disabled ? `${o.textContent} [desabilitado]` : o.textContent));
+
+describe('DialogoItem', () => {
+  it('preenche um gravado de pasta e salva o item certo', async () => {
+    const { user, onSalvar, onFechar } = abrir();
+    expect(screen.getByRole('dialog', { name: 'Novo item' })).toBeInTheDocument();
+    // Item novo: vídeo gravado, em seguida, corte, pasta do programa.
+    expect(screen.getByLabelText('Vídeo gravado')).toBeChecked();
+    expect(screen.getByLabelText('Em seguida')).toBeChecked();
+    expect(screen.getByLabelText('Transição de entrada')).toHaveValue('corte');
+    expect(screen.getByLabelText('Pasta do programa (o mais recente)')).toBeChecked();
+
+    await user.type(screen.getByLabelText('Nome'), 'Missa');
+    await user.click(screen.getByLabelText('Horário fixo'));
+    await user.type(screen.getByLabelText('Horário de início'), '10:00');
+    await user.type(screen.getByLabelText('Vídeo'), 'D:\\P\\Missa');
+    await salvar(user);
+
+    expect(onSalvar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nome: 'Missa',
+        tipo: 'gravado',
+        inicio: { tipo: 'fixo', horario: '10:00:00' },
+        origem: { tipo: 'pasta', caminho: 'D:\\P\\Missa' },
+      }),
+    );
+    expect(onSalvar).toHaveBeenCalledWith({
+      id: expect.stringMatching(/^[0-9a-f]{12}$/),
+      nome: 'Missa',
+      tipo: 'gravado',
+      inicio: { tipo: 'fixo', horario: '10:00:00' },
+      transicao: { tipo: 'corte' },
+      gravar: false,
+      origem: { tipo: 'pasta', caminho: 'D:\\P\\Missa' },
+      gcs: [],
+    });
+    await waitFor(() => expect(onFechar).toHaveBeenCalledTimes(1));
+  });
+
+  it('editar e salvar sem mudar nada devolve o mesmo item', async () => {
+    const { user, onSalvar } = abrir({ inicial: GRAVADO });
+    expect(screen.getByLabelText('Nome')).toHaveValue('Missa');
+    expect(screen.getByLabelText('Horário de início')).toHaveValue('10:00:00');
+    await salvar(user);
+    expect(onSalvar).toHaveBeenCalledWith(GRAVADO);
+  });
+
+  it('erro de preenchimento fica no diálogo', async () => {
+    const { user, onSalvar, onFechar } = abrir();
+    await salvar(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('Dê um nome ao item.');
+    expect(onSalvar).not.toHaveBeenCalled();
+    expect(onFechar).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Nome'), 'Missa');
+    await salvar(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('Escolha a pasta do programa.');
+    expect(onSalvar).not.toHaveBeenCalled();
+  });
+
+  it('a API recusa: mensagens no diálogo, que não fecha', async () => {
+    const mensagens = ['itens[0].limite: o limite precisa ser depois do início (nada passa da meia-noite)', 'outra coisa'];
+    const onSalvar = vi.fn((item: ItemModelo) => enviar<unknown>('put', '/modelos/6', { itens: [item] }).then(() => undefined));
+    const { user, onFechar, pedidos } = abrir({
+      inicial: GRAVADO,
+      onSalvar,
+      rotas: {
+        'PUT /modelos/6': () => {
+          throw falhaDaApi(400, mensagens);
+        },
+      },
+    });
+    await salvar(user);
+    const alerta = await screen.findByRole('alert');
+    expect(within(alerta).getByText(mensagens[0])).toBeInTheDocument();
+    expect(within(alerta).getByText(mensagens[1])).toBeInTheDocument();
+    expect(pedidos('/modelos/6')).toHaveLength(1);
+    expect(onFechar).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Editar item' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Salvar' })).toBeEnabled();
+  });
+
+  it('prévia "hoje entraria": um pedido só, 400 ms depois da última tecla', async () => {
+    const { user, pedidos } = abrir();
+    await user.type(screen.getByLabelText('Vídeo'), 'D:\\P\\Missa');
+    await waitFor(() =>
+      expect(screen.getByText(/Hoje entraria/)).toHaveTextContent('Hoje entraria: ep2.mp4 · 30 min · 12/12 08:00'),
+    );
+    expect(pedidos('/arquivos/origem').map((c) => c.params)).toEqual([{ tipo: 'pasta', caminho: 'D:\\P\\Missa', data: DATA }]);
+    expect(screen.queryByText(/mais de 7 dias/)).toBeNull();
+  });
+
+  it('prévia: episódio antigo em âmbar', async () => {
+    abrir({ inicial: GRAVADO, rotas: { 'GET /arquivos/origem': () => ({ ...PREVIA, antigo: true }) } });
+    const selo = await screen.findByText('⚠ mais de 7 dias');
+    expect(selo.className).toContain('bg-amber-100');
+    expect(screen.getByText(/Hoje entraria/)).toHaveTextContent('ep2.mp4');
+  });
+
+  it('prévia: o erro em vermelho', async () => {
+    const erro = 'a pasta "D:\\P\\Missa" não tem nenhum vídeo';
+    abrir({
+      inicial: GRAVADO,
+      rotas: { 'GET /arquivos/origem': () => ({ arquivo: null, duracaoMs: null, antigo: false, erro }) },
+    });
+    const selo = await screen.findByText(`✕ ${erro}`);
+    expect(selo.className).toContain('bg-red-100');
+    expect(screen.queryByText(/Hoje entraria/)).toBeNull();
+  });
+
+  it('Escolher… navega e preenche o caminho', async () => {
+    const pastas: Record<string, ConteudoDePasta> = {
+      'D:\\Programas': { pasta: 'D:\\Programas', acima: null, pastas: ['Missa'], videos: [] },
+      'D:\\Programas\\Missa': { pasta: 'D:\\Programas\\Missa', acima: 'D:\\Programas', pastas: [], videos: [] },
+    };
+    const { user, pedidos, onFechar } = abrir({
+      rotas: {
+        'GET /arquivos': ({ params }) =>
+          params.pasta === undefined ? { pasta: null, acima: null, pastas: ['D:\\Programas'], videos: [] } : pastas[params.pasta],
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Escolher…' }));
+    expect(await screen.findByRole('dialog', { name: 'Escolher a pasta do programa' })).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'D:\\Programas' }));
+    await user.click(await screen.findByRole('button', { name: 'Missa' }));
+    await screen.findByText('Pasta vazia');
+    await user.click(screen.getByRole('button', { name: 'Usar esta pasta' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Escolher a pasta do programa' })).toBeNull());
+    expect(screen.getByLabelText('Vídeo')).toHaveValue('D:\\Programas\\Missa');
+    await waitFor(() => expect(pedidos('/arquivos/origem').at(-1)?.params.caminho).toBe('D:\\Programas\\Missa'));
+    // Escolher dentro do seletor não fecha o diálogo do item.
+    expect(onFechar).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Novo item' })).toBeInTheDocument();
+  });
+
+  it('live: só os inputs SRT; o input do item fica na lista mesmo se o vMix não o tem', async () => {
+    const { user, onSalvar } = abrir({ inicial: LIVE });
+    const input = await screen.findByLabelText('Input SRT do vMix');
+    await waitFor(() => expect(opcoes(input)).toContain('SRT-1'));
+    expect(opcoes(input)).toEqual(['— escolha o input —', 'SRT-1', 'SRT-2', 'SRT-9 (não está no vMix)']);
+    expect(input).toHaveValue('SRT-9');
+    expect(screen.getByLabelText('Horário limite')).toHaveValue('21:00:00');
+    expect(screen.getByLabelText('Duração do fade (s)')).toHaveValue(1);
+    expect(screen.getByLabelText('Gravar este item (o vMix grava a saída do programa enquanto ele está no ar)')).toBeChecked();
+    expect(screen.getByLabelText('Programa reserva (entra se o sinal não vier)')).toHaveValue('E:\\Reservas\\Culto');
+
+    await user.selectOptions(input, 'SRT-2');
+    await salvar(user);
+    expect(onSalvar).toHaveBeenCalledWith({ ...LIVE, input: 'SRT-2' });
+  });
+
+  it('nenhum input SRT no vMix: mostra todos, com a nota', async () => {
+    abrir({ inicial: LIVE, rotas: { 'GET /vmix/inputs': () => [INPUTS[0]] } });
+    expect(await screen.findByText('nenhum input SRT achado; mostrando todos')).toBeInTheDocument();
+    expect(opcoes(screen.getByLabelText('Input SRT do vMix'))).toEqual([
+      '— escolha o input —',
+      'Câmera 1 (Capture)',
+      'SRT-9 (não está no vMix)',
+    ]);
+  });
+
+  it('vMix fora: o input do item continua, com o aviso', async () => {
+    abrir({ inicial: LIVE, rotas: { 'GET /vmix/inputs': () => { throw falhaDaApi(422, ['vMix não respondeu (tempo esgotado)']); } } });
+    expect(await screen.findByText('vMix não respondeu; a lista mostra só o input que o item já tem.')).toBeInTheDocument();
+    expect(opcoes(screen.getByLabelText('Input SRT do vMix'))).toEqual(['— escolha o input —', 'SRT-9']);
+    expect(screen.getByLabelText('Input SRT do vMix')).toHaveValue('SRT-9');
+  });
+
+  it('live nova: input, limite e sem reserva', async () => {
+    const { user, onSalvar, pedidos } = abrir();
+    await user.type(screen.getByLabelText('Nome'), 'Culto');
+    await user.click(screen.getByLabelText('Live SRT'));
+    await user.click(screen.getByLabelText('Horário fixo'));
+    await user.type(screen.getByLabelText('Horário de início'), '19:00');
+    const input = screen.getByLabelText('Input SRT do vMix');
+    await waitFor(() => expect(opcoes(input)).toContain('SRT-1'));
+    await user.selectOptions(input, 'SRT-1');
+    await user.type(screen.getByLabelText('Horário limite'), '21:00');
+    expect(screen.getByLabelText('Sem reserva')).toBeChecked();
+    await salvar(user);
+
+    expect(onSalvar).toHaveBeenCalledWith({
+      id: expect.stringMatching(/^[0-9a-f]{12}$/),
+      nome: 'Culto',
+      tipo: 'live',
+      inicio: { tipo: 'fixo', horario: '19:00:00' },
+      transicao: { tipo: 'corte' },
+      gravar: false,
+      input: 'SRT-1',
+      limite: '21:00:00',
+      reserva: null,
+      gcs: [],
+    });
+    // Sem reserva, nada para prever.
+    expect(pedidos('/arquivos/origem')).toHaveLength(0);
+  });
+
+  it('live: limite antes do início é erro no diálogo', async () => {
+    const { user, onSalvar } = abrir({ inicial: LIVE });
+    const limite = screen.getByLabelText('Horário limite');
+    await user.clear(limite);
+    await user.type(limite, '18:00');
+    await salvar(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('O limite precisa ser depois do início.');
+    expect(onSalvar).not.toHaveBeenCalled();
+  });
+
+  it('transição: fade com a duração em segundos; stinger de 1 a 4', async () => {
+    const { user, onSalvar } = abrir({ inicial: GRAVADO });
+    await user.selectOptions(screen.getByLabelText('Transição de entrada'), 'stinger');
+    expect(opcoes(screen.getByLabelText('Stinger'))).toEqual(['Stinger 1', 'Stinger 2', 'Stinger 3', 'Stinger 4']);
+    await user.selectOptions(screen.getByLabelText('Stinger'), '4');
+    await salvar(user);
+    expect(onSalvar).toHaveBeenLastCalledWith({ ...GRAVADO, transicao: { tipo: 'stinger', numero: 4 } });
+
+    await user.selectOptions(screen.getByLabelText('Transição de entrada'), 'fade');
+    const fade = screen.getByLabelText('Duração do fade (s)');
+    expect(fade).toHaveValue(1);
+    await user.clear(fade);
+    await user.type(fade, '1.5');
+    await salvar(user);
+    expect(onSalvar).toHaveBeenLastCalledWith({ ...GRAVADO, transicao: { tipo: 'fade', duracaoMs: 1500 } });
+  });
+
+  it('GCs: inativos desabilitados; incluir e tirar', async () => {
+    const { user, onSalvar } = abrir({ inicial: { ...GRAVADO, gcs: [] } });
+    expect(screen.getByText('Nenhum GC.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '+ GC' }));
+    const gc = screen.getByLabelText('GC');
+    await waitFor(() => expect(opcoes(gc)).toEqual(['— GC do NTV-GC —', 'Programa C', 'Antigo (inativo) [desabilitado]']));
+    expect(screen.getByLabelText('Referência do GC')).toHaveValue('inicio');
+    expect(screen.getByLabelText('Deslocamento do GC')).toHaveValue('00:00:05');
+    expect(screen.getByLabelText('Duração do GC (s)')).toHaveValue(8);
+
+    await salvar(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('Escolha o GC.');
+
+    await user.selectOptions(gc, 'gc1');
+    await user.selectOptions(screen.getByLabelText('Referência do GC'), 'fim');
+    const deslocamento = screen.getByLabelText('Deslocamento do GC');
+    await user.clear(deslocamento);
+    await user.type(deslocamento, '00:01:00');
+    const duracao = screen.getByLabelText('Duração do GC (s)');
+    await user.clear(duracao);
+    await user.type(duracao, '6');
+    await salvar(user);
+    expect(onSalvar).toHaveBeenLastCalledWith({
+      ...GRAVADO,
+      gcs: [{ gcPadraoId: 'gc1', referencia: 'fim', deslocamentoMs: 60_000, duracaoMs: 6000 }],
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Tirar o GC' }));
+    expect(screen.getByText('Nenhum GC.')).toBeInTheDocument();
+    await salvar(user);
+    expect(onSalvar).toHaveBeenLastCalledWith({ ...GRAVADO, gcs: [] });
+  });
+
+  it('NTV-GC fora: "NTV-GC não respondeu" e os GCs do item continuam', async () => {
+    const { user, onSalvar } = abrir({
+      inicial: GRAVADO,
+      rotas: { 'GET /gcs': () => { throw falhaDaApi(422, ['NTV-GC não respondeu (recusou a conexão)']); } },
+    });
+    expect(await screen.findByText(/NTV-GC não respondeu/)).toBeInTheDocument();
+    const gc = screen.getByLabelText('GC');
+    expect(gc).toHaveValue('gc1');
+    expect(opcoes(gc)).toEqual(['— GC do NTV-GC —', 'gc1']);
+    await salvar(user);
+    expect(onSalvar).toHaveBeenCalledWith(GRAVADO);
+  });
+
+  it('trocar de tipo e voltar não perde o que foi preenchido', async () => {
+    const { user, onSalvar } = abrir({ inicial: GRAVADO });
+    await user.click(screen.getByLabelText('Live SRT'));
+    expect(screen.queryByLabelText('Vídeo')).toBeNull();
+    await user.click(screen.getByLabelText('Vídeo gravado'));
+    expect(screen.getByLabelText('Vídeo')).toHaveValue('D:\\P\\Missa');
+    await salvar(user);
+    expect(onSalvar).toHaveBeenCalledWith(GRAVADO);
+  });
+
+  it('origem: trocar para arquivo fixo limpa o caminho', async () => {
+    const { user } = abrir({ inicial: GRAVADO });
+    await user.click(screen.getByLabelText('Arquivo fixo'));
+    expect(screen.getByLabelText('Vídeo')).toHaveValue('');
+    await salvar(user);
+    expect(screen.getByRole('alert')).toHaveTextContent('Escolha o arquivo.');
+  });
+
+  it('Cancelar fecha sem salvar', async () => {
+    const { user, onSalvar, onFechar } = abrir({ inicial: GRAVADO });
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }));
+    expect(onFechar).toHaveBeenCalledTimes(1);
+    expect(onSalvar).not.toHaveBeenCalled();
+  });
+});
