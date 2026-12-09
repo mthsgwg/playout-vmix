@@ -23,7 +23,7 @@ import { RegistroService } from '../registro/registro.service';
 import { ConfigPlayout } from '../runtime/config';
 import { ENTIDADES } from './banco';
 import { CONFIG, criarDependencias, DEPENDENCIAS, DependenciasServico, LACOS } from './dependencias';
-import { corpoNaoEJson, exigirJson, FiltroDeErros } from './erros';
+import { corpoNaoEJson, exigirJson, FalhaDoServico, FiltroDeErros } from './erros';
 import { EventosService } from './eventos.service';
 import { SaudeController } from './saude.controller';
 import { VmixController } from './vmix.controller';
@@ -119,6 +119,28 @@ function ehDaApi(caminho: string): boolean {
   return minusculo === '/api' || minusculo.startsWith('/api/');
 }
 
+/** O `Sec-Fetch-Site` de um pedido da própria tela (`same-origin`) ou de um endereço digitado na barra (`none`). */
+const DO_PROPRIO_SITE = new Set(['same-origin', 'none']);
+
+/**
+ * Middleware do Express, o primeiro de todos (`criarApp`): o pedido à API que o navegador diz vir de outra página
+ * (`Sec-Fetch-Site` presente e que não é `same-origin` nem `none`: `cross-site`, `same-site`) é recusado com 403, em
+ * qualquer método, antes do 415, do parser de JSON e das rotas, e sem tocar o disco. Sem isso, um GET simples (um
+ * `<img src=".../api/arquivos/origem?...">` numa página qualquer aberta na máquina do vMix ou na rede interna) faria o
+ * serviço ler o disco e rodar o ffprobe. O pedido sem o cabeçalho (curl, o ensaio, os testes) passa; as telas (fora de
+ * `/api`) também, para abrirem por um link.
+ */
+function recusarOutroSite(
+  req: PedidoDeTela & { headers: Record<string, string | string[] | undefined> },
+  _res: unknown,
+  proximo: Proximo,
+): void {
+  const site = req.headers['sec-fetch-site'];
+  if (site === undefined || !ehDaApi(req.path)) return proximo();
+  if (typeof site === 'string' && DO_PROPRIO_SITE.has(site.trim().toLowerCase())) return proximo();
+  proximo(new FalhaDoServico(403, ['pedido de outro site recusado']));
+}
+
 /**
  * A web na raiz, num middleware só e **antes** das rotas: todo GET (ou HEAD) fora da API devolve o arquivo da pasta, ou,
  * se não é um arquivo, o `index.html` (a tela cuida do resto: um endereço que não é de tela volta ao No ar). Os
@@ -182,9 +204,10 @@ function segredosDe(config: ConfigPlayout): string[] {
 
 /**
  * Monta o serviço e o deixa iniciado (`init`), sem ouvir porta: quem chama faz o `listen` (`main.ts`) ou usa
- * `getHttpServer()` (os testes). Prefixo `/api`; todo erro sai como `{ statusCode, message: string[] }`; todo pedido
- * fora GET, HEAD e OPTIONS vem com `Content-Type: application/json` (senão, 415). Com `web`, serve também as telas
- * (a SPA, que responde o `index.html` em toda rota fora de `/api`).
+ * `getHttpServer()` (os testes). Prefixo `/api`; todo erro sai como `{ statusCode, message: string[] }`; o pedido à API
+ * que o navegador diz vir de outro site é 403; todo pedido fora GET, HEAD e OPTIONS vem com `Content-Type:
+ * application/json` (senão, 415). Com `web`, serve também as telas (a SPA, que responde o `index.html` em toda rota fora
+ * de `/api`).
  */
 export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   const log = opcoes.dependencias?.log ?? registradorConsole;
@@ -200,6 +223,7 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
     abortOnError: false,
     bodyParser: false,
   });
+  app.use(recusarOutroSite);
   app.use(exigirJson);
   app.useBodyParser('json');
   app.use(corpoNaoEJson);

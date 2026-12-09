@@ -52,6 +52,8 @@ tela também tem o seu: `/no-ar`, `/modelo`, `/fim-de-semana`, `/registro`, `/co
 
 > **Não há login.** Quem alcança a porta 3200 pode armar, desarmar e assumir o manual. Deixe o serviço **só na rede
 > interna**, nunca exposto à internet (nem com redirecionamento de porta no roteador).
+> O pedido à API que o navegador diz vir de outra página (`Sec-Fetch-Site` que não é `same-origin` nem `none`) é
+> recusado com 403 (`pedido de outro site recusado`); o `curl`, que não manda esse cabeçalho, segue funcionando.
 
 **Gerar as telas** (uma vez, e de novo a cada versão nova do código; use o Node 22.12 ou mais novo, veja
 [`web/README.md`](../web/README.md)):

@@ -222,6 +222,64 @@ describe('serviço', () => {
     });
   });
 
+  describe('pedido que o navegador diz vir de outra página (Sec-Fetch-Site)', () => {
+    const OUTRO_SITE = { statusCode: 403, message: ['pedido de outro site recusado'] };
+    const VIDEO = 'D:\\Programas\\Missa\\ep1.mp4';
+
+    /** O serviço com o disco e o ffprobe espionados: `GET /api/arquivos/origem` não pode chegar a eles. */
+    async function comDiscoEspiao() {
+      const info = jest.fn(async (caminho: string) => ({ caminho, modificadoEm: 1_000, tamanho: 10 }));
+      const listar = jest.fn(async () => []);
+      const duracaoMs = jest.fn(async () => 60_000);
+      teste = await criarAppDeTeste({
+        dependencias: { arquivos: { info, listar, espacoLivre: async () => 0 }, midia: { duracaoMs } },
+      });
+      return { http: teste.http, info, listar, duracaoMs };
+    }
+
+    it.each(['cross-site', 'same-site', 'Cross-Site'])(
+      '%s: GET /api/arquivos/origem é 403, sem tocar o disco nem o ffprobe',
+      async (site) => {
+        const { http, info, listar, duracaoMs } = await comDiscoEspiao();
+        const res = await http.get('/api/arquivos/origem').query({ tipo: 'arquivo', caminho: VIDEO }).set('Sec-Fetch-Site', site);
+        expect(res.status).toBe(403);
+        expect(res.body).toEqual(OUTRO_SITE);
+        expect(info).not.toHaveBeenCalled();
+        expect(listar).not.toHaveBeenCalled();
+        expect(duracaoMs).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['same-origin (a própria tela)', 'same-origin'],
+      ['none (endereço digitado na barra)', 'none'],
+      ['sem o cabeçalho (curl, o ensaio, os testes)', undefined],
+    ])('%s: a resposta de sempre', async (_nome, site) => {
+      const { http, info, duracaoMs } = await comDiscoEspiao();
+      const pedido = http.get('/api/arquivos/origem').query({ tipo: 'arquivo', caminho: VIDEO });
+      const res = await (site === undefined ? pedido : pedido.set('Sec-Fetch-Site', site));
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ arquivo: { caminho: VIDEO, modificadoEm: 1_000, tamanho: 10 }, duracaoMs: 60_000, antigo: true, erro: null });
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(duracaoMs).toHaveBeenCalledTimes(1);
+    });
+
+    it('vale para toda a API, em qualquer método e com letras maiúsculas; o POST nem chega ao 415', async () => {
+      teste = await criarAppDeTeste();
+      for (const pedido of [
+        teste.http.get('/api/saude'),
+        teste.http.get('/API/saude'),
+        teste.http.get('/api/nada'),
+        teste.http.post('/api/no-ar/assumir-manual').send({}),
+        teste.http.post('/api/grades/2026-12-12/gerar').type('form').send({ substituir: 'true' }),
+      ]) {
+        const res = await pedido.set('Sec-Fetch-Site', 'cross-site');
+        expect(res.status).toBe(403);
+        expect(res.body).toEqual(OUTRO_SITE);
+      }
+    });
+  });
+
   describe('eventos', () => {
     it('registrar e ler em ordem', async () => {
       teste = await criarAppDeTeste();

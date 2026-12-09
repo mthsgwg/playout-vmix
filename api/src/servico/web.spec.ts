@@ -102,6 +102,18 @@ describe('a web servida pelo serviço', () => {
       await subir(webCompleta(), linhas);
       expect(linhas).toEqual([]);
     });
+
+    it('a tela aberta por um link de outro site (Sec-Fetch-Site cross-site) abre; só a API recusa o pedido', async () => {
+      const { http } = await subir(webCompleta());
+      for (const site of ['cross-site', 'same-site']) {
+        const tela = await http.get('/fim-de-semana').set('Sec-Fetch-Site', site).expect(200);
+        expect(tela.text).toBe(INDEX);
+        const script = await http.get('/assets/app.js').set('Sec-Fetch-Site', site).expect(200);
+        expect(script.text).toBe(SCRIPT);
+        const api = await http.get('/api/saude').set('Sec-Fetch-Site', site).expect(403);
+        expect(api.body).toEqual({ statusCode: 403, message: ['pedido de outro site recusado'] });
+      }
+    });
   });
 
   describe('com a pasta da web dentro de uma pasta de nome com ponto (.worktrees, um perfil .playout...)', () => {
