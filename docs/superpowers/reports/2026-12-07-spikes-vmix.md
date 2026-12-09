@@ -8,7 +8,7 @@ resultados lidos do `s1.csv` e do que ele observou na tela.
 | S1 — sinal do SRT | **feito** (2026-12-07) |
 | S4 — edição do vMix | **feito** (2026-12-07) |
 | S2 — precisão do corte | **feito** (2026-12-09) |
-| S3/S6 — reabrir o vMix e a saída SDI | usuário logado, serviço, saída externa e login automático **feitos** (2026-12-09); tarefa agendada pendente |
+| S3/S6 — reabrir o vMix e a saída SDI | **feito** (2026-12-09) |
 | S5 — gravação em sequência | **feito** (2026-12-09); confirmou um defeito no executor (gravação do segundo item seguido) |
 | S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09); achou que a imagem congelada na origem não é detectada |
 
@@ -187,9 +187,29 @@ Log `s3-PLAYOUT$-20261209-124101.log`, script rodando como serviço NSSM (conta 
 vMix da área de trabalho. O serviço do playout nunca deve matar o vMix sem ter um caminho que o
 traga de volta na sessão do usuário.
 
-### Tarefa agendada disparada por um serviço
+### Tarefa agendada disparada por um serviço, 2026-12-09
 
-Pendente.
+Tarefa `PlayoutReabrirVmix` (usuário `vmix`, "Executar somente quando o usuário estiver
+conectado") disparada por um serviço NSSM com `schtasks /run /tn PlayoutReabrirVmix`. Log
+`s3-vmix-20261209-124745.log`:
+
+- script na **sessão 1**, usuário `vmix`: a tarefa roda na área de trabalho do usuário logado,
+  mesmo disparada da sessão 0;
+- **API respondeu em 2,8 s** depois de abrir o vMix; sem vMix por 6,5 s no total;
+- saída externa ao abrir: `False` de novo; `StartExternal` religou em 3,6 s (0,4 s no caminho 1);
+- o usuário viu o vMix voltar na tela, com o preset certo e a saída externa ligada.
+
+### Resposta do S3/S6 e impacto no Plano 5
+
+- **Caminho para reabrir o vMix:** o serviço do playout dispara uma **tarefa agendada interativa**
+  do usuário do vMix (`schtasks /run`). Abrir direto do serviço não funciona (sessão 0). O
+  instalador cria a tarefa; ela precisa do usuário logado, o que o login automático garante
+  (1 min 47 s do reinício até o vMix com o preset).
+- **Saída externa:** nunca volta sozinha. Depois de reabrir, mandar `StartExternal` assim que a API
+  responder e conferir o `<external>` (levou 0,4 a 3,6 s para ficar `True`).
+- **Tempo sem vMix:** 6 a 7 s do fechamento até a API responder, mais o `StartExternal`.
+- O serviço do playout nunca deve matar o vMix por conta própria: o `taskkill` funciona da sessão
+  0, mas o vMix só volta pela tarefa.
 
 ## S5 — gravação em sequência
 
