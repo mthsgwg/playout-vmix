@@ -38,7 +38,13 @@ export interface PreviaDeOrigem {
   erro: string | null;
 }
 
-const ENOENT_OU_ENOTDIR = new Set<unknown>(['ENOENT', 'ENOTDIR']);
+/** O caminho não existe (ou um pedaço dele não é pasta). */
+const NAO_EXISTE = new Set<unknown>(['ENOENT', 'ENOTDIR']);
+/** O sistema não deixa abrir (o usuário do serviço não tem permissão na pasta ou no arquivo). */
+const SEM_PERMISSAO = new Set<unknown>(['EACCES', 'EPERM']);
+
+const codigoDe = (erro: unknown): unknown =>
+  typeof erro === 'object' && erro !== null ? (erro as { code?: unknown }).code : undefined;
 
 /** O `tipo` da origem: 'pasta' ou 'arquivo'. */
 function lerTipo(valor: unknown): Origem['tipo'] {
@@ -59,7 +65,10 @@ export class ArquivosController {
     private readonly duracoes: CacheDeDuracoes,
   ) {}
 
-  /** Sem `pasta`, as raízes; com `pasta`, as subpastas e os vídeos dela (o mais novo primeiro). */
+  /**
+   * Sem `pasta`, as raízes; com `pasta`, as subpastas e os vídeos dela (o mais novo primeiro). A pasta que não existe é
+   * 404; a que o serviço não tem permissão de abrir, 403.
+   */
   @Get()
   async conteudo(@Query('pasta') pedida: unknown): Promise<ConteudoDePasta> {
     const raizes = this.config.midia.pastas;
@@ -70,8 +79,9 @@ export class ArquivosController {
     try {
       conteudo = await this.dependencias.pastas.conteudo(pasta);
     } catch (erro) {
-      const codigo = (erro as { code?: unknown }).code;
-      if (ENOENT_OU_ENOTDIR.has(codigo)) return falhar(404, `a pasta "${pasta}" não existe`);
+      const codigo = codigoDe(erro);
+      if (NAO_EXISTE.has(codigo)) return falhar(404, `a pasta "${pasta}" não existe`);
+      if (SEM_PERMISSAO.has(codigo)) return falhar(403, `sem permissão para abrir a pasta "${pasta}"`);
       throw erro;
     }
 
@@ -93,7 +103,10 @@ export class ArquivosController {
     };
   }
 
-  /** A duração de um vídeo das pastas liberadas, lida pelo ffprobe (um por vez) e guardada. */
+  /**
+   * A duração de um vídeo das pastas liberadas, lida pelo ffprobe (um por vez) e guardada. O vídeo que não existe é 404;
+   * o que não dá para ler (sem permissão, não é arquivo) ou que o ffprobe não lê, 422.
+   */
   @Get('duracao')
   async duracao(@Query('caminho') pedido: unknown): Promise<{ duracaoMs: number }> {
     const caminho = this.liberada(lerOuFalhar(() => texto(pedido, 'caminho')), 'o arquivo');
@@ -104,7 +117,11 @@ export class ArquivosController {
     try {
       arquivo = await this.dependencias.arquivos.info(caminho);
     } catch (erro) {
-      return falhar(404, motivoDe(erro));
+      // Só o que não existe é 404; o resto (sem permissão, não é arquivo...) é 422, sem o texto em inglês do sistema.
+      const codigo = codigoDe(erro);
+      if (NAO_EXISTE.has(codigo)) return falhar(404, `o arquivo "${caminho}" não existe`);
+      if (SEM_PERMISSAO.has(codigo)) return falhar(422, `sem permissão para ler "${nome}"`);
+      return falhar(422, `não deu para ler "${nome}": ${motivoDe(erro)}`);
     }
     try {
       return { duracaoMs: await this.duracoes.duracaoMs(arquivo) };

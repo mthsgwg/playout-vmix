@@ -120,8 +120,26 @@ describe('rotas de arquivos', () => {
       expect(res.body.message).toEqual(['a pasta "D:\\Programas\\Nada" não existe']);
     });
 
-    it('erro do disco que não é "não existe" não vira 404', async () => {
-      jest.spyOn(disco, 'conteudo').mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+    it.each(['EACCES', 'EPERM'])('pasta sem permissão (%s): 403 com o nome da pasta, sem erro no log', async (code) => {
+      const linhas: string[] = [];
+      const comLog = await criarAppDeTeste({
+        config: { midia: { ffprobe: 'ffprobe', ffmpeg: 'ffmpeg', pastas: W } },
+        dependencias: { arquivos: disco, pastas: disco, midia, log: { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) } },
+      });
+      try {
+        jest
+          .spyOn(disco, 'conteudo')
+          .mockRejectedValueOnce(Object.assign(new Error(`${code}: operation not permitted, scandir '${MISSA}'`), { code }));
+        const res = await comLog.http.get('/api/arquivos').query({ pasta: MISSA }).expect(403);
+        expect(res.body).toEqual({ statusCode: 403, message: [`sem permissão para abrir a pasta "${MISSA}"`] });
+        expect(linhas).toEqual([]);
+      } finally {
+        await comLog.fechar();
+      }
+    });
+
+    it('erro do disco que não é "não existe" nem falta de permissão continua 500', async () => {
+      jest.spyOn(disco, 'conteudo').mockRejectedValueOnce(Object.assign(new Error('EIO: i/o error, scandir'), { code: 'EIO' }));
       await http.get('/api/arquivos').query({ pasta: MISSA }).expect(500);
     });
 
@@ -156,6 +174,20 @@ describe('rotas de arquivos', () => {
       const caminho = `${MISSA}\\sumiu.mp4`;
       const res = await http.get('/api/arquivos/duracao').query({ caminho }).expect(404);
       expect(res.body.message).toEqual([`o arquivo "${caminho}" não existe`]);
+    });
+
+    it('só o "não existe" (ENOENT) é 404: a leitura que falha por outro motivo é 422, em português', async () => {
+      const caminho = `${MISSA}\\ep1.mp4`;
+      const falhar = (erro: Error) => jest.spyOn(disco, 'info').mockRejectedValueOnce(erro);
+
+      falhar(Object.assign(new Error(`EACCES: permission denied, stat '${caminho}'`), { code: 'EACCES' }));
+      const semPermissao = await http.get('/api/arquivos/duracao').query({ caminho }).expect(422);
+      expect(semPermissao.body.message).toEqual(['sem permissão para ler "ep1.mp4"']);
+
+      falhar(new Error(`"${caminho}" não é um arquivo`));
+      const pasta = await http.get('/api/arquivos/duracao').query({ caminho }).expect(422);
+      expect(pasta.body.message).toEqual([`não deu para ler "ep1.mp4": "${caminho}" não é um arquivo`]);
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
     });
 
     it('ffprobe que falha: 422 com o motivo, e nada guardado', async () => {

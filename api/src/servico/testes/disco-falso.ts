@@ -9,8 +9,9 @@ const pastaDeCima = (caminho: string): string => caminho.slice(0, Math.max(camin
  * conhece. As subpastas de `conteudo` são as chaves de `pastas` cuja pasta de cima é a pedida. Os dois objetos são
  * usados como estão, a cada chamada: o teste acrescenta pastas e vídeos depois de criar o disco.
  *
- * Falha como o disco de verdade: `info` de arquivo que não existe, `listar` de pasta que não existe (mesmas mensagens
- * de `ArquivosDoDisco`) e `conteudo` de pasta que não existe (erro com `code` 'ENOENT').
+ * Falha como o disco de verdade: `info` de arquivo que não existe (mesma mensagem de `ArquivosDoDisco`, com `code`
+ * 'ENOENT'), `listar` de pasta que não existe (mesma mensagem) e `conteudo` de pasta que não existe (erro com `code`
+ * 'ENOENT'). Diferente dele, devolve os arquivos como estão, vídeos ou não: quem lê filtra com `ehVideo`.
  */
 export function discoFalso(
   pastas: Record<string, InfoArquivo[]>,
@@ -19,7 +20,7 @@ export function discoFalso(
   return {
     info: async (caminho) => {
       const achado = [...soltos, ...Object.values(pastas).flat()].find((a) => a.caminho === caminho);
-      if (!achado) throw new Error(`o arquivo "${caminho}" não existe`);
+      if (!achado) throw Object.assign(new Error(`o arquivo "${caminho}" não existe`), { code: 'ENOENT' });
       return achado;
     },
     listar: async (pasta) => {

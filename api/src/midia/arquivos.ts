@@ -2,6 +2,7 @@ import { Stats } from 'node:fs';
 import { readdir, stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Instante } from '../motor';
+import { ehVideo } from './episodio';
 
 export interface InfoArquivo {
   caminho: string;
@@ -13,8 +14,9 @@ export interface InfoArquivo {
 
 /** O disco, como o serviço o enxerga; os testes trocam por um falso. */
 export interface SistemaDeArquivos {
+  /** Rejeita com `code` 'ENOENT' se o arquivo não existe. */
   info(caminho: string): Promise<InfoArquivo>;
-  /** Só arquivos, sem subpastas. */
+  /** Só os vídeos (`ehVideo`), sem subpastas. */
   listar(pasta: string): Promise<InfoArquivo[]>;
   /** Bytes livres no disco da pasta. */
   espacoLivre(pasta: string): Promise<number>;
@@ -24,8 +26,8 @@ export interface SistemaDeArquivos {
 export interface NavegadorDePastas {
   /**
    * O que há na pasta: as subpastas (caminho inteiro, em ordem de nome sem diferença de maiúsculas, sem as que começam
-   * com '.' e sem links simbólicos) e os arquivos. Rejeita com o erro do sistema (`code` 'ENOENT' ou 'ENOTDIR') se a
-   * pasta não existe ou não é uma pasta.
+   * com '.' e sem links simbólicos) e os vídeos (`ehVideo`). Rejeita com o erro do sistema (`code` 'ENOENT' ou
+   * 'ENOTDIR') se a pasta não existe ou não é uma pasta, 'EACCES' ou 'EPERM' se não há permissão para abri-la.
    */
   conteudo(pasta: string): Promise<{ pastas: string[]; arquivos: InfoArquivo[] }>;
 }
@@ -48,13 +50,21 @@ const infoDe = (caminho: string, s: Stats): InfoArquivo => ({
   tamanho: s.size,
 });
 
-/** Os nomes de `pasta` que são arquivos (os que sumiram no meio do caminho, e as pastas, ficam de fora). */
-async function soArquivos(pasta: string, nomes: readonly string[]): Promise<InfoArquivo[]> {
+/**
+ * Os vídeos (`ehVideo`) de `pasta` entre os `nomes`, sem ler (`stat`) o que não é vídeo: numa pasta de rede, cada
+ * leitura custa. O que sumiu no meio do caminho, o que é pasta e o vídeo que não dá para ler (sem permissão, atalho
+ * quebrado...) ficam de fora, sem derrubar a lista inteira.
+ */
+async function soVideos(pasta: string, nomes: readonly string[]): Promise<InfoArquivo[]> {
   const itens = await Promise.all(
-    nomes.map(async (nome) => {
+    nomes.filter(ehVideo).map(async (nome) => {
       const caminho = join(pasta, nome);
-      const s = await statOuNada(caminho);
-      return s?.isFile() ? infoDe(caminho, s) : null;
+      try {
+        const s = await stat(caminho);
+        return s.isFile() ? infoDe(caminho, s) : null;
+      } catch {
+        return null;
+      }
     }),
   );
   return itens.filter((i): i is InfoArquivo => i !== null);
@@ -66,7 +76,8 @@ const porNome = (a: string, b: string): number => a.localeCompare(b, 'pt-BR', { 
 export class ArquivosDoDisco implements SistemaDeArquivos, NavegadorDePastas {
   async info(caminho: string): Promise<InfoArquivo> {
     const s = await statOuNada(caminho);
-    if (s === null) throw new Error(`o arquivo "${caminho}" não existe`);
+    // Com o `code` do sistema: é por ele que a rota diz 404 (e não pelo texto).
+    if (s === null) throw Object.assign(new Error(`o arquivo "${caminho}" não existe`), { code: 'ENOENT' });
     if (!s.isFile()) throw new Error(`"${caminho}" não é um arquivo`);
     return infoDe(caminho, s);
   }
@@ -80,11 +91,11 @@ export class ArquivosDoDisco implements SistemaDeArquivos, NavegadorDePastas {
       if (codigoDe(erro) === 'ENOTDIR') throw new Error(`"${pasta}" não é uma pasta`);
       throw erro;
     }
-    return soArquivos(pasta, nomes);
+    return soVideos(pasta, nomes);
   }
 
   async conteudo(pasta: string): Promise<{ pastas: string[]; arquivos: InfoArquivo[] }> {
-    // Sem tratar o erro: o `code` do sistema ('ENOENT', 'ENOTDIR') é o que a rota usa para dizer que a pasta não existe.
+    // Sem tratar o erro: o `code` do sistema ('ENOENT', 'ENOTDIR', 'EACCES', 'EPERM') é o que a rota usa para responder.
     const entradas = await readdir(pasta, { withFileTypes: true });
     // `isDirectory` é falso para um link simbólico, mesmo para uma pasta: quem navega não segue atalhos.
     const subpastas = entradas
@@ -92,7 +103,7 @@ export class ArquivosDoDisco implements SistemaDeArquivos, NavegadorDePastas {
       .map((e) => e.name)
       .sort(porNome);
     const nomes = entradas.filter((e) => !e.isDirectory()).map((e) => e.name);
-    return { pastas: subpastas.map((nome) => join(pasta, nome)), arquivos: await soArquivos(pasta, nomes) };
+    return { pastas: subpastas.map((nome) => join(pasta, nome)), arquivos: await soVideos(pasta, nomes) };
   }
 
   async espacoLivre(pasta: string): Promise<number> {
