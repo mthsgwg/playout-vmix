@@ -40,4 +40,28 @@ describe('paraCsv', () => {
   it('sem linhas: só o BOM', () => {
     expect(paraCsv([])).toBe(BOM);
   });
+
+  it.each(['=1+1', '+5', '-2', '@SOMA(A1)', '\tx'])('protege %j contra fórmula no Excel', (valor) => {
+    expect(paraCsv([[valor]])).toBe(`${BOM}'${valor}\r\n`);
+  });
+
+  it('começo por CR também é protegido, e a quebra de linha pede as aspas do CSV', () => {
+    expect(paraCsv([['\rx']])).toBe(`${BOM}"'\rx"\r\n`);
+  });
+
+  it.each(['=1+1', '+5', '-2', '@SOMA(A1)', '\tx'])('protege %j também fora da primeira coluna', (valor) => {
+    expect(paraCsv([['Missa', valor]])).toBe(`${BOM}Missa;'${valor}\r\n`);
+  });
+
+  it('fórmula com ponto e vírgula leva a aspa de fórmula e depois as aspas do CSV', () => {
+    expect(paraCsv([['=SOMA(1;2)']])).toBe(`${BOM}"'=SOMA(1;2)"\r\n`);
+  });
+
+  it('só o começo do valor conta: = + - @ no meio do texto não mudam nada', () => {
+    expect(paraCsv([['a=b', 'x+y', 'Missa - 10:00', 'fulano@exemplo']])).toBe(`${BOM}a=b;x+y;Missa - 10:00;fulano@exemplo\r\n`);
+  });
+
+  it('texto comum não muda', () => {
+    expect(paraCsv([['Missa', '10:00:00']])).toBe(`${BOM}Missa;10:00:00\r\n`);
+  });
 });

@@ -1,5 +1,5 @@
 import { TEMPOS_PADRAO, Tempos } from '../motor';
-import { erroNoCampo, juntar, objeto, Objeto, somenteCampos, texto, textoOuNumero } from './campos';
+import { erroNoCampo, juntar, lista, objeto, Objeto, somenteCampos, texto, textoOuNumero } from './campos';
 
 /** Os inputs fixos do preset, como a configuração os escreve: número, key ou título (o ensaio os troca por key). */
 export interface InputsFixosConfig {
@@ -38,6 +38,8 @@ export interface ConfigPlayout {
      * ver a imagem congelada na origem. Sem ele, só snapshots idênticos contam como imagem parada.
      */
     ffmpeg: string;
+    /** As pastas que as telas podem navegar para escolher vídeos. Lista vazia: só digitando o caminho. */
+    pastas: string[];
   };
   conferencia: {
     /** A conferência semanal da grade da semana seguinte. */
@@ -184,11 +186,18 @@ function lerServico(valor: unknown): ConfigPlayout['servico'] {
   };
 }
 
+/** Lista de caminhos, cada um texto não vazio; o que falta vale lista vazia. */
+function pastasDeMidia(valor: unknown): string[] {
+  if (valor === undefined) return [];
+  return lista(valor, 'midia.pastas').map((pasta, i) => texto(pasta, `midia.pastas[${i}]`));
+}
+
 function lerMidia(valor: unknown): ConfigPlayout['midia'] {
-  const midia = bloco(valor, 'midia', ['ffprobe', 'ffmpeg']);
+  const midia = bloco(valor, 'midia', ['ffprobe', 'ffmpeg', 'pastas']);
   return {
     ffprobe: textoOuPadrao(midia.ffprobe, 'midia.ffprobe', FFPROBE_PADRAO),
     ffmpeg: textoOuPadrao(midia.ffmpeg, 'midia.ffmpeg', FFMPEG_PADRAO),
+    pastas: pastasDeMidia(midia.pastas),
   };
 }
 

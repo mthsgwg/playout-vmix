@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { registradorMudo } from '../adaptadores/registrador';
-import { lerConfig } from '../runtime/config';
+import { ConfigPlayout, lerConfig } from '../runtime/config';
 import { criarApp } from './app';
 import { DEPENDENCIAS, DependenciasServico } from './dependencias';
 import { EventosService } from './eventos.service';
@@ -58,6 +58,85 @@ describe('serviço', () => {
       expect(res.body.servico).toEqual({ porta: 3200, banco: 'dados/playout.sqlite' });
       expect(res.body.vmix.inputs).toEqual({ redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' });
       expect(res.body.conferencia).toEqual({ semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 });
+    });
+
+    it('monta a resposta pela lista: campo novo da configuração não vaza', async () => {
+      const base = lerConfig({
+        vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
+        telegram: { token: 'TOKEN-123', chatId: '-100999' },
+      });
+      const config = { ...base, extra: { segredo: 'NAO-MOSTRAR' } } as unknown as ConfigPlayout;
+      teste = await criarAppDeTeste({ config });
+
+      const res = await teste.http.get('/api/configuracao').expect(200);
+
+      expect(res.body.telegram).toEqual({ configurado: true });
+      expect(res.body).not.toHaveProperty('extra');
+      for (const segredo of ['TOKEN-123', '-100999', 'NAO-MOSTRAR']) expect(JSON.stringify(res.body)).not.toContain(segredo);
+    });
+
+    it('tira usuário e senha da URL do vMix', async () => {
+      const config = lerConfig({
+        vmix: {
+          url: 'http://admin:senha@127.0.0.1:8088',
+          inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' },
+        },
+      });
+      teste = await criarAppDeTeste({ config });
+
+      const res = await teste.http.get('/api/configuracao');
+
+      expect(res.body.vmix.url).toBe('http://127.0.0.1:8088');
+      expect(res.text).not.toContain('admin');
+      expect(res.text).not.toContain('senha');
+    });
+
+    it('tira a senha inteira mesmo com @ dentro dela, sem tocar num @ do caminho', async () => {
+      const config = lerConfig({
+        vmix: {
+          url: 'http://admin:p@ss@127.0.0.1:8088',
+          inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' },
+        },
+        ntvGc: { url: 'http://localhost:3100/api/contato@ntv' },
+      });
+      teste = await criarAppDeTeste({ config });
+
+      const res = await teste.http.get('/api/configuracao');
+
+      expect(res.body.vmix.url).toBe('http://127.0.0.1:8088');
+      expect(res.text).not.toContain('ss@');
+      expect(res.body.ntvGc.url).toBe('http://localhost:3100/api/contato@ntv');
+    });
+
+    it('tira usuário e senha da URL do NTV-GC e deixa a URL sem credenciais como está', async () => {
+      const config = lerConfig({
+        vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
+        ntvGc: { url: 'https://gc:segredo@ntv.exemplo:3100/api' },
+      });
+      teste = await criarAppDeTeste({ config });
+
+      const res = await teste.http.get('/api/configuracao');
+
+      expect(res.body.ntvGc).toEqual({ url: 'https://ntv.exemplo:3100/api' });
+      expect(res.body.vmix.url).toBe('http://127.0.0.1:8088');
+    });
+
+    it('traz a lista de pastas da mídia e as pastas do vMix', async () => {
+      const config = lerConfig({
+        vmix: {
+          inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' },
+          pastaSnapshots: 'C:\\playout\\snapshots',
+          pastaGravacoes: 'C:\\playout\\gravacoes',
+        },
+        midia: { pastas: ['D:\\Programas', 'E:\\Institucionais'] },
+      });
+      teste = await criarAppDeTeste({ config });
+
+      const res = await teste.http.get('/api/configuracao');
+
+      expect(res.body.midia).toEqual({ ffprobe: 'ffprobe', ffmpeg: 'ffmpeg', pastas: ['D:\\Programas', 'E:\\Institucionais'] });
+      expect(res.body.vmix.pastaSnapshots).toBe('C:\\playout\\snapshots');
+      expect(res.body.vmix.pastaGravacoes).toBe('C:\\playout\\gravacoes');
     });
   });
 

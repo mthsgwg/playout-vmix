@@ -39,8 +39,17 @@ export interface EstadoDosServicos {
   telegram: EstadoDeUmServico | null;
 }
 
+/** Quanto tempo a resposta do Telegram (boa ou falha) vale: a tela pergunta seguido, e o `getMe` é de fora. */
+const TELEGRAM_VALE_MS = 60_000;
+
 const estadoDe = (resultado: PromiseSettledResult<void>): EstadoDeUmServico =>
   resultado.status === 'fulfilled' ? { ok: true, motivo: null } : { ok: false, motivo: motivoDe(resultado.reason) };
+
+/** A última pergunta ao Telegram: `respondidoEm` é `null` enquanto ela não voltou. */
+interface PerguntaAoTelegram {
+  estado: Promise<EstadoDeUmServico>;
+  respondidoEm: number | null;
+}
 
 /**
  * A conferência de uma data (arquivos, conflitos, vMix, NTV-GC, disco, Telegram), antes do fim de semana ou a pedido da
@@ -48,6 +57,8 @@ const estadoDe = (resultado: PromiseSettledResult<void>): EstadoDeUmServico =>
  */
 @Injectable()
 export class ConferenciaService {
+  private perguntaAoTelegram: PerguntaAoTelegram | null = null;
+
   constructor(
     @InjectRepository(GradeEntidade) private readonly grades: Repository<GradeEntidade>,
     @Inject(DEPENDENCIAS) private readonly dependencias: DependenciasServico,
@@ -70,16 +81,44 @@ export class ConferenciaService {
     return resultado;
   }
 
-  /** O vMix, o NTV-GC e o Telegram respondem? Os três ao mesmo tempo, cada um no timeout dele; nunca rejeita. */
+  /**
+   * O vMix, o NTV-GC e o Telegram respondem? Os três ao mesmo tempo, cada um no timeout dele; nunca rejeita. O vMix e o
+   * NTV-GC são perguntados a cada pedido; o Telegram, no máximo uma vez a cada 60 s (a falha também vale).
+   */
   async servicos(): Promise<EstadoDosServicos> {
     const { vmixEstado, gcs, telegram } = this.dependencias;
+    const doTelegram = telegram === null ? null : this.estadoDoTelegram(() => telegram.conferir());
     // `async` em cada um: o que lança antes de devolver uma promessa também vira "não respondeu".
-    const [vmix, ntvGc, avisos] = await Promise.allSettled([
+    const [vmix, ntvGc] = await Promise.allSettled([
       (async () => void (await vmixEstado()))(),
       (async () => void (await gcs.listar()))(),
-      (async () => void (await telegram?.conferir()))(),
     ]);
-    return { vmix: estadoDe(vmix), ntvGc: estadoDe(ntvGc), telegram: telegram === null ? null : estadoDe(avisos) };
+    return { vmix: estadoDe(vmix), ntvGc: estadoDe(ntvGc), telegram: doTelegram === null ? null : await doTelegram };
+  }
+
+  /**
+   * A resposta do Telegram: a que ainda vale (voltou há menos de `TELEGRAM_VALE_MS`) ou a que está a caminho, para dois
+   * pedidos ao mesmo tempo esperarem a mesma pergunta; só então pergunta de novo. Nunca rejeita.
+   */
+  private estadoDoTelegram(conferir: () => Promise<void>): Promise<EstadoDeUmServico> {
+    const relogio = this.dependencias.relogio;
+    const ultima = this.perguntaAoTelegram;
+    if (ultima !== null && (ultima.respondidoEm === null || relogio() - ultima.respondidoEm < TELEGRAM_VALE_MS)) {
+      return ultima.estado;
+    }
+    const pergunta: PerguntaAoTelegram = { estado: Promise.resolve({ ok: true, motivo: null }), respondidoEm: null };
+    pergunta.estado = (async () => {
+      try {
+        await conferir();
+        return { ok: true, motivo: null };
+      } catch (erro) {
+        return { ok: false, motivo: motivoDe(erro) };
+      } finally {
+        pergunta.respondidoEm = relogio();
+      }
+    })();
+    this.perguntaAoTelegram = pergunta;
+    return pergunta.estado;
   }
 
   /** Os GCs padrão do NTV-GC, para a tela escolher o GC de um item. NTV-GC fora: 422. */

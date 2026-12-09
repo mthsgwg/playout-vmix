@@ -1104,6 +1104,78 @@ describe('conferência da grade', () => {
       expect(res.status).toBe(200);
       expect(res.body.vmix).toEqual({ ok: false, motivo: 'vMix quebrou' });
     });
+
+    describe('o Telegram vale 60 s', () => {
+      it('pergunta ao Telegram no máximo uma vez a cada 60 s', async () => {
+        const servico = await subir();
+
+        await servico.teste.http.get('/api/servicos');
+        await servico.teste.http.get('/api/servicos');
+        expect(telegram.conferir).toHaveBeenCalledTimes(1);
+
+        servico.teste.relogio.avancar(59_000);
+        await servico.teste.http.get('/api/servicos');
+        expect(telegram.conferir).toHaveBeenCalledTimes(1);
+
+        servico.teste.relogio.avancar(1_001);
+        await servico.teste.http.get('/api/servicos');
+        expect(telegram.conferir).toHaveBeenCalledTimes(2);
+      });
+
+      it('a falha do Telegram também fica guardada pelos 60 s, e depois ele é perguntado de novo', async () => {
+        const servico = await subir();
+        telegram.conferir.mockRejectedValueOnce(new Error('Telegram getMe: HTTP 401: Unauthorized'));
+
+        const a = await servico.teste.http.get('/api/servicos');
+        const b = await servico.teste.http.get('/api/servicos');
+
+        expect(telegram.conferir).toHaveBeenCalledTimes(1);
+        expect(a.body.telegram).toEqual({ ok: false, motivo: 'Telegram getMe: HTTP 401: Unauthorized' });
+        expect(b.body.telegram).toEqual(a.body.telegram);
+
+        servico.teste.relogio.avancar(60_001);
+        const c = await servico.teste.http.get('/api/servicos');
+        expect(telegram.conferir).toHaveBeenCalledTimes(2);
+        expect(c.body.telegram).toEqual({ ok: true, motivo: null });
+      });
+
+      it('dois pedidos ao mesmo tempo esperam a mesma pergunta', async () => {
+        const servico = await subir();
+        let responder!: () => void;
+        telegram.conferir.mockReturnValue(new Promise<void>((resolve) => (responder = resolve)));
+
+        const primeiro = servico.teste.http.get('/api/servicos').then((r) => r);
+        await ate(() => telegram.conferir.mock.calls.length === 1);
+        const segundo = servico.teste.http.get('/api/servicos').then((r) => r);
+        await ate(() => vmixEstado.mock.calls.length === 2);
+        responder();
+
+        const respostas = await Promise.all([primeiro, segundo]);
+        expect(telegram.conferir).toHaveBeenCalledTimes(1);
+        for (const resposta of respostas) expect(resposta.body.telegram).toEqual({ ok: true, motivo: null });
+      });
+
+      it('o vMix e o NTV-GC continuam perguntados a cada pedido', async () => {
+        const servico = await subir();
+
+        await servico.teste.http.get('/api/servicos');
+        await servico.teste.http.get('/api/servicos');
+
+        expect(vmixEstado).toHaveBeenCalledTimes(2);
+        expect(gcs.listar).toHaveBeenCalledTimes(2);
+        expect(telegram.conferir).toHaveBeenCalledTimes(1);
+      });
+
+      it('a conferência da grade não usa o que ficou guardado: ela pergunta ao Telegram de novo', async () => {
+        const servico = await subir();
+        await servico.armar(gradeOk());
+
+        await servico.teste.http.get('/api/servicos');
+        await servico.pedir({ data: SABADO });
+
+        expect(telegram.conferir).toHaveBeenCalledTimes(2);
+      });
+    });
   });
 
   describe('GET /api/gcs', () => {

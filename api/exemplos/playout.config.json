@@ -10,6 +10,6 @@
   "sinalDeVida": null,
   "tempos": {},
   "servico": { "porta": 3200, "banco": "dados/playout.sqlite" },
-  "midia": { "ffprobe": "ffprobe", "ffmpeg": "ffmpeg" },
+  "midia": { "ffprobe": "ffprobe", "ffmpeg": "ffmpeg", "pastas": ["D:\\Programas"] },
   "conferencia": { "semanal": { "diaSemana": 5, "horario": "18:00" }, "espacoMinimoGb": 50 }
 }

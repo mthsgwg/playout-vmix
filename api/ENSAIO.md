@@ -84,6 +84,7 @@ Copie `exemplos/playout.config.json` para uma pasta **fora do repositório** (po
 | `vmix.inputs.redeMinas` / `contingencia` / `telaSeguranca` | Os três inputs fixos. Escreva o **número** do input (o que aparece no vMix), o **título** ou a **key**. Os três são obrigatórios e precisam ser inputs diferentes. |
 | `vmix.pastaSnapshots` | A pasta dos snapshots (item 4 acima). Sem ela, usa a pasta `snapshots` ao lado de onde o ensaio roda. |
 | `midia.ffmpeg` | O `ffmpeg`, que compara os snapshots para ver a imagem congelada na origem. Padrão `ffmpeg` (no caminho do sistema); senão, o caminho inteiro, como `"C:\\ffmpeg\\bin\\ffmpeg.exe"`. |
+| `midia.pastas` | As pastas que as telas podem navegar para escolher vídeos, como `["D:\\Programas"]`. Padrão: lista vazia (só digitando o caminho). |
 | `ntvGc.url` | Endereço do NTV-GC. Padrão `http://localhost:3100/api`. |
 | `telegram` | `null` (avisos só no log) ou `{ "token": "...", "chatId": "..." }`. |
 | `sinalDeVida` | `null` ou `{ "url": "..." }` (veja abaixo). |

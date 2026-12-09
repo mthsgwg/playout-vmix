@@ -1,9 +1,16 @@
 /** O Excel em português só abre o UTF-8 com acento direito se o arquivo começar por esta marca. */
 const BOM = '﻿';
 
-/** Campo com `;`, `"` ou quebra de linha vai entre aspas, e cada aspa dentro dele vira duas. */
+/** O Excel faz conta com o que começa por um destes: `=`, `+`, `-`, `@`, tab e CR. */
+const COMECO_DE_FORMULA = /^[=+\-@\t\r]/;
+
+/**
+ * Campo com `;`, `"` ou quebra de linha vai entre aspas, e cada aspa dentro dele vira duas. O que o Excel leria como
+ * fórmula ganha um `'` na frente, antes disso: o nome de um item ou de um GC vem de quem escreve a grade.
+ */
 function campo(valor: string): string {
-  return /[;"\r\n]/.test(valor) ? `"${valor.replaceAll('"', '""')}"` : valor;
+  const seguro = COMECO_DE_FORMULA.test(valor) ? `'${valor}` : valor;
+  return /[;"\r\n]/.test(seguro) ? `"${seguro.replaceAll('"', '""')}"` : seguro;
 }
 
 /**

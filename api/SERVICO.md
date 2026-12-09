@@ -37,6 +37,7 @@ O serviço acrescenta estes (todos opcionais):
 | `servico.banco` | `dados/playout.sqlite` | O arquivo do banco, relativo à pasta de onde o serviço roda. |
 | `midia.ffprobe` | `ffprobe` | O programa que lê a duração dos vídeos: o nome (se está no caminho do sistema) ou o caminho inteiro. |
 | `midia.ffmpeg` | `ffmpeg` | O programa que compara os snapshots das lives (imagem congelada na origem): o nome ou o caminho inteiro. |
+| `midia.pastas` | lista vazia | As pastas que as telas podem navegar para escolher vídeos, como `["D:\\Programas"]`; vazio: só digitando o caminho. |
 | `conferencia.semanal.diaSemana` | `5` | O dia da conferência semanal: 0 (domingo) a 6 (sábado). |
 | `conferencia.semanal.horario` | `18:00` | A hora dela, `HH:MM`, de Brasília. |
 | `conferencia.espacoMinimoGb` | `50` | Abaixo disso de espaço livre na pasta de gravações, a conferência avisa. |

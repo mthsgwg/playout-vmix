@@ -25,7 +25,7 @@ describe('lerConfig', () => {
       sinalDeVida: null,
       tempos: TEMPOS_PADRAO,
       servico: { porta: 3200, banco: 'dados/playout.sqlite' },
-      midia: { ffprobe: 'ffprobe', ffmpeg: 'ffmpeg' },
+      midia: { ffprobe: 'ffprobe', ffmpeg: 'ffmpeg', pastas: [] },
       conferencia: { semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 },
     });
   });
@@ -33,7 +33,7 @@ describe('lerConfig', () => {
   it('campos novos têm padrão', () => {
     const config = lerConfig(minima());
     expect(config.servico).toEqual({ porta: 3200, banco: 'dados/playout.sqlite' });
-    expect(config.midia).toEqual({ ffprobe: 'ffprobe', ffmpeg: 'ffmpeg' });
+    expect(config.midia).toEqual({ ffprobe: 'ffprobe', ffmpeg: 'ffmpeg', pastas: [] });
     expect(config.vmix.pastaGravacoes).toBeNull();
     expect(config.conferencia).toEqual({ semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 });
   });
@@ -42,14 +42,32 @@ describe('lerConfig', () => {
     const config = ler((c) => {
       c.vmix.pastaGravacoes = 'D:\\gravacoes';
       c.servico = { porta: 8080, banco: 'D:\\playout\\banco.sqlite' };
-      c.midia = { ffprobe: 'C:\\ffmpeg\\ffprobe.exe', ffmpeg: 'C:\\ffmpeg\\ffmpeg.exe' };
+      c.midia = { ffprobe: 'C:\\ffmpeg\\ffprobe.exe', ffmpeg: 'C:\\ffmpeg\\ffmpeg.exe', pastas: ['D:\\Programas'] };
       c.conferencia = { semanal: { diaSemana: 0, horario: '09:30' }, espacoMinimoGb: 0 };
     });
     expect(config.vmix.pastaGravacoes).toBe('D:\\gravacoes');
     expect(config.servico).toEqual({ porta: 8080, banco: 'D:\\playout\\banco.sqlite' });
-    expect(config.midia).toEqual({ ffprobe: 'C:\\ffmpeg\\ffprobe.exe', ffmpeg: 'C:\\ffmpeg\\ffmpeg.exe' });
+    expect(config.midia).toEqual({
+      ffprobe: 'C:\\ffmpeg\\ffprobe.exe',
+      ffmpeg: 'C:\\ffmpeg\\ffmpeg.exe',
+      pastas: ['D:\\Programas'],
+    });
     expect(config.conferencia).toEqual({ semanal: { diaSemana: 0, horario: '09:30' }, espacoMinimoGb: 0 });
     expect(ler((c) => (c.vmix.pastaGravacoes = null)).vmix.pastaGravacoes).toBeNull();
+  });
+
+  it('midia.pastas: padrão lista vazia', () => {
+    expect(lerConfig(minima()).midia.pastas).toEqual([]);
+  });
+
+  it('midia.pastas: lista de caminhos', () => {
+    const config = ler((c) => (c.midia = { pastas: ['D:\\Programas', 'E:\\Institucionais'] }));
+    expect(config.midia.pastas).toEqual(['D:\\Programas', 'E:\\Institucionais']);
+  });
+
+  it('midia.pastas: recusa o que não é lista de textos, com o caminho', () => {
+    expect(() => ler((c) => (c.midia = { pastas: 'D:\\Programas' }))).toThrow('midia.pastas: ');
+    expect(() => ler((c) => (c.midia = { pastas: ['D:\\Programas', ''] }))).toThrow('midia.pastas[1]: ');
   });
 
   it('conferência com só parte dos campos: o resto fica com o padrão', () => {
@@ -152,6 +170,10 @@ describe('lerConfig', () => {
       ['campo desconhecido em midia', 'midia.ffprob', (c: any) => (c.midia = { ffprob: 'x' })],
       ['ffprobe vazio', 'midia.ffprobe', (c: any) => (c.midia = { ffprobe: '' })],
       ['ffmpeg vazio', 'midia.ffmpeg', (c: any) => (c.midia = { ffmpeg: '' })],
+      ['pastas que não é lista', 'midia.pastas', (c: any) => (c.midia = { pastas: 'D:\\Programas' })],
+      ['pastas null', 'midia.pastas', (c: any) => (c.midia = { pastas: null })],
+      ['pasta vazia na lista', 'midia.pastas[1]', (c: any) => (c.midia = { pastas: ['D:\\Programas', ''] })],
+      ['pasta que não é texto na lista', 'midia.pastas[0]', (c: any) => (c.midia = { pastas: [5] })],
       ['campo desconhecido em conferencia', 'conferencia.mensal', (c: any) => (c.conferencia = { mensal: {} })],
       ['semanal que não é objeto', 'conferencia.semanal', (c: any) => (c.conferencia = { semanal: '18:00' })],
       ['campo desconhecido em semanal', 'conferencia.semanal.dia', (c: any) => (c.conferencia = { semanal: { dia: 5 } })],
@@ -229,11 +251,11 @@ describe('exemplos/playout.config.json', () => {
     expect(config.vmix.inputs).toEqual(INPUTS);
   });
 
-  it('traz os campos do serviço com os valores padrão, menos a pasta de gravações (que depende da máquina)', () => {
+  it('traz os campos do serviço com os valores padrão, menos as pastas de mídia e a de gravações (que dependem da máquina)', () => {
     const config = lerConfig(exemplo);
     const padrao = lerConfig(minima());
     expect(config.servico).toEqual(padrao.servico);
-    expect(config.midia).toEqual(padrao.midia);
+    expect(config.midia).toEqual({ ...padrao.midia, pastas: ['D:\\Programas'] });
     expect(config.conferencia).toEqual(padrao.conferencia);
     expect(config.vmix.pastaGravacoes).toBe('C:\\playout\\gravacoes');
   });
