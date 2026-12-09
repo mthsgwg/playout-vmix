@@ -24,7 +24,7 @@ const missa = (extra: object = {}) => ({
   ...extra,
 });
 
-const VAZIO = (diaSemana: number) => ({ diaSemana, itens: [], gravacoes: [] });
+const VAZIO = (diaSemana: number) => ({ diaSemana, itens: [], gravacoes: [], versao: null });
 
 describe('modelos (grade modelo por dia da semana)', () => {
   let teste: AppDeTeste;
@@ -87,6 +87,7 @@ describe('modelos (grade modelo por dia da semana)', () => {
           { horario: '09:55:00', comando: 'iniciar' },
           { horario: '11:30:00', comando: 'parar' },
         ],
+        versao: Date.parse('2026-12-10T12:00:00-03:00'),
       });
       const ids = put.body.itens.map((i: { id: string }) => i.id);
       expect(new Set(ids).size).toBe(3);
@@ -96,18 +97,20 @@ describe('modelos (grade modelo por dia da semana)', () => {
       expect(get.body).toEqual(put.body); // os ids gerados ficam: o GET devolve os mesmos
     });
 
-    it('as respostas são ModeloDoDia: diaSemana, itens e gravacoes, sem mais nada', async () => {
+    it('as respostas são ModeloDoDia: diaSemana, itens, gravacoes e versao, sem mais nada', async () => {
       const put = await teste.http.put('/api/modelos/0').send({ itens: [jornal()] });
-      expect(Object.keys(put.body).sort()).toEqual(['diaSemana', 'gravacoes', 'itens']);
+      expect(Object.keys(put.body).sort()).toEqual(['diaSemana', 'gravacoes', 'itens', 'versao']);
       expect(Object.keys((await teste.http.get('/api/modelos/0')).body).sort()).toEqual([
         'diaSemana',
         'gravacoes',
         'itens',
+        'versao',
       ]);
       expect(Object.keys((await teste.http.get('/api/modelos')).body[0]).sort()).toEqual([
         'diaSemana',
         'gravacoes',
         'itens',
+        'versao',
       ]);
     });
 
@@ -206,6 +209,104 @@ describe('modelos (grade modelo por dia da semana)', () => {
         .send({ itens: [], gravacoes: [{ horario: '06:00', comando: 'iniciar' }] });
       expect(put.status).toBe(200);
       expect(put.body).toEqual(VAZIO(1));
+    });
+  });
+
+  describe('versão contra edição atropelada', () => {
+    const A = jornal({ id: 'a' });
+    const OUTRA = 'outra pessoa mudou o modelo de sábado; recarregue a tela e refaça a mudança';
+    const repositorio = () => teste.app.get<Repository<ModeloEntidade>>(getRepositoryToken(ModeloEntidade));
+
+    it('a versão é o atualizadoEm da linha: o PUT e o GET devolvem a mesma', async () => {
+      const put = await teste.http.put('/api/modelos/6').send({ itens: [A] });
+      const guardada = (await repositorio().findOneByOrFail({ diaSemana: 6 })).atualizadoEm;
+      expect(put.body.versao).toBe(guardada);
+      expect((await teste.http.get('/api/modelos/6')).body.versao).toBe(guardada);
+      expect((await teste.http.get('/api/modelos')).body[6].versao).toBe(guardada);
+    });
+
+    it('dia sem modelo tem versão null; PUT com null cria; outro PUT com null: 409', async () => {
+      expect((await teste.http.get('/api/modelos/6')).body.versao).toBeNull();
+      const criado = await teste.http.put('/api/modelos/6').send({ itens: [A], gravacoes: [], versao: null });
+      expect(criado.status).toBe(200);
+      expect(criado.body.versao).toEqual(expect.any(Number));
+
+      const res = await teste.http
+        .put('/api/modelos/6')
+        .send({ itens: [jornal({ id: 'b', nome: 'B' })], gravacoes: [], versao: null });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ statusCode: 409, message: [OUTRA] });
+      expect((await teste.http.get('/api/modelos/6')).body).toEqual(criado.body); // o da outra pessoa fica
+    });
+
+    it('modelo: PUT com versão velha 409; tirar todos os itens com a versão certa apaga e volta a null', async () => {
+      const v1 = (await teste.http.put('/api/modelos/6').send({ itens: [A], versao: null })).body.versao;
+      const outra = await teste.http
+        .put('/api/modelos/6')
+        .send({ itens: [jornal({ id: 'a', nome: 'A da outra pessoa' })], gravacoes: [], versao: v1 });
+      expect(outra.status).toBe(200);
+      const v2 = outra.body.versao;
+      expect(v2).toBeGreaterThan(v1);
+
+      const velha = await teste.http.put('/api/modelos/6').send({ itens: [A], gravacoes: [], versao: v1 });
+      expect(velha.status).toBe(409);
+      expect(velha.body).toEqual({ statusCode: 409, message: [OUTRA] });
+      const apagarVelha = await teste.http.put('/api/modelos/6').send({ itens: [], gravacoes: [], versao: v1 });
+      expect(apagarVelha.status).toBe(409);
+      expect((await teste.http.get('/api/modelos/6')).body).toEqual(outra.body);
+
+      const apagar = await teste.http.put('/api/modelos/6').send({ itens: [], gravacoes: [], versao: v2 });
+      expect(apagar.status).toBe(200);
+      expect(apagar.body).toEqual(VAZIO(6));
+      expect(await repositorio().count()).toBe(0);
+      expect((await teste.http.get('/api/modelos/6')).body.versao).toBeNull();
+    });
+
+    it('tirar todos os itens com versão null de um dia que ganhou modelo: 409, e o modelo fica', async () => {
+      await teste.http.put('/api/modelos/6').send({ itens: [A] });
+      const res = await teste.http.put('/api/modelos/6').send({ itens: [], versao: null });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual([OUTRA]);
+      expect(await repositorio().count()).toBe(1);
+    });
+
+    it('versão de um modelo que outra pessoa apagou: 409, e o dia continua sem modelo', async () => {
+      const v = (await teste.http.put('/api/modelos/6').send({ itens: [A] })).body.versao;
+      await teste.http.put('/api/modelos/6').send({ itens: [], versao: v });
+      const res = await teste.http.put('/api/modelos/6').send({ itens: [A], versao: v });
+      expect(res.status).toBe(409);
+      expect(await repositorio().count()).toBe(0);
+    });
+
+    it('PUT sem versão continua valendo, por cima do que houver', async () => {
+      const v = (await teste.http.put('/api/modelos/6').send({ itens: [A] })).body.versao;
+      const res = await teste.http.put('/api/modelos/6').send({ itens: [jornal({ id: 'b' })] });
+      expect(res.status).toBe(200);
+      expect(res.body.versao).toBeGreaterThan(v);
+      expect((await teste.http.get('/api/modelos/6')).body.itens.map((i: { id: string }) => i.id)).toEqual(['b']);
+      expect((await teste.http.put('/api/modelos/6').send({ itens: [] })).body).toEqual(VAZIO(6));
+    });
+
+    it('relógio parado: duas gravações seguidas têm versões diferentes', async () => {
+      const v1 = (await teste.http.put('/api/modelos/6').send({ itens: [A] })).body.versao;
+      const v2 = (await teste.http.put('/api/modelos/6').send({ itens: [A] })).body.versao;
+      const v3 = (await teste.http.put('/api/modelos/6').send({ itens: [A], versao: v2 })).body.versao;
+      expect(v1).toBe(Date.parse('2026-12-10T12:00:00-03:00'));
+      expect(v2).toBe(v1 + 1);
+      expect(v3).toBe(v1 + 2);
+      // O relógio que volta (um acerto de hora) também não repete versão.
+      teste.relogio.avancar(-60_000);
+      expect((await teste.http.put('/api/modelos/6').send({ itens: [A], versao: v3 })).body.versao).toBe(v1 + 3);
+    });
+
+    it.each([
+      ['texto', '77', 'versao: deve ser um número inteiro ou null, não "77"'],
+      ['fração', 1.5, 'versao: deve ser um número inteiro ou null, não 1.5'],
+    ])('versao %s: 400 com o caminho, e nada muda', async (_nome, versao, linha) => {
+      const res = await teste.http.put('/api/modelos/6').send({ itens: [A], versao });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ statusCode: 400, message: [linha] });
+      expect(await repositorio().count()).toBe(0);
     });
   });
 

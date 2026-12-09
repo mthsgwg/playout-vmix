@@ -36,12 +36,13 @@ export class ModelosController {
     return this.plano.doModelo(lerDia(dia));
   }
 
+  /** Troca o modelo do dia; com `versao` (a que a tela leu; `null`: não tinha modelo), 409 se outra pessoa mudou. */
   @Put(':dia')
   async salvar(@Param('dia') dia: string, @Body() corpo: unknown): Promise<ModeloDoDia> {
     const diaSemana = lerDia(dia);
-    const { itens, gravacoes } = lerOuFalhar(() => lerCorpoDeItens(corpo));
+    const { itens, gravacoes, versao } = lerOuFalhar(() => lerCorpoDeItens(corpo));
     const problemas = problemasDosItens(itens, gravacoes);
     if (problemas.length > 0) falhar(400, problemas);
-    return this.modelos.salvar(diaSemana, itens, gravacoes);
+    return this.modelos.salvar(diaSemana, itens, gravacoes, versao);
   }
 }

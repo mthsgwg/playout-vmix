@@ -73,9 +73,10 @@ function itemDoMotor(item: ItemDia, data: string): Item {
 
 /**
  * A grade da data como o motor a lê: horários em instantes (−03:00), o arquivo e o input do que foi congelado, as
- * gravações como ações. Lança se algum item não tem `congelado`: só a grade armada vai para o motor.
+ * gravações como ações. Lança se algum item não tem `congelado`: só a grade armada vai para o motor. A versão da linha
+ * não vai ao motor (a linha do banco, sem `versao`, também serve).
  */
-export function paraGradeDoMotor(grade: GradeSalva): GradeDoDia {
+export function paraGradeDoMotor(grade: Omit<GradeSalva, 'versao'>): GradeDoDia {
   return {
     data: grade.data,
     itens: grade.itens.map((item) => itemDoMotor(item, grade.data)),

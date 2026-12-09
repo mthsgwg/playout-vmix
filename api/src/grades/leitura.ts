@@ -198,14 +198,34 @@ export function lerGravacoes(json: unknown, caminho: string): GravacaoModelo[] {
   });
 }
 
-/** O corpo `{ itens, gravacoes? }` de um PUT. Um corpo que não é objeto é dito como `itens` que falta. */
-export function lerCorpoDeItens(corpo: unknown): { itens: ItemModelo[]; gravacoes: GravacaoModelo[] } {
+/**
+ * A versão que a tela leu (`versao.ts`): um número inteiro; `null`, "o dia não tinha modelo"; ou nada, e o PUT não
+ * confere (curl, ensaio).
+ */
+function lerVersao(valor: unknown, caminho: string): number | null | undefined {
+  if (valor === undefined || valor === null) return valor;
+  if (typeof valor !== 'number' || !Number.isSafeInteger(valor)) {
+    throw erroNoCampo(caminho, `deve ser um número inteiro ou null, não ${valorEm(valor)}`);
+  }
+  return valor;
+}
+
+/** O corpo `{ itens, gravacoes?, versao? }` de um PUT. Um corpo que não é objeto é dito como `itens` que falta. */
+export function lerCorpoDeItens(corpo: unknown): {
+  itens: ItemModelo[];
+  gravacoes: GravacaoModelo[];
+  versao: number | null | undefined;
+} {
   if (typeof corpo !== 'object' || corpo === null || Array.isArray(corpo)) {
     throw erroNoCampo('itens', 'obrigatório (o corpo precisa ser um objeto { "itens": [ ... ] })');
   }
   const o = corpo as Objeto;
-  somenteCampos(o, '', ['itens', 'gravacoes']);
-  return { itens: lerItens(o.itens, 'itens'), gravacoes: lerGravacoes(o.gravacoes, 'gravacoes') };
+  somenteCampos(o, '', ['itens', 'gravacoes', 'versao']);
+  return {
+    itens: lerItens(o.itens, 'itens'),
+    gravacoes: lerGravacoes(o.gravacoes, 'gravacoes'),
+    versao: lerVersao(o.versao, 'versao'),
+  };
 }
 
 /** O corpo `{ substituir? }` do POST que gera a grade de uma data; sem corpo, `substituir` é `false`. */

@@ -426,8 +426,25 @@ describe('lerCorpoDeItens', () => {
   it('sem itens: erro no itens; campo desconhecido no corpo: erro com o nome', () => {
     expect(erroDe(() => lerCorpoDeItens({}))).toBe('itens: obrigatório');
     expect(erroDe(() => lerCorpoDeItens({ itens: [], dia: 6 }))).toBe(
-      'dia: campo desconhecido (os aceitos aqui são: itens, gravacoes)',
+      'dia: campo desconhecido (os aceitos aqui são: itens, gravacoes, versao)',
     );
+  });
+
+  it('versao: número, null ou ausente; texto é erro com o caminho', () => {
+    expect(lerCorpoDeItens({ itens: [], versao: 1_765_378_800_000 }).versao).toBe(1_765_378_800_000);
+    expect(lerCorpoDeItens({ itens: [], versao: 0 }).versao).toBe(0);
+    expect(lerCorpoDeItens({ itens: [], versao: null }).versao).toBeNull();
+    expect(lerCorpoDeItens({ itens: [] }).versao).toBeUndefined();
+    for (const [versao, escrito] of [
+      ['77', '"77"'],
+      [1.5, '1.5'],
+      [true, 'true'],
+      [{}, 'um objeto'],
+    ] as const) {
+      expect(erroDe(() => lerCorpoDeItens({ itens: [], versao }))).toBe(
+        `versao: deve ser um número inteiro ou null, não ${escrito}`,
+      );
+    }
   });
 
   it('erro de item leva o caminho completo', () => {

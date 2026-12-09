@@ -14,7 +14,7 @@ export class ModeloEntidade {
   @Column({ type: 'simple-json' })
   gravacoes!: GravacaoModelo[];
 
-  /** Epoch em milissegundos da última gravação. */
+  /** Epoch em milissegundos da última gravação; é a versão do modelo (`proximaVersao`), sempre crescente. */
   @Column({ type: 'integer' })
   atualizadoEm!: number;
 }

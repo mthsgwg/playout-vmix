@@ -1,12 +1,12 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query } from '@nestjs/common';
 import { falhar, lerOuFalhar } from '../servico/erros';
 import { ArmadaService } from './armada.service';
-import { GradesService, ResumoDaGrade } from './grades.service';
+import { GradeDaTela, GradesService, ResumoDaGrade } from './grades.service';
 import { lerData, somarDias } from './horarios';
 import { lerCorpoDeGerar, lerCorpoDeItens } from './leitura';
 import { PlanoPrevisto } from './plano';
 import { PlanoService } from './plano.service';
-import { GradeSalva, Previa } from './tipos';
+import { GradeSalva } from './tipos';
 import { problemasDosItens } from './validacao';
 
 /** O texto da rota `:data`: precisa ser uma data que existe, 'AAAA-MM-DD'. */
@@ -29,10 +29,10 @@ export class GradesController {
     return this.grades.listar(inicio, fim);
   }
 
+  /** A grade, a prévia de cada item (na armada, com o episódio mais novo de cada pasta) e as exceções da data. */
   @Get(':data')
-  async daData(@Param('data') texto: string): Promise<{ grade: GradeSalva; previa: Previa[] }> {
-    const grade = await this.grades.daData(lerDataDaRota(texto));
-    return { grade, previa: await this.grades.previa(grade) };
+  daData(@Param('data') texto: string): Promise<GradeDaTela> {
+    return this.grades.daTela(lerDataDaRota(texto));
   }
 
   /** O horário previsto de cada item, as contingências, os conflitos e os problemas da grade; sem grade, 404. */
@@ -49,18 +49,23 @@ export class GradesController {
     return this.grades.gerar(data, substituir);
   }
 
-  /** O rascunho troca tudo; a grade armada só muda o que ainda não começou (`ArmadaService.editar`). */
+  /**
+   * O rascunho troca tudo; a grade armada só muda o que ainda não começou (`ArmadaService.editar`). Com `versao` (a que
+   * a tela leu), 409 se outra pessoa mudou a grade depois; sem ela, não confere.
+   */
   @Put(':data')
   async salvar(@Param('data') texto: string, @Body() corpo: unknown): Promise<GradeSalva> {
     const data = lerDataDaRota(texto);
-    const { itens, gravacoes } = lerOuFalhar(() => lerCorpoDeItens(corpo));
+    const { itens, gravacoes, versao } = lerOuFalhar(() => lerCorpoDeItens(corpo));
+    // `null` é do modelo ("o dia não tinha modelo"); a grade que se edita sempre tem versão.
+    if (versao === null) falhar(400, 'versao: deve ser o número que veio com a grade, não null');
     // Antes de tudo: a conferência da edição armada (`conferirEdicao`) supõe uma grade válida.
     const problemas = problemasDosItens(itens, gravacoes);
     if (problemas.length > 0) falhar(400, problemas);
     const atual = await this.grades.daData(data);
     return atual.armada
-      ? this.armada.editar(data, itens, gravacoes)
-      : this.grades.salvarRascunho(data, itens, gravacoes);
+      ? this.armada.editar(data, itens, gravacoes, versao)
+      : this.grades.salvarRascunho(data, itens, gravacoes, versao);
   }
 
   @Post(':data/armar')

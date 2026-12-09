@@ -16,7 +16,7 @@ import { EventosService } from '../servico/eventos.service';
 import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
 import { criarRuntimeDeTeste, RuntimeDeTeste } from '../servico/testes/runtime-de-teste';
 import { GradeEntidade } from './grade.entity';
-import { GradeSalva, ItemDia } from './tipos';
+import { GradeSalva, ItemDia, Previa } from './tipos';
 
 const SABADO = '2026-12-12';
 /** Um horário do sábado. */
@@ -484,6 +484,7 @@ describe('armar, desarmar e editar a grade armada', () => {
         armada: false,
         armadaEm: null,
         itens: grade.itens.map((i) => ({ ...i, congelado: null })),
+        versao: Date.parse(QUINTA) + MIN,
       };
       expect(res.body).toEqual(rascunhoDeVolta);
       expect((await servico.teste.http.get(`/api/grades/${SABADO}`)).body.grade).toEqual(rascunhoDeVolta);
@@ -673,11 +674,11 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(arquivos.listar).not.toHaveBeenCalled();
       expect(vmixEstado).not.toHaveBeenCalled();
 
-      // Sem mudança nenhuma: o mesmo.
+      // Sem mudança nenhuma: o mesmo (só a versão sobe: foi uma gravação).
       jest.clearAllMocks();
       const igual = await editar(servico, res.body);
       expect(igual.status).toBe(200);
-      expect(igual.body).toEqual(res.body);
+      expect(igual.body).toEqual({ ...res.body, versao: res.body.versao + 1 });
       expect(midia.duracaoMs).not.toHaveBeenCalled();
       expect(arquivos.info).not.toHaveBeenCalled();
       expect(arquivos.listar).not.toHaveBeenCalled();
@@ -1175,6 +1176,250 @@ describe('armar, desarmar e editar a grade armada', () => {
       const desarmada = await reescolher('jornal');
       expect(desarmada.status).toBe(409);
       expect(desarmada.body.message).toEqual(['a grade de sábado 12/12 não está armada']);
+    });
+  });
+
+  describe('versão contra edição atropelada na grade armada', () => {
+    const OUTRA = 'outra pessoa mudou a grade de sábado 12/12; recarregue a tela e refaça a mudança';
+    const comVersao = (servico: Servico, grade: { itens: object[]; gravacoes: object[] }, versao: number) =>
+      servico.teste.http
+        .put(`/api/grades/${SABADO}`)
+        .send({ itens: grade.itens, gravacoes: grade.gravacoes, versao });
+
+    it('grade armada: PUT com versão velha 409, sem tocar no runtime', async () => {
+      const servico = await subir(noSabado('09:50:00'));
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\jornal-1.mp4'), arq('D:\\jornal-2.mp4'), arq('D:\\jornal-3.mp4')];
+      const grade = await armada(servico, [
+        gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4')),
+        gravado('jornal', 'Jornal', null, arquivo('D:\\jornal-1.mp4')),
+      ]);
+      await servico.ciclo(t('09:50'));
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+      const v = grade.versao;
+
+      const primeira = await comVersao(
+        servico,
+        { ...grade, itens: [grade.itens[0], { ...grade.itens[1], origem: arquivo('D:\\jornal-2.mp4') }] },
+        v,
+      );
+      expect(primeira.status).toBe(200);
+      expect(primeira.body.versao).toBeGreaterThan(v);
+      const depoisDaPrimeira = await guardada(servico);
+
+      jest.clearAllMocks();
+      const aplicar = jest.spyOn(servico.playout, 'aplicar');
+      const segunda = await comVersao(
+        servico,
+        { ...grade, itens: [grade.itens[0], { ...grade.itens[1], origem: arquivo('D:\\jornal-3.mp4') }] },
+        v,
+      );
+      expect(segunda.status).toBe(409);
+      expect(segunda.body).toEqual({ statusCode: 409, message: [OUTRA] });
+      // Recusada antes de congelar e de aplicar: nem o ffprobe, nem o runtime, nem o banco.
+      expect(aplicar).not.toHaveBeenCalled();
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect(await guardada(servico)).toEqual(depoisDaPrimeira);
+      expect(servico.playout.runtime.motor?.grade.itens[1]).toMatchObject({
+        id: 'jornal',
+        arquivo: { caminho: 'D:\\jornal-2.mp4' },
+      });
+      expect((await textosDosEventos(servico)).map((e) => e.split(':')[0])).toEqual(['armar', 'edicao']);
+
+      // Com a versão nova (a da primeira edição), a mudança passa.
+      const terceira = await comVersao(
+        servico,
+        { ...grade, itens: [grade.itens[0], { ...grade.itens[1], origem: arquivo('D:\\jornal-3.mp4') }] },
+        primeira.body.versao,
+      );
+      expect(terceira.status).toBe(200);
+      expect(servico.playout.runtime.motor?.grade.itens[1]).toMatchObject({ arquivo: { caminho: 'D:\\jornal-3.mp4' } });
+    });
+
+    it('a versão do rascunho que outra pessoa armou não serve para editar a armada: 409', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\outra.mp4')];
+      const doRascunho = await rascunho(servico, [
+        gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4')),
+      ]);
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({})).status).toBe(200);
+      const antes = await guardada(servico);
+      const res = await comVersao(
+        servico,
+        { ...doRascunho, itens: [{ ...doRascunho.itens[0], origem: arquivo('D:\\outra.mp4') }] },
+        doRascunho.versao,
+      );
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual([OUTRA]);
+      expect(await guardada(servico)).toEqual(antes);
+    });
+
+    it('a versão da armada que outra pessoa desarmou não serve para editar o rascunho: 409', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4'), arq('D:\\outra.mp4')];
+      const grade = await armada(servico, [gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4'))]);
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({})).status).toBe(200);
+      const antes = await guardada(servico);
+      const res = await comVersao(
+        servico,
+        { ...grade, itens: [{ ...grade.itens[0], origem: arquivo('D:\\outra.mp4') }] },
+        grade.versao,
+      );
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual([OUTRA]);
+      expect(await guardada(servico)).toEqual(antes);
+    });
+
+    it('armar, editar, reescolher e desarmar mudam a versão (com o relógio parado também)', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4', ANTES)];
+      const doRascunho = await rascunho(servico, [gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal'))]);
+      const versoes = [doRascunho.versao];
+
+      const armar = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
+      versoes.push(armar.body.grade.versao);
+      const editada = await comVersao(
+        servico,
+        { ...armar.body.grade, itens: [{ ...armar.body.grade.itens[0], nome: 'Jornal da manhã' }] },
+        armar.body.grade.versao,
+      );
+      expect(editada.status).toBe(200);
+      versoes.push(editada.body.versao);
+      pastas['D:\\Jornal'].push(arq('D:\\Jornal\\ep-2.mp4', RECENTE));
+      const reescolhida = await servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`).send({});
+      expect(reescolhida.status).toBe(200);
+      versoes.push(reescolhida.body.versao);
+      const desarmada = await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({});
+      expect(desarmada.status).toBe(200);
+      versoes.push(desarmada.body.versao);
+
+      const gerada = Date.parse(QUINTA);
+      expect(versoes).toEqual([gerada, gerada + 1, gerada + 2, gerada + 3, gerada + 4]);
+      expect((await guardada(servico)).atualizadoEm).toBe(gerada + 4);
+      expect((await servico.teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao).toBe(gerada + 4);
+    });
+
+    it('armado de novo depois de um relógio que voltou: a versão ainda sobe', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4')];
+      const doRascunho = await rascunho(servico, [
+        gravado('abertura', 'Abertura', '10:00', arquivo('D:\\abertura.mp4')),
+      ]);
+      servico.teste.relogio.avancar(-5 * MIN);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
+      expect(res.status).toBe(200);
+      expect(res.body.grade.versao).toBe(doRascunho.versao + 1);
+      expect(res.body.grade.armadaEm).toBe(Date.parse(QUINTA) - 5 * MIN);
+    });
+  });
+
+  describe('a prévia da grade armada e o episódio mais novo', () => {
+    const previaDoSabado = async (servico: Servico) =>
+      (await servico.teste.http.get(`/api/grades/${SABADO}`)).body.previa;
+
+    it('armada: a prévia mostra o episódio mais novo da pasta', async () => {
+      const servico = await subir();
+      pastas['D:\\P\\A'] = [arq('D:\\P\\A\\ep1.mp4', ANTES)];
+      pastas['D:\\P\\R'] = [arq('D:\\P\\R\\r1.mp4', ANTES)];
+      await armada(servico, [
+        gravado('a', 'A', '06:00', pasta('D:\\P\\A')),
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', pasta('D:\\P\\R')),
+      ]);
+      expect((await previaDoSabado(servico)).map((p: Previa) => [p.maisNovo, p.reserva?.maisNovo ?? null])).toEqual([
+        [null, null],
+        [null, null],
+      ]);
+
+      pastas['D:\\P\\A'].push(arq('D:\\P\\A\\ep2.mp4', RECENTE, 2222));
+      pastas['D:\\P\\R'].push(arq('D:\\P\\R\\r2.mp4', RECENTE, 3333));
+      jest.clearAllMocks();
+      const previa = await previaDoSabado(servico);
+      expect(previa[0].maisNovo).toMatchObject({ caminho: 'D:\\P\\A\\ep2.mp4' });
+      expect(previa[0].maisNovo).toEqual({ caminho: 'D:\\P\\A\\ep2.mp4', modificadoEm: RECENTE, tamanho: 2222 });
+      // O arquivo da prévia continua o congelado: o mais novo só entra pelo reescolher.
+      expect(previa[0].arquivo).toMatchObject({ caminho: 'D:\\P\\A\\ep1.mp4' });
+      expect(previa[1].maisNovo).toBeNull();
+      expect(previa[1].reserva).toMatchObject({
+        arquivo: { caminho: 'D:\\P\\R\\r1.mp4' },
+        maisNovo: { caminho: 'D:\\P\\R\\r2.mp4', modificadoEm: RECENTE, tamanho: 3333 },
+      });
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect(vmixEstado).not.toHaveBeenCalled();
+    });
+
+    it('o mesmo caminho com outra data ou outro tamanho (o arquivo foi trocado) também é mais novo', async () => {
+      const servico = await subir();
+      pastas['D:\\P\\A'] = [arq('D:\\P\\A\\ep1.mp4', ANTES, 100)];
+      await armada(servico, [gravado('a', 'A', '06:00', pasta('D:\\P\\A'))]);
+      pastas['D:\\P\\A'][0] = arq('D:\\P\\A\\ep1.mp4', ANTES, 200);
+      expect((await previaDoSabado(servico))[0].maisNovo).toEqual(arq('D:\\P\\A\\ep1.mp4', ANTES, 200));
+      pastas['D:\\P\\A'][0] = arq('D:\\P\\A\\ep1.mp4', RECENTE, 100);
+      expect((await previaDoSabado(servico))[0].maisNovo).toEqual(arq('D:\\P\\A\\ep1.mp4', RECENTE, 100));
+    });
+
+    it('depois de reescolher, maisNovo some', async () => {
+      const servico = await subir();
+      pastas['D:\\P\\A'] = [arq('D:\\P\\A\\ep1.mp4', ANTES)];
+      await armada(servico, [gravado('a', 'A', '06:00', pasta('D:\\P\\A'))]);
+      pastas['D:\\P\\A'].push(arq('D:\\P\\A\\ep2.mp4', RECENTE));
+      expect((await previaDoSabado(servico))[0].maisNovo).toMatchObject({ caminho: 'D:\\P\\A\\ep2.mp4' });
+
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/itens/a/reescolher`).send({})).status).toBe(200);
+      const [depois] = await previaDoSabado(servico);
+      expect(depois.arquivo).toMatchObject({ caminho: 'D:\\P\\A\\ep2.mp4' });
+      expect(depois.maisNovo).toBeNull();
+    });
+
+    it('armada: a pasta que não abre agora dá maisNovo null, e a prévia segue a do congelado', async () => {
+      const servico = await subir();
+      pastas['D:\\P\\A'] = [arq('D:\\P\\A\\ep1.mp4')];
+      pastas['D:\\P\\B'] = [arq('D:\\P\\B\\b1.mp4')];
+      await armada(servico, [
+        gravado('a', 'A', '06:00', pasta('D:\\P\\A')),
+        gravado('b', 'B', null, pasta('D:\\P\\B')),
+      ]);
+      delete pastas['D:\\P\\A']; // a pasta sumiu
+      pastas['D:\\P\\B'].splice(0); // a pasta ficou sem vídeo
+      const previa = await previaDoSabado(servico);
+      expect(previa[0]).toMatchObject({ arquivo: { caminho: 'D:\\P\\A\\ep1.mp4' }, erro: null, maisNovo: null });
+      expect(previa[1]).toMatchObject({ arquivo: { caminho: 'D:\\P\\B\\b1.mp4' }, erro: null, maisNovo: null });
+    });
+
+    it('armada: origem "arquivo" não é lida (o arquivo fixo não tem mais novo)', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\abertura.mp4')];
+      await armada(servico, [gravado('abertura', 'Abertura', '06:00', arquivo('D:\\abertura.mp4'))]);
+      jest.clearAllMocks();
+      expect((await previaDoSabado(servico))[0].maisNovo).toBeNull();
+      expect(arquivos.info).not.toHaveBeenCalled();
+      expect(arquivos.listar).not.toHaveBeenCalled();
+    });
+
+    it('não armada: maisNovo sempre null', async () => {
+      const servico = await subir();
+      pastas['D:\\P\\A'] = [arq('D:\\P\\A\\ep1.mp4', ANTES)];
+      pastas['D:\\P\\R'] = [arq('D:\\P\\R\\r1.mp4', ANTES)];
+      await rascunho(servico, [
+        gravado('a', 'A', '06:00', pasta('D:\\P\\A')),
+        live('missa', 'Missa', '10:00', '11:00', 'SRT Missa', pasta('D:\\P\\R')),
+      ]);
+      pastas['D:\\P\\A'].push(arq('D:\\P\\A\\ep2.mp4', RECENTE));
+      pastas['D:\\P\\R'].push(arq('D:\\P\\R\\r2.mp4', RECENTE));
+      const previa = await previaDoSabado(servico);
+      // O rascunho já mostra o mais novo como o arquivo que entraria; não há congelado para comparar.
+      expect(previa[0]).toMatchObject({ arquivo: { caminho: 'D:\\P\\A\\ep2.mp4' }, maisNovo: null });
+      expect(previa[1]).toMatchObject({
+        maisNovo: null,
+        reserva: { arquivo: { caminho: 'D:\\P\\R\\r2.mp4' }, maisNovo: null },
+      });
+
+      // Desarmada também: de volta ao rascunho, sem mais novo.
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({})).status).toBe(200);
+      expect((await servico.teste.http.post(`/api/grades/${SABADO}/desarmar`).send({})).status).toBe(200);
+      pastas['D:\\P\\A'].push(arq('D:\\P\\A\\ep3.mp4', RECENTE + 1));
+      expect((await previaDoSabado(servico))[0]).toMatchObject({
+        arquivo: { caminho: 'D:\\P\\A\\ep3.mp4' },
+        maisNovo: null,
+      });
     });
   });
 

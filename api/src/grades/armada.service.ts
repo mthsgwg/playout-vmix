@@ -31,6 +31,7 @@ import { paraGradeDoMotor } from './para-o-motor';
 import { congelar, ContextoDeResolucao, reescolherPastas, vemDePasta } from './resolucao';
 import { textoDoConflito, textoDoProblemaDeEdicao } from './textos';
 import { Congelado, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
+import { gradeMudou, proximaVersao } from './versao';
 
 const JA_ARMADA = 'a grade já está armada';
 const naoArmada = (data: string): string => `a grade de ${textoDaData(data)} não está armada`;
@@ -128,11 +129,12 @@ export class ArmadaService {
   /**
    * O PUT da grade armada, com os itens já conferidos (`problemasDosItens`). O item com o mesmo id e a mesma origem
    * (a live: o mesmo input e a mesma reserva) do guardado fica com o congelado dele, mesmo com outro nome, início ou
-   * limite, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora. Desarmada antes da vez desta
+   * limite, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora. Com `versao` (a que a tela leu),
+   * outra versão na vez desta edição é 409, antes de congelar e de mexer no runtime. Desarmada antes da vez desta
    * edição: 409.
    */
-  editar(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[]): Promise<GradeSalva> {
-    return this.umaPorVez(data, () => this.editarJa(data, itens, gravacoes));
+  editar(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[], versao?: number): Promise<GradeSalva> {
+    return this.umaPorVez(data, () => this.editarJa(data, itens, gravacoes, versao));
   }
 
   /**
@@ -155,7 +157,8 @@ export class ArmadaService {
     // O ffprobe pode ter levado segundos: a grade pode ter começado nesse meio-tempo.
     const agora = this.agora();
     recusarSeJaComecou(data, linha.itens, agora);
-    const grade: GradeSalva = { data, armada: true, armadaEm: agora, itens, gravacoes: linha.gravacoes };
+    const versao = proximaVersao(linha.atualizadoEm, agora);
+    const grade: GradeSalva = { data, armada: true, armadaEm: agora, itens, gravacoes: linha.gravacoes, versao };
     const doMotor = this.gradeValida(grade);
     const textos = conflitos(doMotor, this.config.tempos).map((c) => textoDoConflito(c, doMotor));
 
@@ -163,7 +166,7 @@ export class ArmadaService {
     // rascunho que chegou durante o ffprobe.
     const { affected } = await this.repositorio.update(
       { data, armada: false, atualizadoEm: linha.atualizadoEm },
-      { armada: true, armadaEm: agora, itens, atualizadoEm: agora },
+      { armada: true, armadaEm: agora, itens, atualizadoEm: versao },
     );
     if (affected === 0) await this.recusarArmarQueMudou(data);
     // Armada no banco: o runtime a recebe antes do evento, que não desfaz nada se falhar.
@@ -180,18 +183,28 @@ export class ArmadaService {
     // No ar o motivo é o do `aplicar` (abaixo); fora do ar, a grade que já começou também não se desarma.
     if (this.playout.dataEmAndamento !== data) recusarDesarmarSeJaComecou(data, linha.itens, agora);
     const itens = linha.itens.map((item) => ({ ...item, congelado: null }));
+    const versao = proximaVersao(linha.atualizadoEm, agora);
     // Sai do runtime antes de gravar (no ar, 409): daqui em diante nenhum motor nasce dela.
     this.playout.aplicar(data, null, agora);
     await this.gravarDepoisDeAplicar(data, () =>
-      this.repositorio.update({ data, armada: true }, { armada: false, armadaEm: null, itens, atualizadoEm: agora }),
+      this.repositorio.update({ data, armada: true }, { armada: false, armadaEm: null, itens, atualizadoEm: versao }),
     );
     await this.playout.recarregar(data);
     await this.registrar(data, agora, 'desarmar', `grade de ${textoDaData(data)} desarmada`);
-    return { data, armada: false, armadaEm: null, itens, gravacoes: linha.gravacoes };
+    return { data, armada: false, armadaEm: null, itens, gravacoes: linha.gravacoes, versao };
   }
 
-  private async editarJa(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[]): Promise<GradeSalva> {
+  private async editarJa(
+    data: string,
+    itens: ItemModelo[],
+    gravacoes: GravacaoModelo[],
+    versao: number | undefined,
+  ): Promise<GradeSalva> {
     const atual = doBanco(await this.linhaDaData(data));
+    // A grade armada só muda na vez da data (o rascunho, condicionado a "não armada", não a toca): conferida aqui, a
+    // versão ainda é esta na gravação, e uma versão velha nunca chega ao runtime. Antes do "não armada": quem a
+    // desarmou também a mudou.
+    if (versao !== undefined && atual.versao !== versao) falhar(409, gradeMudou(data));
     if (!atual.armada) falhar(409, naoArmada(data));
     const guardados = new Map(atual.itens.map((item) => [item.id, item]));
     const servem = new Map(itens.map((item) => [item, congeladoQueServe(item, guardados)]));
@@ -218,8 +231,8 @@ export class ArmadaService {
   /**
    * O caminho comum da edição da grade armada, com tudo congelado: a grade que já terminou (409); `validarGrade` (400);
    * `conferirEdicao` com os fatos mais novos da data (409); a troca no runtime (`aplicar`: no motor em andamento, ou na
-   * memória; `EdicaoRecusada` 409, outro erro 500, e nada é salvo); e então grava, recarrega o runtime do banco e
-   * registra o evento `edicao`.
+   * memória; `EdicaoRecusada` 409, outro erro 500, e nada é salvo); e então grava (com a versão seguinte à de `atual`),
+   * recarrega o runtime do banco e registra o evento `edicao`.
    */
   private async aplicarEdicao(atual: GradeSalva, nova: GradeSalva): Promise<GradeSalva> {
     const { data } = nova;
@@ -242,15 +255,16 @@ export class ArmadaService {
       throw erro;
     }
 
+    const versao = proximaVersao(atual.versao, agora);
     await this.gravarDepoisDeAplicar(data, () =>
       this.repositorio.update(
         { data, armada: true },
-        { itens: nova.itens, gravacoes: nova.gravacoes, atualizadoEm: agora },
+        { itens: nova.itens, gravacoes: nova.gravacoes, atualizadoEm: versao },
       ),
     );
     await this.playout.recarregar(data);
     await this.registrar(data, agora, 'edicao', `grade de ${diaMes(data)} editada`);
-    return nova;
+    return { ...nova, versao };
   }
 
   /**

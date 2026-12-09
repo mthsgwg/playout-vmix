@@ -38,6 +38,8 @@ export interface ModeloDoDia {
   diaSemana: number;
   itens: ItemModelo[];
   gravacoes: GravacaoModelo[];
+  /** O `atualizadoEm` da linha, que o PUT devolve para conferir (`versao.ts`); `null`: o dia não tem modelo. */
+  versao: number | null;
 }
 
 /** O que o armar fixou de um item: o episódio escolhido (gravado) ou o input do vMix e a reserva escolhida (live). */
@@ -54,10 +56,15 @@ export interface GradeSalva {
   armadaEm: number | null;
   itens: ItemDia[];
   gravacoes: GravacaoModelo[];
+  /** O `atualizadoEm` da linha, que o PUT devolve para conferir (`versao.ts`). */
+  versao: number;
 }
 
-/** A grade de `data` copiada do modelo do dia da semana: os mesmos itens e ids, sem nada congelado, não armada. */
-export function gerarGrade(modelo: ModeloDoDia, data: string): GradeSalva {
+/**
+ * A grade de `data` copiada do modelo do dia da semana: os mesmos itens e ids, sem nada congelado, não armada. Sem
+ * versão: ela é a da linha, e só existe depois de gravada.
+ */
+export function gerarGrade(modelo: ModeloDoDia, data: string): Omit<GradeSalva, 'versao'> {
   return {
     data,
     armada: false,
@@ -68,15 +75,24 @@ export function gerarGrade(modelo: ModeloDoDia, data: string): GradeSalva {
   };
 }
 
-/** O que cada item da grade teria no ar, para a tela mostrar antes de armar (o que já foi armado vem do congelado). */
-export interface Previa {
-  itemId: string;
-  /** O gravado: o arquivo escolhido. A live não tem arquivo próprio. */
+/** Um arquivo da prévia: o do gravado (na própria `Previa`) ou o da reserva da live. */
+export interface PreviaDoArquivo {
+  /** O arquivo escolhido. A live não tem arquivo próprio (só a reserva). */
   arquivo: InfoArquivo | null;
   /** O episódio tem mais de 7 dias na data da grade. */
   antigo: boolean;
   /** Por que não há arquivo (pasta vazia, arquivo que sumiu...). */
   erro: string | null;
+  /**
+   * Só na grade armada, origem `pasta`: o episódio que a pasta escolheria agora, se não é o congelado (outro caminho,
+   * outra data ou outro tamanho). `null` se é o mesmo, se a pasta não pôde ser lida, e sempre nas outras grades.
+   */
+  maisNovo: InfoArquivo | null;
+}
+
+/** O que cada item da grade teria no ar, para a tela mostrar antes de armar (o que já foi armado vem do congelado). */
+export interface Previa extends PreviaDoArquivo {
+  itemId: string;
   /** A reserva da live; `null` se a live não tem reserva (e sempre `null` no gravado). */
-  reserva: { arquivo: InfoArquivo | null; antigo: boolean; erro: string | null } | null;
+  reserva: PreviaDoArquivo | null;
 }

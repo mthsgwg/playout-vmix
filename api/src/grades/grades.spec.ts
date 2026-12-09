@@ -125,6 +125,7 @@ describe('grades (a grade de cada data)', () => {
         armadaEm: null,
         itens: modelo.itens.map((item) => ({ ...item, congelado: null })), // os mesmos ids
         gravacoes: modelo.gravacoes,
+        versao: Date.parse('2026-12-10T12:00:00-03:00'),
       });
 
       const get = await teste.http.get(`/api/grades/${SABADO}`);
@@ -260,14 +261,22 @@ describe('grades (a grade de cada data)', () => {
 
       const res = await teste.http.get(`/api/grades/${SABADO}`);
       expect(res.status).toBe(200);
-      expect(Object.keys(res.body).sort()).toEqual(['grade', 'previa']);
-      expect(Object.keys(res.body.grade).sort()).toEqual(['armada', 'armadaEm', 'data', 'gravacoes', 'itens']);
+      expect(Object.keys(res.body).sort()).toEqual(['excecoes', 'grade', 'previa']);
+      expect(Object.keys(res.body.grade).sort()).toEqual([
+        'armada',
+        'armadaEm',
+        'data',
+        'gravacoes',
+        'itens',
+        'versao',
+      ]);
       expect(res.body.previa).toEqual([
         {
           itemId: 'jornal',
           arquivo: { caminho: 'D:\\Programas\\Jornal\\ep-10.mp4', modificadoEm: Date.parse(RECENTE), tamanho: 321 },
           antigo: false,
           erro: null,
+          maisNovo: null,
           reserva: null,
         },
         {
@@ -275,10 +284,12 @@ describe('grades (a grade de cada data)', () => {
           arquivo: null,
           antigo: false,
           erro: null,
+          maisNovo: null,
           reserva: {
             arquivo: { caminho: 'D:\\reserva.mp4', modificadoEm: Date.parse(RECENTE), tamanho: 654 },
             antigo: false,
             erro: null,
+            maisNovo: null,
           },
         },
       ]);
@@ -301,6 +312,7 @@ describe('grades (a grade de cada data)', () => {
           arquivo: { caminho: 'D:\\Programas\\Jornal\\ep-09.mp4', modificadoEm: Date.parse(ANTIGO), tamanho: 1000 },
           antigo: true,
           erro: null,
+          maisNovo: null,
           reserva: null,
         },
       ]);
@@ -350,6 +362,7 @@ describe('grades (a grade de cada data)', () => {
           arquivo: null,
           antigo: false,
           erro: 'a pasta "D:\\Programas\\Jornal" não tem nenhum vídeo',
+          maisNovo: null,
           reserva: null,
         },
       ]);
@@ -383,6 +396,7 @@ describe('grades (a grade de cada data)', () => {
         arquivo: null,
         antigo: false,
         erro: 'a pasta "D:\\Nada" não existe',
+        maisNovo: null,
         reserva: null,
       });
       // A live nunca tem arquivo próprio nem erro próprio; o erro da reserva fica dentro da reserva.
@@ -391,7 +405,8 @@ describe('grades (a grade de cada data)', () => {
         arquivo: null,
         antigo: false,
         erro: null,
-        reserva: { arquivo: null, antigo: false, erro: 'o arquivo "D:\\reserva.mp4" não existe' },
+        maisNovo: null,
+        reserva: { arquivo: null, antigo: false, erro: 'o arquivo "D:\\reserva.mp4" não existe', maisNovo: null },
       });
     });
 
@@ -410,21 +425,30 @@ describe('grades (a grade de cada data)', () => {
       await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
 
       const { previa } = (await teste.http.get(`/api/grades/${SABADO}`)).body;
-      expect(previa[0]).toEqual({ itemId: 'sem', arquivo: null, antigo: false, erro: null, reserva: null });
+      expect(previa[0]).toEqual({
+        itemId: 'sem',
+        arquivo: null,
+        antigo: false,
+        erro: null,
+        maisNovo: null,
+        reserva: null,
+      });
       expect(previa[1]).toEqual({
         itemId: 'com',
         arquivo: null,
         antigo: false,
         erro: null,
+        maisNovo: null,
         reserva: {
           arquivo: { caminho: 'D:\\Reservas\\r1.mp4', modificadoEm: Date.parse(ANTIGO), tamanho: 1000 },
           antigo: true,
           erro: null,
+          maisNovo: null,
         },
       });
     });
 
-    it('grade armada: a prévia vem do congelado, sem tocar o disco', async () => {
+    it('grade armada: a prévia vem do congelado, sem ffprobe; o disco só é lido nas pastas (o mais novo)', async () => {
       await gravarArmada(SABADO, [
         jornalCongelado(),
         {
@@ -470,6 +494,8 @@ describe('grades (a grade de cada data)', () => {
           arquivo: { caminho: 'D:\\Programas\\Jornal\\ep-10.mp4', modificadoEm: Date.parse(ANTIGO), tamanho: 777 },
           antigo: true,
           erro: null,
+          // A pasta do Jornal não existe no disco falso: sem o mais novo, e a prévia segue a do congelado.
+          maisNovo: null,
           reserva: null,
         },
         {
@@ -477,16 +503,20 @@ describe('grades (a grade de cada data)', () => {
           arquivo: null,
           antigo: false,
           erro: null,
+          maisNovo: null,
           reserva: {
             arquivo: { caminho: 'D:\\reserva.mp4', modificadoEm: Date.parse(RECENTE), tamanho: 9 },
             antigo: false,
             erro: null,
+            maisNovo: null,
           },
         },
-        { itemId: 'terco', arquivo: null, antigo: false, erro: null, reserva: null },
+        { itemId: 'terco', arquivo: null, antigo: false, erro: null, maisNovo: null, reserva: null },
       ]);
       expect(arquivos.info).not.toHaveBeenCalled();
-      expect(arquivos.listar).not.toHaveBeenCalled();
+      // Só a pasta do Jornal, para ver se chegou episódio mais novo; o arquivo fixo da reserva não é lido.
+      expect(arquivos.listar).toHaveBeenCalledTimes(1);
+      expect(arquivos.listar).toHaveBeenCalledWith('D:\\Programas\\Jornal');
       expect(midia.duracaoMs).not.toHaveBeenCalled();
     });
 
@@ -571,6 +601,7 @@ describe('grades (a grade de cada data)', () => {
           },
         ],
         gravacoes: [{ horario: '09:50:00', comando: 'iniciar' }],
+        versao: Date.parse('2026-12-10T12:01:30-03:00'),
       });
       expect((await teste.http.get(`/api/grades/${SABADO}`)).body.grade).toEqual(res.body);
       expect((await repositorio.findOneByOrFail({ data: SABADO })).atualizadoEm).toBe(
@@ -592,7 +623,14 @@ describe('grades (a grade de cada data)', () => {
       await comRascunho();
       const res = await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [] });
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ data: SABADO, armada: false, armadaEm: null, itens: [], gravacoes: [] });
+      expect(res.body).toEqual({
+        data: SABADO,
+        armada: false,
+        armadaEm: null,
+        itens: [],
+        gravacoes: [],
+        versao: Date.parse('2026-12-10T12:00:00-03:00') + 1,
+      });
       expect(await repositorio.count()).toBe(1);
     });
 
@@ -623,6 +661,166 @@ describe('grades (a grade de cada data)', () => {
       const res = await teste.http.put('/api/grades/2026-13-01').send({ coisa: 1 });
       expect(res.status).toBe(400);
       expect(res.body.message[0]).toMatch(/^data: data inválida "2026-13-01"/);
+    });
+  });
+
+  describe('versão contra edição atropelada', () => {
+    const A = jornal({ id: 'a', nome: 'A' });
+    const A_RENOMEADO = jornal({ id: 'a', nome: 'A da outra pessoa' });
+    const OUTRA = 'outra pessoa mudou a grade de sábado 12/12; recarregue a tela e refaça a mudança';
+
+    async function comRascunho(): Promise<void> {
+      await modeloDoSabado([A]);
+      expect((await teste.http.post(`/api/grades/${SABADO}/gerar`).send({})).status).toBe(200);
+    }
+
+    it('a versão é o atualizadoEm da linha: gerar, GET e PUT devolvem a que ficou guardada', async () => {
+      await modeloDoSabado([A]);
+      const gerada = await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      expect(gerada.body.versao).toBe((await repositorio.findOneByOrFail({ data: SABADO })).atualizadoEm);
+      expect((await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao).toBe(gerada.body.versao);
+      const put = await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A] });
+      expect(put.body.versao).toBe((await repositorio.findOneByOrFail({ data: SABADO })).atualizadoEm);
+    });
+
+    it('PUT com a versão lida salva e devolve versão maior', async () => {
+      await comRascunho();
+      const { grade } = (await teste.http.get(`/api/grades/${SABADO}`)).body;
+      const res = await teste.http
+        .put(`/api/grades/${SABADO}`)
+        .send({ itens: grade.itens, gravacoes: [], versao: grade.versao });
+      expect(res.status).toBe(200);
+      expect(res.body.versao).toBeGreaterThan(grade.versao);
+      expect((await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao).toBe(res.body.versao);
+    });
+
+    it('PUT com versão velha: 409 e a grade fica como a outra pessoa deixou', async () => {
+      await comRascunho();
+      const v = (await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao;
+      const outra = await teste.http
+        .put(`/api/grades/${SABADO}`)
+        .send({ itens: [A_RENOMEADO], gravacoes: [], versao: v });
+      expect(outra.status).toBe(200);
+      const res = await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A], gravacoes: [], versao: v });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ statusCode: 409, message: [OUTRA] });
+      expect(res.body.message[0]).toContain('outra pessoa mudou a grade de');
+      const depois = (await teste.http.get(`/api/grades/${SABADO}`)).body.grade;
+      expect(depois.itens[0].nome).toBe(A_RENOMEADO.nome);
+      expect(depois).toEqual(outra.body);
+    });
+
+    it('PUT com a versão de uma grade que outra pessoa gerou de novo: 409', async () => {
+      await comRascunho();
+      const v = (await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao;
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({ substituir: true });
+      const res = await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A_RENOMEADO], versao: v });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toEqual([OUTRA]);
+    });
+
+    it('PUT com versão de uma grade que foi apagada: 404', async () => {
+      await comRascunho();
+      const v = (await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao;
+      await teste.http.delete(`/api/grades/${SABADO}`).send({});
+      const res = await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A], versao: v });
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ statusCode: 404, message: ['não há grade de sábado 12/12'] });
+      expect(await repositorio.count()).toBe(0);
+    });
+
+    it('PUT sem versão continua valendo, por cima do que houver', async () => {
+      await comRascunho();
+      const v = (await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao;
+      await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A_RENOMEADO], versao: v });
+      const res = await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A] });
+      expect(res.status).toBe(200);
+      expect((await teste.http.get(`/api/grades/${SABADO}`)).body.grade.itens[0].nome).toBe('A');
+    });
+
+    it('relógio parado: duas gravações seguidas têm versões diferentes', async () => {
+      await comRascunho();
+      const gerada = (await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao;
+      const v1 = (await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A] })).body.versao;
+      const v2 = (await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A], versao: v1 })).body.versao;
+      expect(gerada).toBe(Date.parse('2026-12-10T12:00:00-03:00'));
+      expect([v1, v2]).toEqual([gerada + 1, gerada + 2]);
+      // O relógio que volta (um acerto de hora) também não repete versão.
+      teste.relogio.avancar(-60_000);
+      expect((await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A], versao: v2 })).body.versao).toBe(
+        gerada + 3,
+      );
+    });
+
+    it('gerar de novo muda a versão', async () => {
+      await comRascunho();
+      const v = (await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao;
+      const deNovo = await teste.http.post(`/api/grades/${SABADO}/gerar`).send({ substituir: true });
+      expect(deNovo.status).toBe(200);
+      expect(deNovo.body.versao).toBeGreaterThan(v);
+      expect((await teste.http.get(`/api/grades/${SABADO}`)).body.grade.versao).toBe(deNovo.body.versao);
+    });
+
+    it('versao null na grade: 400 com o caminho, e nada muda', async () => {
+      await comRascunho();
+      const antes = await repositorio.findOneByOrFail({ data: SABADO });
+      const res = await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A_RENOMEADO], versao: null });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        statusCode: 400,
+        message: ['versao: deve ser o número que veio com a grade, não null'],
+      });
+      expect(await repositorio.findOneByOrFail({ data: SABADO })).toEqual(antes);
+    });
+
+    it('versao que é texto: 400 com o caminho', async () => {
+      await comRascunho();
+      const res = await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A], versao: '1' });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toEqual(['versao: deve ser um número inteiro ou null, não "1"']);
+    });
+  });
+
+  describe('exceções da data', () => {
+    const A = jornal({ id: 'a', nome: 'A' });
+    const B = jornal({ id: 'b', nome: 'B', inicio: { tipo: 'fixo', horario: '07:00' } });
+    const C = jornal({ id: 'c', nome: 'C', inicio: { tipo: 'fixo', horario: '08:00' } });
+    const excecoes = async () => (await teste.http.get(`/api/grades/${SABADO}`)).body.excecoes;
+
+    it('a grade recém-gerada não tem exceções', async () => {
+      await modeloDoSabado([A, B, C]);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      expect(await excecoes()).toEqual({ itens: {}, tirados: [] });
+    });
+
+    it('incluído, alterado e tirados só nesta data, pelo que o PUT mudou', async () => {
+      await modeloDoSabado([A, B, C]);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      const novo = jornal({ id: 'd', nome: 'D', inicio: { tipo: 'fixo', horario: '09:00' } });
+      await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [{ ...A, nome: 'A só hoje' }, C, novo] });
+      expect(await excecoes()).toEqual({ itens: { a: 'alterado', d: 'incluido' }, tirados: ['B'] });
+    });
+
+    it('GET mostra as exceções pelo modelo de quando a grade foi gerada, não pelo de agora', async () => {
+      await modeloDoSabado([A, B]);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      await teste.http.put('/api/modelos/6').send({ itens: [{ ...A, nome: 'A novo' }, C] });
+      expect(await excecoes()).toEqual({ itens: {}, tirados: [] });
+    });
+
+    it('gerar de novo guarda o modelo de agora', async () => {
+      await modeloDoSabado([A, B]);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      await teste.http.put('/api/modelos/6').send({ itens: [A, C] });
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({ substituir: true });
+      await teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A, B] });
+      expect(await excecoes()).toEqual({ itens: { b: 'incluido' }, tirados: ['C'] });
+    });
+
+    it('grade sem o modelo guardado (gerada antes de guardá-lo): nenhuma marca', async () => {
+      await gravarArmada(SABADO, [jornalCongelado()]);
+      expect((await repositorio.findOneByOrFail({ data: SABADO })).modelo).toBeNull();
+      expect(await excecoes()).toEqual({ itens: {}, tirados: [] });
     });
   });
 
@@ -773,6 +971,7 @@ describe('gerarGrade', () => {
       },
     ],
     gravacoes: [{ horario: '06:00:00', comando: 'iniciar' }],
+    versao: 1,
   });
 
   it('copia itens, ids e gravações, sem nada congelado, e não armada', () => {
