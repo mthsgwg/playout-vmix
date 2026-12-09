@@ -151,6 +151,76 @@ describe('a web servida pelo serviço', () => {
     });
   });
 
+  describe('a API passa na frente da pasta da web', () => {
+    /** O `dist` mínimo, com uma pasta `api` dentro dele, como a de um `dist` que tenha uma pasta com esse nome. */
+    function webComPastaApi(): string {
+      const pasta = webCompleta();
+      mkdirSync(join(pasta, 'api'));
+      writeFileSync(join(pasta, 'api', 'saude'), 'NAO-E-A-SAUDE');
+      writeFileSync(join(pasta, 'api', 'index.html'), 'NAO-E-A-API');
+      return pasta;
+    }
+
+    it('um arquivo da web em api/saude não toma o lugar de GET /api/saude', async () => {
+      const { http } = await subir(webComPastaApi());
+      const res = await http.get('/api/saude').expect(200);
+      expect(res.body).toMatchObject({ ok: true });
+    });
+
+    it('uma pasta api na web não vira redirecionamento de GET /api (301): é o 404 em JSON da API', async () => {
+      const { http } = await subir(webComPastaApi());
+      const res = await http.get('/api').expect(404);
+      expect(res.headers.location).toBeUndefined();
+      expect(res.body).toMatchObject({ statusCode: 404 });
+      await http.get('/api/').expect(404);
+    });
+
+    it('a API com letras maiúsculas (o Express não diferencia) também é da API, não uma tela', async () => {
+      const { http } = await subir(webComPastaApi());
+      const saude = await http.get('/API/saude').expect(200);
+      expect(saude.body).toMatchObject({ ok: true });
+      const nada = await http.get('/API/nada').expect(404);
+      expect(nada.headers['content-type']).toContain('application/json');
+      expect(nada.body).toMatchObject({ statusCode: 404 });
+    });
+
+    describe('sem ler o disco da web', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const fs = require('node:fs') as typeof import('node:fs');
+      const lidos: string[] = [];
+
+      beforeEach(() => {
+        lidos.length = 0;
+        for (const nome of ['stat', 'lstat', 'statSync', 'lstatSync', 'readdir', 'readdirSync', 'open', 'openSync'] as const) {
+          const original = fs[nome] as (...args: unknown[]) => unknown;
+          jest.spyOn(fs, nome as 'stat').mockImplementation(((...args: unknown[]) => {
+            if (typeof args[0] === 'string') lidos.push(args[0]);
+            return original.apply(fs, args);
+          }) as never);
+        }
+      });
+      afterEach(() => jest.restoreAllMocks());
+
+      it('GET /api/no-ar (e qualquer GET em /api) não olha nada dentro da pasta da web', async () => {
+        const pasta = webComPastaApi();
+        const { http } = await subir(pasta);
+        lidos.length = 0;
+
+        for (const rota of ['/api/no-ar', '/api/saude', '/API/saude', '/api/nada', '/api']) await http.get(rota);
+        expect(lidos.filter((caminho) => caminho.startsWith(pasta))).toEqual([]);
+      });
+
+      it('o espião enxerga o disco: um GET de tela olha dentro da pasta da web', async () => {
+        const pasta = webCompleta();
+        const { http } = await subir(pasta);
+        lidos.length = 0;
+
+        await http.get('/assets/app.js').expect(200);
+        expect(lidos.filter((caminho) => caminho.startsWith(pasta)).length).toBeGreaterThan(0);
+      });
+    });
+  });
+
   describe('o index.html que some depois da partida', () => {
     it('a tela dá o 404 em JSON do serviço, não um corpo vazio, e a API segue funcionando', async () => {
       const pasta = webCompleta();

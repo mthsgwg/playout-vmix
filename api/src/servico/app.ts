@@ -92,38 +92,55 @@ function pastaDaWebServida(web: string | null | undefined, log: Registrador): st
   return null;
 }
 
-/** O que o fallback das telas lê do pedido do Express (só o que ele usa, como em `erros.ts`). */
+/** O que a web lê do pedido do Express (só o que usa, como em `erros.ts`). */
 interface PedidoDeTela {
   method?: string;
   /** O caminho sem a query. */
   path: string;
 }
 
-/** O que ele usa da resposta do Express. */
+/** O que ela usa da resposta do Express. */
 interface RespostaDeTela {
   headersSent: boolean;
   sendFile(arquivo: string, opcoes: { root: string }, fim: (erro?: Error) => void): void;
 }
 
-/** Os caminhos da API: nunca são tela. */
-const ehDaApi = (caminho: string): boolean => caminho === '/api' || caminho.startsWith('/api/');
+type Proximo = (erro?: unknown) => void;
+
+// O `express` já vem com o Nest, mas sem tipos instalados (`@types/express`): só a `static` é usada, aqui descrita.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { static: arquivosDaPasta } = require('express') as {
+  static(pasta: string): (req: PedidoDeTela, res: RespostaDeTela, proximo: Proximo) => void;
+};
+
+/** Os caminhos da API, que nunca são web. O Express não diferencia maiúsculas nas rotas (`/API/saude` é a API). */
+function ehDaApi(caminho: string): boolean {
+  const minusculo = caminho.toLowerCase();
+  return minusculo === '/api' || minusculo.startsWith('/api/');
+}
 
 /**
- * O fallback das telas: todo GET fora de `/api` que não é um arquivo da web devolve o `index.html` (a tela cuida do
- * resto: uma rota que não existe volta ao No ar). O `/api/...` que não existe segue para o 404 em JSON do serviço.
+ * A web na raiz, num middleware só e **antes** das rotas: todo GET (ou HEAD) fora da API devolve o arquivo da pasta, ou,
+ * se não é um arquivo, o `index.html` (a tela cuida do resto: um endereço que não é de tela volta ao No ar). Os
+ * pedidos da API passam direto, sem tocar o disco: `GET /api/no-ar` lê só a memória, uma pasta ou arquivo da web chamado
+ * `api` não toma o lugar de uma rota, e o `/api/...` que não existe segue para o 404 em JSON do serviço.
  *
- * O `index.html` vai por `{ root: pasta }` e não pelo caminho inteiro: sem `root`, o `send` do Express recusa (404)
- * qualquer caminho com uma pasta de nome começando por ponto (`.worktrees`, um perfil de usuário `.playout`...), e a
- * tela não abriria ao recarregar a página. Com `root`, só os pedaços do pedido contam, e o arquivo é sempre o
- * `index.html`: nenhum arquivo escondido da pasta da web sai por aqui.
+ * Os arquivos saem pelo `express.static` (arquivo escondido, de nome com ponto, não sai). O `index.html` vai por
+ * `{ root: pasta }` e não pelo caminho inteiro: sem `root`, o `send` do Express recusa (404) qualquer caminho com uma
+ * pasta de nome começando por ponto (`.worktrees`, um perfil de usuário `.playout`...), e a tela não abriria ao
+ * recarregar a página. Com `root`, só os pedaços do pedido contam, e o arquivo é sempre o `index.html`.
  */
-function telaDaWeb(pasta: string) {
-  return (req: PedidoDeTela, res: RespostaDeTela, proximo: (erro?: unknown) => void): void => {
+function servirAWeb(pasta: string) {
+  const arquivos = arquivosDaPasta(pasta);
+  return (req: PedidoDeTela, res: RespostaDeTela, proximo: Proximo): void => {
     const metodo = (req.method ?? '').toUpperCase();
     if ((metodo !== 'GET' && metodo !== 'HEAD') || ehDaApi(req.path)) return proximo();
-    res.sendFile('index.html', { root: pasta }, (erro) => {
-      // Cabeçalho já enviado (o navegador desistiu no meio): não há mais o que responder.
-      if (erro && !res.headersSent) proximo(erro);
+    arquivos(req, res, (erro) => {
+      if (erro) return proximo(erro);
+      res.sendFile('index.html', { root: pasta }, (falha) => {
+        // Cabeçalho já enviado (o navegador desistiu no meio): não há mais o que responder.
+        if (falha && !res.headersSent) proximo(falha);
+      });
     });
   };
 }
@@ -186,11 +203,7 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   app.use(exigirJson);
   app.useBodyParser('json');
   app.use(corpoNaoEJson);
-  if (web !== null) {
-    // A web na raiz: os arquivos dela (o `index.html` na raiz, os de `assets`...) e, no que não é arquivo, as telas.
-    app.useStaticAssets(web);
-    app.use(telaDaWeb(web));
-  }
+  if (web !== null) app.use(servirAWeb(web));
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new FiltroDeErros(dependencias.log, segredosDe(opcoes.config)));
   await app.init();
