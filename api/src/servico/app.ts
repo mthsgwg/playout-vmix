@@ -3,7 +3,6 @@ import { join, resolve } from 'node:path';
 import { DynamicModule, INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { ServeStaticModule } from '@nestjs/serve-static';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { escreverNoLog, registradorConsole, Registrador } from '../adaptadores/registrador';
 import { AgendaService } from '../conferencia/agenda.service';
@@ -82,8 +81,8 @@ function temIndexHtml(pasta: string): boolean {
 /**
  * A pasta da web que o serviço serve (caminho absoluto), ou `null`: sem `web` (ausente, `null` ou em branco), ou numa
  * pasta sem `index.html` (aí o log avisa, uma vez, porque as telas não abrem mas a API funciona). O caminho é
- * resolvido a partir da pasta de onde o serviço roda: o `serve-static` entrega o `index.html` das rotas de tela com
- * `sendFile`, que recusa caminho relativo (`WEB_DIST=../web/dist` daria 500 em toda tela, menos na raiz).
+ * resolvido a partir da pasta de onde o serviço roda (`WEB_DIST=../web/dist`), e é esse caminho inteiro que o aviso do
+ * log mostra.
  */
 function pastaDaWebServida(web: string | null | undefined, log: Registrador): string | null {
   if (web === undefined || web === null || web.trim() === '') return null;
@@ -93,15 +92,48 @@ function pastaDaWebServida(web: string | null | undefined, log: Registrador): st
   return null;
 }
 
+/** O que o fallback das telas lê do pedido do Express (só o que ele usa, como em `erros.ts`). */
+interface PedidoDeTela {
+  method?: string;
+  /** O caminho sem a query. */
+  path: string;
+}
+
+/** O que ele usa da resposta do Express. */
+interface RespostaDeTela {
+  headersSent: boolean;
+  sendFile(arquivo: string, opcoes: { root: string }, fim: (erro?: Error) => void): void;
+}
+
+/** Os caminhos da API: nunca são tela. */
+const ehDaApi = (caminho: string): boolean => caminho === '/api' || caminho.startsWith('/api/');
+
+/**
+ * O fallback das telas: todo GET fora de `/api` que não é um arquivo da web devolve o `index.html` (a tela cuida do
+ * resto: uma rota que não existe volta ao No ar). O `/api/...` que não existe segue para o 404 em JSON do serviço.
+ *
+ * O `index.html` vai por `{ root: pasta }` e não pelo caminho inteiro: sem `root`, o `send` do Express recusa (404)
+ * qualquer caminho com uma pasta de nome começando por ponto (`.worktrees`, um perfil de usuário `.playout`...), e a
+ * tela não abriria ao recarregar a página. Com `root`, só os pedaços do pedido contam, e o arquivo é sempre o
+ * `index.html`: nenhum arquivo escondido da pasta da web sai por aqui.
+ */
+function telaDaWeb(pasta: string) {
+  return (req: PedidoDeTela, res: RespostaDeTela, proximo: (erro?: unknown) => void): void => {
+    const metodo = (req.method ?? '').toUpperCase();
+    if ((metodo !== 'GET' && metodo !== 'HEAD') || ehDaApi(req.path)) return proximo();
+    res.sendFile('index.html', { root: pasta }, (erro) => {
+      // Cabeçalho já enviado (o navegador desistiu no meio): não há mais o que responder.
+      if (erro && !res.headersSent) proximo(erro);
+    });
+  };
+}
+
 @Module({})
 export class AppModule {
-  /** `opcoes.web` é a pasta da web a servir (já conferida por `criarApp`); `null` ou ausente, só a API. */
   static registrar(opcoes: OpcoesApp, dependencias: DependenciasServico): DynamicModule {
     return {
       module: AppModule,
       imports: [
-        // A web na raiz, menos o que é da API: o `/api/...` que não existe segue para o 404 em JSON do serviço.
-        ...(opcoes.web ? [ServeStaticModule.forRoot({ rootPath: opcoes.web, exclude: ['/api/{*splat}'] })] : []),
         TypeOrmModule.forRoot({
           type: 'better-sqlite3',
           database: opcoes.banco,
@@ -146,7 +178,7 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   // `bodyParser: false`: o parser de JSON entra à mão, com o `exigirJson` antes dele e o `corpoNaoEJson` logo depois
   // (a API só fala JSON).
   const web = pastaDaWebServida(opcoes.web, dependencias.log);
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.registrar({ ...opcoes, web }, dependencias), {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.registrar(opcoes, dependencias), {
     logger: false,
     abortOnError: false,
     bodyParser: false,
@@ -154,6 +186,11 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   app.use(exigirJson);
   app.useBodyParser('json');
   app.use(corpoNaoEJson);
+  if (web !== null) {
+    // A web na raiz: os arquivos dela (o `index.html` na raiz, os de `assets`...) e, no que não é arquivo, as telas.
+    app.useStaticAssets(web);
+    app.use(telaDaWeb(web));
+  }
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new FiltroDeErros(dependencias.log, segredosDe(opcoes.config)));
   await app.init();

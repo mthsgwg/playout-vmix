@@ -104,6 +104,68 @@ describe('a web servida pelo serviço', () => {
     });
   });
 
+  describe('com a pasta da web dentro de uma pasta de nome com ponto (.worktrees, um perfil .playout...)', () => {
+    const SEGREDO = 'SEGREDO=nao-sai-daqui';
+
+    /** O `dist` de uma web mínima em `<pasta com ponto no nome>/web`, com um arquivo escondido ao lado do `index.html`. */
+    function webEmPastaOculta(): string {
+      const oculta = mkdtempSync(join(tmpdir(), '.web-oculta-'));
+      pastas.push(oculta);
+      const pasta = join(oculta, 'web');
+      mkdirSync(join(pasta, 'assets'), { recursive: true });
+      writeFileSync(join(pasta, 'index.html'), INDEX);
+      writeFileSync(join(pasta, 'assets', 'app.js'), SCRIPT);
+      writeFileSync(join(pasta, '.env'), SEGREDO);
+      return pasta;
+    }
+
+    it('rota de tela devolve o index.html, como numa pasta sem ponto', async () => {
+      const { http } = await subir(webEmPastaOculta());
+      const res = await http.get('/fim-de-semana').expect(200);
+      expect(res.text).toBe(INDEX);
+      expect(res.headers['content-type']).toContain('text/html');
+    });
+
+    it('a raiz, os arquivos da web e a rota de tela com a pasta relativa também abrem', async () => {
+      const relativa = relative(process.cwd(), webEmPastaOculta());
+      const { http } = await subir(relativa);
+      expect((await http.get('/').expect(200)).text).toBe(INDEX);
+      expect((await http.get('/assets/app.js').expect(200)).text).toBe(SCRIPT);
+      expect((await http.get('/modelo').expect(200)).text).toBe(INDEX);
+    });
+
+    it('a API continua no prefixo /api, e a que não existe é 404 em JSON', async () => {
+      const { http } = await subir(webEmPastaOculta());
+      await http.get('/api/saude').expect(200);
+      const res = await http.get('/api/nada').expect(404);
+      expect(res.headers['content-type']).toContain('application/json');
+      expect(res.body).toMatchObject({ statusCode: 404 });
+      expect(Array.isArray(res.body.message)).toBe(true);
+    });
+
+    it('um arquivo escondido dentro da própria pasta da web não é servido', async () => {
+      const { http } = await subir(webEmPastaOculta());
+      const res = await http.get('/.env');
+      expect(res.text).not.toContain(SEGREDO);
+      expect(res.text).toBe(INDEX);
+    });
+  });
+
+  describe('o index.html que some depois da partida', () => {
+    it('a tela dá o 404 em JSON do serviço, não um corpo vazio, e a API segue funcionando', async () => {
+      const pasta = webCompleta();
+      const { http } = await subir(pasta);
+      await http.get('/fim-de-semana').expect(200);
+
+      rmSync(join(pasta, 'index.html'));
+      const res = await http.get('/fim-de-semana').expect(404);
+      expect(res.headers['content-type']).toContain('application/json');
+      expect(res.body).toMatchObject({ statusCode: 404 });
+      expect(Array.isArray(res.body.message)).toBe(true);
+      await http.get('/api/saude').expect(200);
+    });
+  });
+
   describe('sem a web', () => {
     it.each([
       ['ausente', undefined],
