@@ -1,11 +1,16 @@
-# S3/S6 — encerrar e reabrir o vMix com um preset, medir até a API responder,
+﻿# S3/S6 — encerrar e reabrir o vMix com um preset, medir até a API responder,
 # e conferir/religar a saída externa (SDI). Só na máquina de teste.
 param(
   [string]$Exe = "C:\Program Files (x86)\vMix\vMix64.exe",
   [Parameter(Mandatory = $true)][string]$Preset,
   [string]$Url = "http://127.0.0.1:8088/api/",
-  [string]$Log = ("s3-{0}-{1}.log" -f $env:USERNAME, (Get-Date -Format "yyyyMMdd-HHmmss"))
+  [string]$Log = ""
 )
+
+# Log na pasta do script: como serviço ou tarefa agendada, a pasta atual é C:\Windows\System32.
+if (-not $Log) {
+  $Log = Join-Path $PSScriptRoot ("s3-{0}-{1}.log" -f $env:USERNAME, (Get-Date -Format "yyyyMMdd-HHmmss"))
+}
 
 function Registrar([string]$m) {
   $linha = "{0} {1}" -f (Get-Date -Format o), $m

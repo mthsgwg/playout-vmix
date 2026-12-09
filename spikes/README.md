@@ -45,13 +45,26 @@ Anote, para cada passo, qual atributo mudou e quanto tempo depois do passo.
 node spikes/s2-precisao-corte.mjs --arquivo "C:\videos\teste-1min.mp4" --repeticoes 10
 ```
 
-Mede três coisas e mostra mínimo, média e máximo de cada uma:
+Antes de rodar, ponha **qualquer input no programa** (uma cor, por exemplo): o script volta para ele
+entre as medidas. Use um vídeo de pelo menos 1 min. Leva uns 30 s por repetição.
 
-- quanto o `AddInput` demora até o input aparecer e ficar pronto;
-- o atraso do `Cut` e do `Fade` disparados numa hora exata;
-- o atraso de um corte **sem pré-carga** (`AddInput` e corte ao mesmo tempo).
+O script faz o que o executor do playout faz e mede, contando da hora marcada:
+
+- **corte**: o arquivo já carregado (o playout carrega 2 min antes); na hora, `Play` e `Cut`.
+  `corteNoAr` é quando o input vira o programa; `corteAnda` é quando o vídeo começa a andar.
+- **fade**: o mesmo com `Play` e `Fade` de 1 s (`fadeNoAr`, `fadeAnda`).
+- **retomada**: o caso do serviço que reinicia no meio de um item. Na hora: `AddInput`, espera abrir,
+  `SetPosition` em 30 s, `Play` e `Cut` (`retomadaNoAr`, `retomadaAnda`). A linha "posição ao
+  entrar" mostra se o vídeo entrou mesmo em 30 s ou se o `SetPosition` foi ignorado.
+- `carga` e `abriu`: quanto o `AddInput` demora até o input aparecer e até o arquivo abrir.
+- `atrasoDoScript`: quanto o próprio script atrasou para mandar o comando (deve ficar perto de 0).
+
+Se algum input de teste sobrar no vMix por causa de erro, o script avisa no fim; apague à mão.
 
 ## S3 + S6 — reabrir o vMix e a saída SDI
+
+**Antes:** salve o preset de teste no vMix. O script mata o vMix sem salvar. Para o S6 a máquina
+precisa da saída externa (placa SDI) configurada no preset; se ela não tiver placa, me avise.
 
 ```
 powershell -ExecutionPolicy Bypass -File spikes\s3-reabrir.ps1 -Preset "C:\presets\teste.vmix"
@@ -59,17 +72,43 @@ powershell -ExecutionPolicy Bypass -File spikes\s3-reabrir.ps1 -Preset "C:\prese
 
 O script mata o vMix, reabre com o preset e mede quanto tempo a API leva para responder. Depois
 confere se a saída externa voltou e, se não voltou, chama `StartExternal` e mede de novo. Ele
-também registra em qual sessão do Windows o vMix abriu e se tem janela. Teste os três caminhos e
-anote qual abre o vMix **na área de trabalho**:
+também registra em qual sessão do Windows o vMix abriu e se tem janela. O log
+(`s3-<usuário>-<data>.log`) fica na pasta `spikes`. Teste os três caminhos e anote qual abre o
+vMix **na área de trabalho**:
 
 1. **Usuário logado:** rode o comando acima num PowerShell normal.
-2. **Serviço (sessão 0):** crie um serviço temporário com NSSM que rode o mesmo comando
-   (`nssm install PlayoutTesteS3 powershell.exe -ExecutionPolicy Bypass -File <caminho>\s3-reabrir.ps1 -Preset <preset>`),
-   inicie o serviço e veja o log. Em geral o vMix abre **sem janela** ou nem abre. Remova depois
-   com `nssm remove PlayoutTesteS3 confirm`.
-3. **Tarefa agendada interativa:** no Agendador de Tarefas, crie a tarefa `PlayoutReabrirVmix`
-   que roda o mesmo comando, com a opção "Executar somente quando o usuário estiver conectado".
-   Dispare de dentro do serviço do passo 2 com `schtasks /run /tn PlayoutReabrirVmix`.
+2. **Serviço (sessão 0):** com o [NSSM](https://nssm.cc), num PowerShell **como administrador**
+   (troque os caminhos pelos seus):
+
+   ```
+   nssm install PlayoutTesteS3 powershell.exe -ExecutionPolicy Bypass -File C:\playout-vmix\spikes\s3-reabrir.ps1 -Preset C:\presets\teste.vmix
+   nssm set PlayoutTesteS3 AppExit Default Exit
+   nssm start PlayoutTesteS3
+   ```
+
+   A linha do `AppExit` é obrigatória: sem ela o NSSM roda o script de novo quando ele termina,
+   e o vMix fica sendo morto e reaberto sem parar. O log deste caminho sai com o usuário
+   `SYSTEM` (`s3-SYSTEM-...log`). Em geral o vMix abre **sem janela** ou nem abre.
+3. **Tarefa agendada interativa:** no Agendador de Tarefas, crie a tarefa `PlayoutReabrirVmix`,
+   para o usuário do vMix, com a opção "Executar somente quando o usuário estiver conectado" e a
+   ação `powershell.exe` com os argumentos
+   `-ExecutionPolicy Bypass -File C:\playout-vmix\spikes\s3-reabrir.ps1 -Preset C:\presets\teste.vmix`.
+   Depois dispare a tarefa **a partir de um serviço**, que é como o playout vai fazer:
+
+   ```
+   nssm install PlayoutTesteS3Tarefa schtasks.exe /run /tn PlayoutReabrirVmix
+   nssm set PlayoutTesteS3Tarefa AppExit Default Exit
+   nssm start PlayoutTesteS3Tarefa
+   ```
+
+   O log deste caminho sai com o nome do usuário logado.
+
+No fim, remova os serviços de teste:
+
+```
+nssm remove PlayoutTesteS3 confirm
+nssm remove PlayoutTesteS3Tarefa confirm
+```
 
 **Login automático:** configure o login automático do usuário do vMix (`netplwiz` ou
 Autologon da Sysinternals) e o vMix para abrir com o preset ao entrar. Reinicie a máquina e
@@ -81,12 +120,34 @@ cronometre do botão de reiniciar até o vMix estar no ar com o preset.
 node spikes/s5-gravacao.mjs --segundos 10
 ```
 
-O script inicia a gravação, para e inicia de novo na hora e depois para, mostrando cada mudança
-de `<recording>`. Depois abra a pasta de gravação do vMix e confira quantos arquivos saíram, a
-duração de cada um (VLC ou `ffprobe`) e quanto se perdeu entre eles.
+O script grava em duas fases e mostra cada mudança de `<recording>`:
+
+1. inicia, para e inicia de novo na hora, e para;
+2. como o adaptador do playout, que só inicia quando o vMix diz que já parou: inicia, para,
+   espera o vMix dizer que parou (mostra quanto demorou), inicia de novo e para.
+
+Depois abra a pasta de gravação do vMix e confira quantos arquivos saíram, a
+duração de cada um (VLC ou `ffprobe`) e quanto se perdeu entre eles. Com o `ffprobe`:
+
+```
+ffprobe -v error -show_entries format=duration -of csv=p=0 "<arquivo>"
+```
+
+Para ver quanto se perdeu entre eles, rode no PowerShell, trocando a pasta pela de gravação do vMix:
+
+```
+Get-ChildItem "C:\Users\<usuário>\Documents\vMixStorage" | Sort-Object CreationTime | ForEach-Object { "{0}  criado {1:HH:mm:ss.fff}  última escrita {2:HH:mm:ss.fff}" -f $_.Name, $_.CreationTime, $_.LastWriteTime }
+```
+
+O trecho perdido é mais ou menos a hora de criação do segundo arquivo menos a última escrita do
+primeiro.
 
 ## Relatório
 
 Escreva os resultados em `docs/superpowers/reports/AAAA-MM-DD-spikes-vmix.md`, com as perguntas
 da Tarefa 5 do `docs/superpowers/plans/2026-11-25-plano-0-spikes-vmix.md`. Pode colar a saída do
-console e anexar os CSV e logs. Se preferir, me mande as saídas e eu escrevo o relatório.
+console e anexar os CSV e logs. Se preferir, me mande as saídas e eu escrevo o relatório:
+
+- S2: o console inteiro (as linhas `#1`… e o resumo);
+- S3/S6: os três logs `s3-*.log` e o tempo do reinício com login automático;
+- S5: o console, a saída do comando do `Get-ChildItem` e a duração de cada arquivo.
