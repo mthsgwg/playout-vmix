@@ -21,6 +21,7 @@ npm run servico -- --config playout.config.json
   [Segredos](ENSAIO.md#segredos-token-do-telegram-e-url-do-sinal-de-vida) no guia do ensaio.
 - Ele ouve na porta de `servico.porta` (todas as interfaces) e cria a pasta do banco se ela não existir. Se o banco
   não abre ou a configuração tem um campo errado, escreve `Erro: ...` e termina sem ter feito nada.
+- As telas abrem em `http://<máquina>:3200`, no navegador; veja [As telas](#as-telas).
 - **Não rode o ensaio (`npm run ensaio`) junto**: os dois mandam no mesmo vMix.
 - Para parar, aperte **Ctrl+C**. O que já está no vMix fica como está. Os avisos que ainda esperavam na fila do
   Telegram (o Telegram fora do ar, por exemplo) se perdem: a fila fica só na memória, e depois de reiniciar o serviço
@@ -37,11 +38,67 @@ O serviço acrescenta estes (todos opcionais):
 | `servico.banco` | `dados/playout.sqlite` | O arquivo do banco, relativo à pasta de onde o serviço roda. |
 | `midia.ffprobe` | `ffprobe` | O programa que lê a duração dos vídeos: o nome (se está no caminho do sistema) ou o caminho inteiro. |
 | `midia.ffmpeg` | `ffmpeg` | O programa que compara os snapshots das lives (imagem congelada na origem): o nome ou o caminho inteiro. |
-| `midia.pastas` | lista vazia | As pastas que as telas podem navegar para escolher vídeos, como `["D:\\Programas"]`; vazio: só digitando o caminho. |
+| `midia.pastas` | lista vazia | As pastas que o **Escolher…** das telas pode navegar (e onde pode ler a duração dos vídeos), com as subpastas delas, como `["D:\\Programas"]`; vazio: o Escolher… não mostra pasta nenhuma e o caminho só se digita. Os itens da grade aceitam qualquer caminho digitado: a lista só limita a navegação. |
 | `conferencia.semanal.diaSemana` | `5` | O dia da conferência semanal: 0 (domingo) a 6 (sábado). |
 | `conferencia.semanal.horario` | `18:00` | A hora dela, `HH:MM`, de Brasília. |
 | `conferencia.espacoMinimoGb` | `50` | Abaixo disso de espaço livre na pasta de gravações, a conferência avisa. |
 | `vmix.pastaGravacoes` | sem pasta | Onde o vMix grava. Sem ela, a conferência não olha o espaço em disco. |
+
+## As telas
+
+O próprio serviço serve as telas, na mesma porta da API: **No ar**, **Grade modelo**, **Fim de semana**, **Registro**,
+**Contingência** e **Configurações**. Abra `http://<máquina>:3200` num navegador (o endereço `/` leva ao **No ar**; cada
+tela também tem o seu: `/no-ar`, `/modelo`, `/fim-de-semana`, `/registro`, `/contingencia`, `/configuracoes`).
+
+> **Não há login.** Quem alcança a porta 3200 pode armar, desarmar e assumir o manual. Deixe o serviço **só na rede
+> interna**, nunca exposto à internet (nem com redirecionamento de porta no roteador).
+
+**Gerar as telas** (uma vez, e de novo a cada versão nova do código; use o Node 22.12 ou mais novo, veja
+[`web/README.md`](../web/README.md)):
+
+```
+cd web
+npm ci
+npm run build
+```
+
+O resultado fica em `web/dist`. O serviço procura as telas na pasta `web` **da pasta de onde ele roda**
+(`<pasta de onde roda>\web`, com o `index.html` dentro dela), ou na pasta que a variável de ambiente `WEB_DIST` indicar.
+Copie o **conteúdo** de `web/dist` para lá (o instalador do Plano 5 faz isso), de modo que `index.html` e a pasta
+`assets` fiquem direto dentro de `web`. Depois de trocar as telas por uma versão nova, recarregue a página no navegador
+(Ctrl+F5).
+
+`WEB_DIST`:
+
+- É um caminho absoluto (`WEB_DIST=C:\playout\web`) ou relativo, e o relativo vale **a partir da pasta de onde o
+  serviço roda** (de `api`, `WEB_DIST=../web/dist` é o `dist` que acabou de ser gerado).
+- Definida **e vazia** (`WEB_DIST=`), desliga as telas: o serviço sobe só com a API. Ela **não** volta para
+  `<pasta de onde roda>/web`.
+- Uma pasta **sem `index.html`** (por exemplo, o `npm run build` ainda não foi feito) não é servida, e o log avisa uma
+  vez na partida: `A pasta da web (...) não tem index.html: as telas não abrem; a API funciona`. Sem a pasta `web` e sem
+  `WEB_DIST`, o aviso é o mesmo, e a API funciona do mesmo jeito.
+- No Windows, antes de `npm run servico`: `set WEB_DIST=C:\playout\web` (janela de comando comum) ou
+  `$env:WEB_DIST = "C:\playout\web"` (PowerShell).
+
+As telas só falam com as [Rotas da API](#rotas-da-api). Um endereço que não é arquivo da web nem começa por `/api`
+devolve o `index.html` (a própria tela leva ao **No ar** se o endereço não é de nenhuma tela), mas um `/api/...` que não
+existe continua sendo o erro em JSON do serviço, `{ "statusCode": 404, "message": [...] }`.
+
+O que vale saber ao usar:
+
+- **A tela não manda no vMix.** Os únicos pedidos das telas que mexem no ar são **Assumir manual** e **Retomar**
+  (`POST /api/no-ar/assumir-manual` e `POST /api/no-ar/retomar`); fora de uma grade em andamento, o serviço só **lê** o
+  vMix.
+- **Duas pessoas editando.** As telas mandam de volta a `versao` da grade ou do modelo que leram (veja
+  [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)); quem salva depois de outra pessoa recebe "outra pessoa mudou
+  ...; recarregue a tela e refaça a mudança", e a tela relê o que está salvo.
+- **Escolher… (pasta ou arquivo).** Navega pelo disco **da máquina do vMix**, só dentro de `midia.pastas`, e mostra os
+  vídeos (`.mp4`, `.mov`, `.mxf`, `.m4v`, `.avi`, `.mkv`, `.ts`, `.mts`, `.m2ts`, `.mpg`, `.mpeg` e `.wmv`) com a data, o
+  tamanho e a duração; as durações que faltam são lidas pelo `ffprobe`, uma de cada vez, e guardadas na memória (um
+  reinício as esquece).
+  **Limitação conhecida:** atalhos (links simbólicos) para **pastas** não são seguidos nem listados, mas um atalho para
+  um **arquivo de vídeo** dentro de uma pasta liberada aparece na lista e pode ser lido; não aponte atalhos para fora das
+  pastas liberadas.
 
 ## ffprobe e ffmpeg
 
@@ -98,23 +155,74 @@ desarmar ou assumir o manual.
 | --- | --- |
 | `GET /api/saude` | O serviço está de pé, e a versão. |
 | `GET /api/configuracao` | A configuração, sem o token, o chat e o endereço do monitor (só diz se estão configurados). |
-| `GET /api/modelos` | Os 7 modelos de dia da semana. |
-| `GET /api/modelos/:dia` | O modelo de um dia da semana. |
-| `PUT /api/modelos/:dia` | Troca o modelo do dia (`itens` e `gravacoes`); sem itens, o dia fica sem modelo. |
+| `GET /api/modelos` | Os 7 modelos de dia da semana, cada um com a `versao`. |
+| `GET /api/modelos/:dia` | O modelo de um dia da semana, com a `versao` (`null`: o dia não tem modelo). |
+| `GET /api/modelos/:dia/plano` | O plano do modelo na próxima data com esse dia da semana (hoje, se hoje é ele): o horário previsto de cada item, as contingências, os conflitos e os problemas, com os vídeos que as pastas têm hoje. Dia sem modelo: 404. |
+| `PUT /api/modelos/:dia` | Troca o modelo do dia (`itens`, `gravacoes` e, opcional, `versao`); sem itens, o dia fica sem modelo. Com `versao` que já não é a do modelo: 409 (veja [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)). |
 | `GET /api/grades?de=&ate=` | As grades de `de` a `ate`, as duas inclusive, com `ate` até 31 dias depois de `de` (até 32 datas): data, se está armada, quantos itens, o primeiro horário. |
-| `GET /api/grades/:data` | A grade da data e a prévia do arquivo de cada item. |
+| `GET /api/grades/:data` | A grade da data, a prévia do arquivo de cada item e as exceções da data: `{ "grade", "previa", "excecoes" }`. A `grade` leva a `versao`. Na grade armada, `previa[].maisNovo` traz o episódio que a pasta escolheria agora, quando é outro que o congelado (veja [Episódio mais novo](#episódio-mais-novo-na-grade-armada)). |
+| `GET /api/grades/:data/plano` | O plano da grade da data: o horário previsto de cada item, as contingências, os conflitos e os problemas (vídeo que falta, input que não existe), antes de armar. A grade armada vem do que foi congelado; as outras, dos vídeos que as pastas têm agora. Sem grade: 404. |
 | `POST /api/grades/:data/gerar` | Copia o modelo do dia da semana para a data; com grade já gravada, só com `{ "substituir": true }`. |
-| `PUT /api/grades/:data` | Troca os itens: o rascunho inteiro, ou, na grade armada, só o que ainda não começou. A grade armada que já terminou não se edita mais (409). |
+| `PUT /api/grades/:data` | Troca os itens (`itens`, `gravacoes` e, opcional, `versao`): o rascunho inteiro, ou, na grade armada, só o que ainda não começou. A grade armada que já terminou não se edita mais (409). Com `versao` que já não é a da grade: 409 (veja [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)). |
 | `POST /api/grades/:data/armar` | Escolhe os arquivos, congela a grade e a arma; devolve também os conflitos do plano. |
 | `POST /api/grades/:data/desarmar` | Volta a grade a rascunho. A grade no ar (lá o caminho é "Assumir manual") ou que já começou não se desarma (409): o registro dela vem do que foi armado. |
 | `POST /api/grades/:data/itens/:id/reescolher` | Escolhe de novo o episódio das pastas de um item da grade armada (a que já terminou, não: 409). |
 | `DELETE /api/grades/:data` | Apaga a grade (não armada). |
-| `GET /api/no-ar` | O que está no ar agora: a data da grade, o trecho atual, o próximo item, o manual e o sinal das lives. |
+| `GET /api/no-ar` | O que está no ar agora, para a tela **No ar**: a fase do dia, a grade de hoje, o trecho atual, o próximo item, o manual, o sinal das lives, se o vMix grava e os GCs no ar (veja [O que `GET /api/no-ar` diz](#o-que-get-apino-ar-diz)). Lê só a memória do serviço. |
 | `POST /api/no-ar/assumir-manual` | O motor para de comandar o ar. |
 | `POST /api/no-ar/retomar` | Volta ao automático, refazendo o ar pelo relógio. |
-| `GET /api/vmix/inputs` | Os inputs do vMix (sem os `PO·`), para escolher o de uma live. |
+| `GET /api/vmix/inputs` | Os inputs do vMix (sem os `PO·`), para escolher o de uma live. vMix fora: 422. |
+| `GET /api/vmix/fixos` | Os três inputs fixos da configuração (`redeMinas`, `contingencia`, `telaSeguranca`): como a configuração os escreve (`ref`), o número e o título que o vMix tem para cada um e, se o input não serve, o `problema`. Só lê o vMix; vMix fora: 422. |
+| `GET /api/arquivos?pasta=` | O que o **Escolher…** mostra. Sem `pasta`, as pastas liberadas (`midia.pastas`). Com `pasta`, as subpastas (cada uma com o caminho inteiro) e os vídeos dela, o mais novo primeiro: caminho, nome, data, tamanho, `duracaoMs` (só a que já foi lida, senão `null`) e `maisNovo` (o que um item de pasta tocaria hoje); e `acima`, a pasta de cima (`null` numa raiz). Só dentro de `midia.pastas`: fora, 403; pasta que não existe, 404. |
+| `GET /api/arquivos/duracao?caminho=` | A duração (`duracaoMs`) de um vídeo das pastas liberadas, lida pelo `ffprobe` (um por vez) e guardada na memória. Fora das pastas: 403; arquivo que não existe: 404; o que não é vídeo: 400; o `ffprobe` não leu: 422. |
+| `GET /api/arquivos/origem?tipo=&caminho=&data=` | O que uma origem tocaria na `data` (padrão hoje): `tipo` é `pasta` (o episódio mais novo dela) ou `arquivo`. Devolve `arquivo`, `duracaoMs`, `antigo` (mais de 7 dias) e `erro`: o que falha no disco ou no `ffprobe` vem em `erro`, não é erro da rota. Aceita qualquer caminho, como a prévia da grade. |
+| `GET /api/registro` | As datas que têm registro (as grades armadas até hoje), da mais nova para a mais velha, no máximo 60. |
 | `GET /api/registro/:data` | O registro do que foi ao ar na data, por item e GC, e os eventos; só da grade armada (senão, 404). |
 | `GET /api/registro/:data/csv` | O mesmo registro, para baixar em CSV. |
 | `POST /api/conferencia` | Confere a grade de uma data (`{ "data": "2026-12-12" }`), armada ou não, e mostra o resultado, sem mandar aviso. |
 | `GET /api/servicos` | O vMix, o NTV-GC e o Telegram respondem? |
 | `GET /api/gcs` | Os GCs padrão do NTV-GC, para escolher o de um item. |
+
+### Edição ao mesmo tempo (`versao`)
+
+A grade de uma data e o modelo de um dia da semana carregam a `versao`: um número que muda a cada gravação (o `GET`
+devolve a atual, e o `PUT` devolve a nova). A tela manda de volta a que leu, no corpo do `PUT`:
+
+```
+PUT /api/grades/2026-12-12
+{ "itens": [ ... ], "gravacoes": [ ... ], "versao": 1765300000000 }
+```
+
+- Se a `versao` ainda é a da grade (ou do modelo), a mudança é gravada.
+- Se outra pessoa gravou no meio, a resposta é **409** com `outra pessoa mudou a grade de sábado 12/12; recarregue a
+  tela e refaça a mudança` (no modelo, `outra pessoa mudou o modelo de sábado; ...`), e **nada é gravado**: a mudança de
+  quem gravou primeiro nunca é desfeita em silêncio.
+- **Sem `versao`, o `PUT` não confere nada** (é o caso do `curl` e dos testes): grava por cima do que houver (as demais
+  regras, como a da grade armada, seguem valendo).
+- No modelo, a `versao` de um dia sem modelo é `null`; mande `"versao": null` para dizer "o dia não tinha modelo
+  quando li". Na grade, `null` é erro (400): a grade que se edita sempre tem versão.
+
+### Episódio mais novo na grade armada
+
+Os itens de **pasta** da grade armada tocam o episódio escolhido ao armar (o congelado), mesmo que um episódio mais novo
+chegue à pasta depois. No `GET /api/grades/:data`, `previa[].maisNovo` (e, nas lives, `previa[].reserva.maisNovo`) traz
+o episódio que a pasta escolheria **agora**, quando ele é outro que o congelado (outro caminho, outra data de
+modificação ou outro tamanho); fica `null` se é o mesmo, se a pasta não pôde ser lida e em toda grade que não está
+armada. Para trocar, use `POST /api/grades/:data/itens/:id/reescolher` (na tela, **Trocar para este**).
+
+### O que `GET /api/no-ar` diz
+
+É a rota que a tela **No ar** consulta a cada 0,5 s, por isso ela lê **só a memória** do serviço: nada de banco, disco,
+`ffprobe` nem rede. Campos:
+
+| Campo | O que é |
+| --- | --- |
+| `agora` | O relógio do serviço, em milissegundos desde a época (as telas mostram tudo em horário de Brasília). |
+| `fase` | `semGrade` (nem motor, nem grade armada hoje), `antes` (a grade de hoje ainda não está no preparo), `preparo` (do preparo, 10 min antes do primeiro item, até ele), `noAr`, ou `encerrada`. |
+| `data`, `inicioDaGrade`, `fimDaGrade` | A data da grade de hoje e o início e o fim dela; `null` em `semGrade`. |
+| `lista` | A grade de hoje: cada item (com o `desfecho` e o texto do `conflito` do plano) e a contingência entre itens, em ordem. Com a grade em andamento, é o que o motor fez de fato; sem ela, o plano previsto. |
+| `atual`, `proximo`, `noAr` | O trecho de agora (item, fonte, início e fim), o próximo item e o texto do aviso (`Missa no ar`, `contingência no ar até 11h05 ...`). |
+| `manual`, `manualDesde` | Se o operador assumiu o manual e desde quando (nesta execução do serviço); `null` fora do manual, e também no manual que veio de antes de um reinício. |
+| `sinais` | Para cada input SRT da grade em andamento, o último sinal observado (`true`, `false`, ou `null` se ainda não foi observado); vazio sem grade em andamento. |
+| `gravando` | Se o vMix está gravando, pela última leitura que o serviço fez dele (só com a grade em andamento). Ela vale **15 s**; passado isso, ou sem grade em andamento, é `null`: não se sabe. A rota não pergunta nada ao vMix. |
+| `gcsNoAr` | Os GCs que o motor conta como no ar e até quando (`ate`, ou `null` se estão saindo). |

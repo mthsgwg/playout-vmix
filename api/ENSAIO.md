@@ -8,6 +8,11 @@ grade escrita à mão, e confere se tudo acontece nos horários certos. No fim, 
 > O ensaio **corta** o programa do vMix, **grava**, **dá Play** e **adiciona e remove inputs** cujo título começa
 > com `PO·`. Se a máquina estiver transmitindo, o público vai ver tudo isso.
 
+Este guia tem duas partes: o **ensaio** em si (`npm run ensaio`, uma grade escrita à mão contra o vMix, nas seções de 1 a
+5 e em [O que conferir e anotar](#o-que-conferir-e-anotar)) e, no fim, o [Roteiro das telas](#roteiro-das-telas), para
+conferir as telas do serviço (`npm run servico`) no navegador. As duas partes não rodam ao mesmo tempo: mandam no mesmo
+vMix.
+
 ## O que o ensaio faz
 
 - Lê a **grade** (um arquivo `grade.json` com os programas do dia) e a **configuração** (`playout.config.json`, com os
@@ -84,7 +89,7 @@ Copie `exemplos/playout.config.json` para uma pasta **fora do repositório** (po
 | `vmix.inputs.redeMinas` / `contingencia` / `telaSeguranca` | Os três inputs fixos. Escreva o **número** do input (o que aparece no vMix), o **título** ou a **key**. Os três são obrigatórios e precisam ser inputs diferentes. |
 | `vmix.pastaSnapshots` | A pasta dos snapshots (item 4 acima). Sem ela, usa a pasta `snapshots` ao lado de onde o ensaio roda. |
 | `midia.ffmpeg` | O `ffmpeg`, que compara os snapshots para ver a imagem congelada na origem. Padrão `ffmpeg` (no caminho do sistema); senão, o caminho inteiro, como `"C:\\ffmpeg\\bin\\ffmpeg.exe"`. |
-| `midia.pastas` | As pastas que as telas podem navegar para escolher vídeos, como `["D:\\Programas"]`. Padrão: lista vazia (só digitando o caminho). |
+| `midia.pastas` | As pastas que o **Escolher…** das telas pode navegar para escolher vídeos, como `["D:\\Programas"]` (o `npm run ensaio` não usa). Padrão: lista vazia (o caminho só se digita). |
 | `ntvGc.url` | Endereço do NTV-GC. Padrão `http://localhost:3100/api`. |
 | `telegram` | `null` (avisos só no log) ou `{ "token": "...", "chatId": "..." }`. |
 | `sinalDeVida` | `null` ou `{ "url": "..." }` (veja abaixo). |
@@ -401,3 +406,121 @@ interessa. Mande as anotações junto com o texto do log.
 
 Anote também **qualquer outra coisa estranha**: um input que sumiu ou foi renomeado sem você pedir, uma tela preta,
 um erro no log, um atraso grande.
+
+## Roteiro das telas
+
+Este roteiro confere as telas do serviço (a web de [SERVICO.md](SERVICO.md#as-telas)) numa **máquina de teste** com o vMix
+de verdade. Em cada passo, o que **fazer** e o que **deve aparecer**; anote, como no resto do guia, o que viu e o que
+não aconteceu como descrito. O aviso do começo vale aqui também: a partir de 10 minutos antes do primeiro item de uma
+grade armada, o serviço **corta, grava, dá Play e mexe nos inputs `PO·`** do vMix.
+
+**Antes de começar**
+
+- O serviço instalado e rodando (`npm run servico -- --config ...`, veja [SERVICO.md](SERVICO.md#como-rodar)), com as
+  telas geradas e no lugar ([As telas](SERVICO.md#as-telas)). **Não rode `npm run ensaio` junto.**
+- Na configuração do serviço: `midia.pastas` com a pasta de vídeos do ensaio (por exemplo `["D:\\Programas"]`),
+  `vmix.pastaGravacoes` e um `servico.banco` **só do ensaio**. O `ffprobe` e o `ffmpeg` precisam estar instalados.
+- Uma pasta de programa com **dois vídeos** (por exemplo `ep1.mp4`, o mais velho, e `ep2.mp4`, o mais novo, com
+  contador de tempo na imagem), um arquivo fixo (`b.mp4`), um vídeo de reserva (`r.mp4`) e um envio SRT para a live,
+  como na [grade do ensaio](#4-escrever-a-grade).
+- Dois navegadores (por exemplo o Chrome e uma janela anônima, ou o Edge), de preferência **noutra máquina da rede**,
+  em `http://<máquina>:3200`.
+- Os passos de 1 a 9 usam o **sábado**; os de 10 a 15 usam a grade de **hoje** (se o ensaio é num sábado, é a mesma
+  grade, com o primeiro item daqui a uns 15 minutos; senão, monte também o modelo do dia de hoje, igual ao do sábado,
+  com o primeiro item daqui a uns 15 minutos, e gere e arme a data de hoje).
+
+**Roteiro**
+
+1. **Abrir.** Abra `http://<máquina>:3200`. *Deve aparecer:* o cabeçalho azul "NTV Playout" com as seis abas (No ar,
+   Grade modelo, Fim de semana, Registro, Contingência, Configurações), a aba **No ar** aberta, o relógio e a data do
+   serviço e, à direita, `vMix ok` e `NTV-GC ok` (e `Telegram ok`, se configurado) com bolinha verde. Sem grade em
+   andamento, as próximas datas com modelo ou grade, cada uma com o selo "não gerada", "gerada, não armada" ou
+   "armada" e o link **Abrir**.
+2. **Montar o modelo de sábado: o gravado de pasta.** Aba **Grade modelo**, botão do sábado, **+ Item**: nome
+   "Programa A", tipo **Vídeo gravado**, início **Horário fixo** (o do exemplo, 14:00), **Pasta do programa (o mais
+   recente)** e **Escolher…**. *Deve aparecer:* o diálogo "Escolher a pasta do programa" com as pastas liberadas
+   (`midia.pastas`). Entre pela pasta do programa: aparecem as subpastas e os vídeos, o mais novo primeiro, com o selo
+   "o playout escolhe este", a data, o tamanho e a duração (que aparece como "…" e vai sendo preenchida, um vídeo de
+   cada vez, por exemplo "10 min"). Entrar numa subpasta e voltar por "↑ .." funciona; uma pasta fora da lista não
+   abre. **Usar esta pasta**. Marque **Gravar este item** e inclua um GC (**+ GC**) aos 5 s, por 8 s. *Deve aparecer:*
+   embaixo do campo, "Hoje entraria: ep2.mp4 · duração · data"; ao **Salvar**, o aviso "Modelo de sábado salvo" e o
+   item na lista, com `● gravar`, o GC e "hoje seria ep2.mp4".
+3. **Um em seguida e uma live.** **+ Item**: "Programa B", vídeo gravado, início **Em seguida**, **Arquivo fixo** com
+   **Escolher…** (aqui o clique no vídeo escolhe) e transição fade de 3 s. **+ Item**: "Live", tipo Live SRT, o input
+   SRT (o mesmo do vMix), início fixo uns 5 minutos depois do fim previsto do B, horário limite 30 minutos depois, e
+   um programa reserva (um arquivo). *Deve aparecer:* o B com "EM SEGUIDA" e `≈ HH:MM` (o horário que o plano prevê),
+   com a duração real do vídeo; entre o B e a live, uma linha cinza "contingência · 5 min" (a duração da folga); a
+   live com "Input ... · limite ..." e "Reserva: arquivo r.mp4". Os botões ↑ e ↓ trocam a ordem, e os horários "em
+   seguida" se recalculam. (Opcional: aponte um item gravado para uma pasta vazia ou um arquivo que não existe; ele
+   ganha o selo vermelho "✕ ...: será pulado". Conserte antes de seguir.)
+4. **Gerar o sábado.** Aba **Fim de semana**, a data do próximo sábado na lista "Próximas datas" (com o selo "não
+   gerada"). *Deve aparecer:* "Esta data ainda não tem grade" e **Gerar do modelo de sábado**. Ao gerar: o aviso
+   "Grade de 12/12 gerada do modelo" (a data é a escolhida), o selo âmbar "não armada: o playout não vai agir neste
+   dia" e os mesmos itens, agora com o horário inteiro de cada um (`14:00–14:10`).
+5. **Mudar um item só nesta data.** **Editar** no Programa B e mude o nome (ou a transição); **Salvar**. *Deve
+   aparecer:* "Grade salva" e, no B, o selo laranja **alterado só nesta data**; **+ Incluir item nesta data** dá o
+   selo "incluído só nesta data", e **✕** num item do modelo, a linha "Tirados só nesta data: ...". Volte à aba
+   **Grade modelo**: o modelo do sábado continua como estava.
+6. **Conferir.** **Conferir**. *Deve aparecer:* o cartão "Conferência: OK" (ou "N problema(s)" com cada um em vermelho
+   e as observações em âmbar), com a hora em que rodou. (Numa grade que ainda não está armada, a conferência aponta
+   que ela não está armada e confere o resto do mesmo jeito.)
+7. **Armar.** **Armar**. *Deve aparecer:* o aviso "Grade armada: os vídeos foram fixados" (ou, com conflitos, a caixa
+   âmbar "Grade armada, com avisos" e a lista), o selo verde "armada em ...", e nos gravados o selo azul **congelado**
+   junto do arquivo escolhido. No lugar de **Armar**, aparece **Desarmar**.
+8. **Dois navegadores, o mesmo sábado.** Abra a aba **Fim de semana** nos dois, na mesma data. **No primeiro**, edite
+   um item (por exemplo o nome da live) e salve. **No segundo, sem recarregar nem trocar de data**, edite **outro**
+   item e salve. *Deve aparecer:* no primeiro, "Grade armada alterada: o plano foi recalculado"; no segundo, um aviso
+   vermelho (dentro do diálogo, se a mudança foi feita por ele) com **"outra pessoa mudou a grade de sábado 12/12;
+   recarregue a tela e refaça a mudança"**; a tela relê a grade e passa a mostrar a do primeiro, e a mudança do
+   segundo **não** foi gravada. Refaça-a no segundo: agora salva. Repita no **modelo** (aba Grade modelo, dois
+   navegadores): o segundo recebe "outra pessoa mudou o modelo de sábado ...".
+9. **Episódio mais novo.** Com o sábado armado, copie para a pasta do Programa A um vídeo **novo** (`ep3.mp4`, com a
+   data de modificação de agora: um arquivo que acabou de ser gravado ou exportado; uma cópia comum pode manter a data
+   antiga do original e então ele não conta como mais novo). Recarregue a página (F5) e abra a data. *Deve aparecer:*
+   no Programa A, o quadro azul "Chegou episódio mais novo: ep3.mp4 (...)" com **Trocar para este**, enquanto o selo
+   "congelado" continua no `ep2.mp4`. Ao clicar: o aviso "Programa A: trocado para ep3.mp4", o "congelado" passa a
+   `ep3.mp4` e o quadro some. (Um item que já foi ao ar mostra "já foi ao ar" e não tem esse botão.)
+10. **No ar, antes do preparo.** Com a grade de **hoje** armada e o primeiro item daqui a mais de 10 minutos, aba **No
+    ar**. *Deve aparecer:* o cartão **NO AR** com "Rede Minas" e "a grade começa às HH:MM", e a "Grade de hoje" (os
+    itens com o horário previsto e as linhas de contingência entre eles). Ainda não há "Assumir manual": a grade não
+    está em andamento.
+11. **Preparo e no ar.** Deixe o relógio andar. *Deve aparecer:* 10 minutos antes do primeiro item, o cartão diz
+    "preparando: primeiro item às HH:MM" e aparecem os cartões "Próximo", "Sinais das lives" e "Operação" (com
+    **Assumir manual**); os arquivos entram no vMix (`PO·...`) uns 2 minutos antes da hora. Na aba **Fim de semana**,
+    o **Desarmar** da data de hoje já está desligado ("A grade já começou ou começa em menos de 10 min: use Assumir
+    manual"). No horário, o cartão passa a mostrar o nome do Programa A, o texto do serviço ("Programa A no ar"),
+    "restam" com o tempo que falta contando e a barra de progresso andando; o "Próximo" mostra o B com "em" e o tempo
+    que falta; a linha do A na "Grade de hoje" fica em negrito com o selo "no ar", e a do que já acabou, esmaecida. Em
+    **"Sinais das lives"**, o input da live aparece com "sinal desconhecido", "com sinal" ou "sem sinal".
+12. **REC e GC.** *Deve aparecer:* **● REC** em vermelho no cartão enquanto o vMix grava (o A tem `gravar`; some
+    quando a gravação para, até uns 15 s depois); aos 5 s do A, o selo azul **GC "nome" até HH:MM:SS**, que some
+    quando o GC sai (confira no vMix e no NTV-GC, como no item 9 de [O que conferir e
+    anotar](#o-que-conferir-e-anotar)). Na live sem sinal, o cartão mostra "Contingência (Live sem sinal)" e, depois
+    dos 5 min, "Reserva de Live".
+13. **Assumir manual e retomar.** Com o A no ar, **Assumir manual**. *Deve aparecer:* a pergunta "Assumir manual?" ("A
+    automação para agora e o vMix fica exatamente como está..."); ao confirmar, o aviso "Operação manual: a automação
+    parou", a faixa laranja "Automação parada — operação manual desde HH:MM:SS. O playout não mexe no vMix até você
+    retomar." com **Retomar**, e o cartão **NO AR** esmaecido, com "Pelo relógio, agora seria:". Corte à mão no vMix e
+    deixe passar o horário do B: **nenhum corte, GC ou gravação acontece sozinho**. Abra a tela noutro navegador: a
+    faixa laranja também aparece. Depois, **Retomar** (pergunta "Retomar a automação?"): o aviso "Automação retomada",
+    a faixa some e o vMix vai para o que o plano diz que deveria estar no ar agora, com o vídeo na posição do relógio
+    (como no item 3 de [O que conferir e anotar](#o-que-conferir-e-anotar)).
+14. **Serviço fora do ar.** Com a tela **No ar** aberta, pare o serviço (Ctrl+C na janela dele). *Deve aparecer:* em
+    alguns segundos, a faixa vermelha **"O serviço do playout não responde desde HH:MM:SS (o que aparece abaixo pode
+    estar velho)"**, com o resto da tela esmaecido. O que já está no vMix fica como está. Suba o serviço de novo: a
+    faixa some sozinha, sem recarregar a página, e (no meio da grade) o serviço refaz o ar pelo relógio.
+15. **Registro e CSV.** Depois que o A terminou (ou no dia seguinte), aba **Registro**. *Deve aparecer:* a lista de
+    datas (só as de grade armada, da mais nova para a mais velha), a data de hoje escolhida, e três tabelas: "O que
+    foi ao ar" (previsto, real e resultado de cada item), "GCs" (previsto, real e resultado) e "Eventos e avisos" (o
+    que o serviço fez, a edição de grade, a conferência). **Baixar CSV** baixa `registro-AAAA-MM-DD.csv`; abra-o numa
+    planilha: as colunas "tipo, nome, previsto início, previsto fim, real início, real fim, no ar desde, resultado",
+    com uma linha por item (`item`) e uma por GC (`gc`).
+16. **Contingência e Configurações.** Aba **Contingência**: o texto de como ela funciona e a tabela "Inputs fixos no
+    vMix agora" com Contingência, Tela de segurança e Rede Minas, cada um com o que a configuração diz e o número e o
+    título que o vMix tem ("nº 3 · CONTINGENCIA") com bolinha verde; renomeie um deles no vMix e recarregue: o
+    problema aparece em vermelho no lugar. Aba **Configurações**: as seções vMix, NTV-GC, Avisos, Vídeos, Conferência,
+    Tempos e Serviço, **sem o token do Telegram nem o endereço do monitor** (só "configurado" ou não). Em "Vídeos"
+    está a lista `midia.pastas`.
+
+Anote também qualquer texto que ficou sem sentido para quem opera, botão que não respondeu, tela que ficou travada em
+"Lendo..." e erro em vermelho que não fazia sentido.
