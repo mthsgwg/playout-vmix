@@ -1,0 +1,476 @@
+import { screen, waitFor, waitForElementToBeRemoved, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { Toaster } from 'sonner';
+import { describe, expect, it } from 'vitest';
+import type { EstadoDosServicos, GcPadrao, ItemModelo, ModeloDoDia, ResumoDaGrade, SituacaoNoAr } from '@/api/tipos';
+import { instante } from '@/lib/tempo';
+import { RotasDoApp } from '@/rotas';
+import { falhaDaApi, falhaDeRede, instalarApiFalsa, type RotaFalsa } from '@/testes/api-falsa';
+import { renderizar } from '@/testes/renderizar';
+import { TelaNoAr } from './TelaNoAr';
+
+const HOJE = '2026-12-12'; // sábado
+const t = (horario: string, data = HOJE): number => instante(data, horario);
+
+const SERVICOS: EstadoDosServicos = {
+  vmix: { ok: true, motivo: null },
+  ntvGc: { ok: true, motivo: null },
+  telegram: { ok: true, motivo: null },
+};
+const GCS: GcPadrao[] = [{ id: 'gc1', nome: 'Programa C', ativo: true }];
+
+const PULADO = '"Extra" não cabe antes do próximo fixo e vai ser pulado';
+
+const LISTA: SituacaoNoAr['lista'] = [
+  { tipo: 'item', itemId: 'abertura', nome: 'Abertura', inicio: t('09:30'), fim: t('10:00'), desfecho: 'ok', conflito: null },
+  { tipo: 'item', itemId: 'missa', nome: 'Missa', inicio: t('10:00'), fim: t('10:30'), desfecho: 'ok', conflito: null },
+  { tipo: 'contingencia', itemId: null, nome: null, inicio: t('10:30'), fim: t('10:40'), desfecho: null, conflito: null },
+  { tipo: 'item', itemId: 'programa', nome: 'Programa', inicio: t('10:40'), fim: t('11:40'), desfecho: 'ok', conflito: null },
+  { tipo: 'item', itemId: 'extra', nome: 'Extra', inicio: t('11:40'), fim: t('11:40'), desfecho: 'pulado', conflito: PULADO },
+  { tipo: 'item', itemId: 'fim', nome: 'Encerramento', inicio: t('11:40'), fim: t('12:00'), desfecho: 'ok', conflito: null },
+];
+
+/** A grade em andamento, com motor: 10:10, Missa no ar (10:00–10:30), gravando, um GC no ar até 10:10:30. */
+function noAr(extra: Partial<SituacaoNoAr> = {}): SituacaoNoAr {
+  return {
+    agora: t('10:10'),
+    fase: 'noAr',
+    data: HOJE,
+    inicioDaGrade: t('09:30'),
+    fimDaGrade: t('12:00'),
+    manual: false,
+    manualDesde: null,
+    noAr: 'Missa no ar',
+    atual: { itemId: 'missa', nome: 'Missa', fonte: 'gravado', inicio: t('10:00'), fim: t('10:30') },
+    proximo: { itemId: 'programa', nome: 'Programa', inicio: t('10:40') },
+    lista: LISTA,
+    sinais: [],
+    gravando: true,
+    gcsNoAr: [{ gcPadraoId: 'gc1', ate: t('10:10:30') }],
+    ...extra,
+  };
+}
+
+/** A grade armada de hoje sem motor (antes, preparo ou encerrada): nada está no ar por ela. */
+function semMotor(extra: Partial<SituacaoNoAr>): SituacaoNoAr {
+  return noAr({
+    manual: false,
+    manualDesde: null,
+    noAr: null,
+    atual: null,
+    proximo: null,
+    sinais: [],
+    gravando: null,
+    gcsNoAr: [],
+    ...extra,
+  });
+}
+
+function abrir(rotas: Record<string, RotaFalsa>) {
+  const falsa = instalarApiFalsa({ 'GET /servicos': () => SERVICOS, 'GET /gcs': () => GCS, ...rotas });
+  const user = userEvent.setup();
+  renderizar(
+    <>
+      <TelaNoAr />
+      <Toaster />
+    </>,
+    { rota: '/no-ar' },
+  );
+  return { falsa, user };
+}
+
+const cartaoNoAr = () => screen.findByRole('region', { name: 'No ar' });
+
+/** A linha da "Grade de hoje" que tem o texto. */
+const linhaCom = (lista: HTMLElement, texto: string): HTMLElement => within(lista).getByText(texto).closest('li')!;
+
+describe('Tela No ar — grade em andamento', () => {
+  it('no ar: item, restante, REC e GC', async () => {
+    abrir({ 'GET /no-ar': () => noAr() });
+    const cartao = await cartaoNoAr();
+    expect(within(cartao).getByText('Missa')).toBeInTheDocument();
+    expect(within(cartao).getByText('20:00')).toBeInTheDocument();
+    expect(within(cartao).getByText('● REC')).toBeInTheDocument();
+    expect(await within(cartao).findByText(/GC "Programa C" até 10:10:30/)).toBeInTheDocument();
+    expect(within(cartao).getByText('Missa no ar · 10:00 → 10:30')).toBeInTheDocument();
+    expect(within(cartao).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '33');
+    // O relógio e a data são os do serviço, não os do navegador.
+    expect(screen.getByText('10:10:00')).toBeInTheDocument();
+    expect(screen.getByText('Sábado, 12/12/2026')).toBeInTheDocument();
+  });
+
+  it('GC sem "até" (saindo ou preso): só "no ar", nunca erro; GC que o NTV-GC não tem aparece pelo id', async () => {
+    abrir({
+      'GET /no-ar': () =>
+        noAr({ gcsNoAr: [{ gcPadraoId: 'gc1', ate: null }, { gcPadraoId: 'gc-sumido', ate: t('10:11') }] }),
+    });
+    expect(await screen.findByText('GC "Programa C" no ar')).toBeInTheDocument();
+    expect(screen.getByText('GC "gc-sumido" até 10:11:00')).toBeInTheDocument();
+    expect(screen.queryByText(/preso|erro/i)).toBeNull();
+  });
+
+  it('REC só quando o vMix está gravando', async () => {
+    for (const gravando of [false, null]) {
+      instalarApiFalsa({ 'GET /servicos': () => SERVICOS, 'GET /gcs': () => GCS, 'GET /no-ar': () => noAr({ gravando }) });
+      const { unmount } = renderizar(<TelaNoAr />);
+      await cartaoNoAr();
+      expect(screen.queryByText('● REC')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('próximo com o quanto falta; sinais das lives', async () => {
+    abrir({
+      'GET /no-ar': () =>
+        noAr({
+          sinais: [
+            { input: 'SRT1', presente: true },
+            { input: 'SRT2', presente: false },
+            { input: 'SRT3', presente: null },
+          ],
+        }),
+    });
+    expect(await screen.findByText('10:40 · em 30:00')).toBeInTheDocument();
+    expect(screen.getByText('SRT1 com sinal')).toBeInTheDocument();
+    expect(screen.getByText('SRT2 sem sinal')).toBeInTheDocument();
+    expect(screen.getByText('SRT3 sinal desconhecido')).toBeInTheDocument();
+  });
+
+  it('sem próximo: Rede Minas depois do último item; sem lives: nenhuma', async () => {
+    abrir({ 'GET /no-ar': () => noAr({ proximo: null, sinais: [] }) });
+    expect(await screen.findByText('Rede Minas depois do último item')).toBeInTheDocument();
+    expect(screen.getByText('Nenhuma live hoje.')).toBeInTheDocument();
+  });
+
+  it('a contingência da live sem sinal e a reserva dizem o que está no ar', async () => {
+    abrir({
+      'GET /no-ar': () =>
+        noAr({
+          noAr: 'contingência no ar até 10h15 (reserva de Culto)',
+          atual: { itemId: 'culto', nome: 'Culto', fonte: 'contingencia', inicio: t('10:00'), fim: t('10:15') },
+          gcsNoAr: [],
+        }),
+    });
+    const cartao = await cartaoNoAr();
+    expect(within(cartao).getByText('Contingência (Culto sem sinal)')).toBeInTheDocument();
+    expect(within(cartao).getByText('contingência no ar até 10h15 (reserva de Culto) · 10:00 → 10:15')).toBeInTheDocument();
+    expect(within(cartao).getByText('05:00')).toBeInTheDocument();
+  });
+
+  it('estado dos serviços: verde ou vermelho com o motivo; Telegram não configurado não aparece', async () => {
+    abrir({
+      'GET /no-ar': () => noAr(),
+      'GET /servicos': () => ({
+        vmix: { ok: true, motivo: null },
+        ntvGc: { ok: false, motivo: 'não respondeu (tempo esgotado)' },
+        telegram: null,
+      }),
+    });
+    const vmix = await screen.findByText('vMix ok');
+    expect(vmix).not.toHaveAttribute('title');
+    expect(vmix.querySelector('.bg-green-500')).not.toBeNull();
+    const ntvGc = screen.getByText('NTV-GC sem resposta');
+    expect(ntvGc).toHaveAttribute('title', 'não respondeu (tempo esgotado)');
+    expect(ntvGc.querySelector('.bg-red-500')).not.toBeNull();
+    expect(screen.queryByText(/Telegram/)).toBeNull();
+  });
+
+  it('Telegram configurado aparece', async () => {
+    abrir({ 'GET /no-ar': () => noAr() });
+    expect(await screen.findByText('Telegram ok')).toBeInTheDocument();
+  });
+
+  it('grade de hoje: a linha no ar destacada, as que acabaram esmaecidas, pulado, conflito e contingência com a duração', async () => {
+    abrir({ 'GET /no-ar': () => noAr() });
+    const lista = await screen.findByRole('list', { name: 'Grade de hoje' });
+    expect(screen.getByText('Grade de hoje (sábado)')).toBeInTheDocument();
+
+    const missa = linhaCom(lista, 'Missa');
+    expect(missa).toHaveClass('font-semibold');
+    expect(within(missa).getByText('no ar')).toBeInTheDocument();
+    expect(within(missa).getByText('10:00–10:30')).toBeInTheDocument();
+
+    expect(linhaCom(lista, 'Abertura')).toHaveClass('text-muted-foreground');
+    expect(linhaCom(lista, 'Programa')).not.toHaveClass('text-muted-foreground');
+    expect(within(linhaCom(lista, 'Programa')).queryByText('no ar')).toBeNull();
+
+    const contingencia = linhaCom(lista, 'contingência · 10 min');
+    expect(within(contingencia).getByText('10:30–10:40')).toBeInTheDocument();
+
+    const extra = linhaCom(lista, 'Extra');
+    expect(within(extra).getByText('✕ será pulado')).toBeInTheDocument();
+    expect(within(extra).getByText(`⚠ ${PULADO}`)).toHaveClass('bg-amber-100');
+  });
+
+  it('assumir manual pede confirmação e chama a API com JSON; a resposta troca a tela na hora', async () => {
+    let leituras = 0;
+    const { falsa, user } = abrir({
+      // Depois da primeira leitura o GET fica sem resposta: só a resposta do POST pode mudar a tela.
+      'GET /no-ar': () => (leituras++ === 0 ? noAr() : new Promise(() => {})),
+      'POST /no-ar/assumir-manual': () => noAr({ agora: t('10:10:05'), manual: true, manualDesde: t('10:10:05') }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Assumir manual' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Assumir manual?' });
+    await user.click(within(dialogo).getByRole('button', { name: 'Assumir manual' }));
+
+    expect(await screen.findByText('Automação parada — operação manual desde 10:10:05')).toBeInTheDocument();
+    expect(await screen.findByText('Operação manual: a automação parou')).toBeInTheDocument();
+    const chamada = falsa.chamadas.find((c) => c.metodo === 'POST' && c.url === '/no-ar/assumir-manual');
+    expect(chamada?.headers['Content-Type']).toContain('application/json');
+    expect(chamada?.corpo).toEqual({});
+  });
+
+  it('uma leitura que saiu antes do comando e chega depois não desfaz o manual', async () => {
+    const pendentes: Array<(s: SituacaoNoAr) => void> = [];
+    let leituras = 0;
+    const { user } = abrir({
+      'GET /no-ar': () => (leituras++ === 0 ? noAr() : new Promise((responder) => pendentes.push(responder))),
+      'POST /no-ar/assumir-manual': () => noAr({ agora: t('10:10:05'), manual: true, manualDesde: t('10:10:05') }),
+    });
+    const botao = await screen.findByRole('button', { name: 'Assumir manual' });
+    // A segunda leitura já saiu (de antes do comando) e ainda não voltou.
+    await waitFor(() => expect(pendentes).toHaveLength(1));
+    await user.click(botao);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Assumir manual' }));
+    await screen.findByText('Automação parada — operação manual desde 10:10:05');
+
+    pendentes[0](noAr()); // ela chega agora, com o automático de antes
+    await new Promise((esperar) => setTimeout(esperar, 100));
+    expect(screen.getByText('Automação parada — operação manual desde 10:10:05')).toBeInTheDocument();
+  });
+
+  it('cancelar a confirmação não chama a API', async () => {
+    const { falsa, user } = abrir({ 'GET /no-ar': () => noAr() });
+    await user.click(await screen.findByRole('button', { name: 'Assumir manual' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(falsa.chamadas.some((c) => c.metodo === 'POST')).toBe(false);
+  });
+
+  it('assumir recusado: a mensagem da API num toast, e a tela segue no automático', async () => {
+    const { user } = abrir({
+      'GET /no-ar': () => noAr(),
+      'POST /no-ar/assumir-manual': () => {
+        throw falhaDaApi(409, ['nenhuma grade no ar']);
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Assumir manual' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Assumir manual' }));
+    expect(await screen.findByText('nenhuma grade no ar')).toBeInTheDocument();
+    expect(screen.queryByText(/Automação parada/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Assumir manual' })).toBeEnabled();
+  });
+
+  it('manual: faixa com o desde, cartão esmaecido com "Pelo relógio, agora seria:" e Retomar', async () => {
+    abrir({ 'GET /no-ar': () => noAr({ manual: true, manualDesde: t('10:05') }) });
+    expect(await screen.findByText('Automação parada — operação manual desde 10:05:00')).toBeInTheDocument();
+    const cartao = await cartaoNoAr();
+    expect(cartao).toHaveClass('opacity-60');
+    expect(within(cartao).getByText('Pelo relógio, agora seria:')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Retomar' }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Assumir manual' })).toBeNull();
+  });
+
+  it('manual sem saber desde quando (o serviço reiniciou): a faixa sem a hora', async () => {
+    abrir({ 'GET /no-ar': () => noAr({ manual: true, manualDesde: null }) });
+    expect(await screen.findByText('Automação parada — operação manual')).toBeInTheDocument();
+  });
+
+  it('retomar pede confirmação, chama a API com JSON e volta ao automático', async () => {
+    let manual = true;
+    const { falsa, user } = abrir({
+      'GET /no-ar': () => noAr(manual ? { manual: true, manualDesde: t('10:05') } : {}),
+      'POST /no-ar/retomar': () => {
+        manual = false;
+        return noAr();
+      },
+    });
+    await screen.findByText(/Automação parada/);
+    await user.click(screen.getAllByRole('button', { name: 'Retomar' })[0]);
+    const dialogo = screen.getByRole('dialog', { name: 'Retomar a automação?' });
+    await user.click(within(dialogo).getByRole('button', { name: 'Retomar' }));
+
+    await waitFor(() => expect(screen.queryByText(/Automação parada/)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Assumir manual' })).toBeInTheDocument();
+    expect(await screen.findByText('Automação retomada')).toBeInTheDocument();
+    const chamada = falsa.chamadas.find((c) => c.metodo === 'POST' && c.url === '/no-ar/retomar');
+    expect(chamada?.headers['Content-Type']).toContain('application/json');
+  });
+});
+
+describe('Tela No ar — fora da execução', () => {
+  it('antes: Rede Minas e a hora de começar, a grade pelo plano, sem os botões', async () => {
+    abrir({ 'GET /no-ar': () => semMotor({ fase: 'antes', agora: t('03:00') }) });
+    const cartao = await cartaoNoAr();
+    expect(within(cartao).getByText('Rede Minas')).toBeInTheDocument();
+    expect(within(cartao).getByText('a grade começa às 09:30')).toBeInTheDocument();
+    expect(within(cartao).queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Assumir manual' })).toBeNull();
+    const lista = screen.getByRole('list', { name: 'Grade de hoje' });
+    expect(within(lista).getByText('Missa')).toBeInTheDocument();
+    expect(within(lista).queryByText('no ar')).toBeNull();
+  });
+
+  it('preparo sem motor: "preparando", sem os botões', async () => {
+    abrir({ 'GET /no-ar': () => semMotor({ fase: 'preparo', agora: t('09:25') }) });
+    const cartao = await cartaoNoAr();
+    expect(within(cartao).getByText('Rede Minas')).toBeInTheDocument();
+    expect(within(cartao).getByText('preparando: primeiro item às 09:30')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Assumir manual' })).toBeNull();
+  });
+
+  it('preparo com motor: Rede Minas até o primeiro item, quanto falta e Assumir manual', async () => {
+    abrir({
+      'GET /no-ar': () =>
+        noAr({
+          fase: 'preparo',
+          agora: t('09:25'),
+          noAr: 'Rede Minas no ar',
+          atual: { itemId: null, nome: null, fonte: 'redeMinas', inicio: null, fim: t('09:30') },
+          proximo: { itemId: 'abertura', nome: 'Abertura', inicio: t('09:30') },
+          gravando: null,
+          gcsNoAr: [],
+        }),
+    });
+    const cartao = await cartaoNoAr();
+    expect(within(cartao).getByText('Rede Minas')).toBeInTheDocument();
+    expect(within(cartao).getByText('05:00')).toBeInTheDocument();
+    expect(within(cartao).getByText('Rede Minas no ar · até 09:30 · preparando: primeiro item às 09:30')).toBeInTheDocument();
+    expect(within(cartao).queryByRole('progressbar')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Assumir manual' })).toBeInTheDocument();
+  });
+
+  it('encerrada: a hora do fim, a lista toda esmaecida e o link para o Registro', async () => {
+    abrir({ 'GET /no-ar': () => semMotor({ fase: 'encerrada', agora: t('12:30') }) });
+    const cartao = await cartaoNoAr();
+    expect(within(cartao).getByText('Rede Minas')).toBeInTheDocument();
+    expect(within(cartao).getByText('grade encerrada às 12:00')).toBeInTheDocument();
+    const lista = screen.getByRole('list', { name: 'Grade de hoje' });
+    expect(lista).toHaveClass('opacity-60');
+    // O item pulado de uma grade que já acabou não "será" pulado.
+    expect(within(linhaCom(lista, 'Extra')).getByText('✕ pulado')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'o que foi ao ar de fato está no Registro' })).toHaveAttribute(
+      'href',
+      '/registro?data=2026-12-12',
+    );
+    expect(screen.queryByRole('button', { name: 'Assumir manual' })).toBeNull();
+  });
+});
+
+describe('Tela No ar — sem grade', () => {
+  const QUARTA = '2026-12-09';
+  const semGrade = (): SituacaoNoAr =>
+    semMotor({ fase: 'semGrade', agora: t('10:00', QUARTA), data: null, inicioDaGrade: null, fimDaGrade: null, lista: [] });
+
+  const item = (horario: string): ItemModelo => ({
+    id: `i-${horario}`,
+    nome: 'Item',
+    tipo: 'gravado',
+    inicio: { tipo: 'fixo', horario },
+    transicao: { tipo: 'corte' },
+    gravar: false,
+    gcs: [],
+    origem: { tipo: 'pasta', caminho: 'D:\\Programas\\Item' },
+  });
+  const MODELOS: ModeloDoDia[] = [0, 1, 2, 3, 4, 5, 6].map((diaSemana) => ({
+    diaSemana,
+    itens: diaSemana === 6 ? [item('10:00:00')] : diaSemana === 0 ? [item('08:00:00')] : [],
+    gravacoes: [],
+    versao: diaSemana === 0 || diaSemana === 6 ? 1 : null,
+  }));
+  const GRADES: ResumoDaGrade[] = [
+    // Quinta sem modelo, mas com grade: aparece.
+    { data: '2026-12-10', armada: false, itens: 1, primeiro: '15:00:00' },
+    { data: '2026-12-12', armada: true, itens: 3, primeiro: '10:00:00' },
+    { data: '2026-12-13', armada: false, itens: 2, primeiro: '08:30:00' },
+  ];
+
+  it('sem grade: as próximas datas com link para o Fim de semana', async () => {
+    const { falsa } = abrir({ 'GET /no-ar': semGrade, 'GET /modelos': () => MODELOS, 'GET /grades': () => GRADES });
+    expect(await screen.findByText('Sem grade em andamento')).toBeInTheDocument();
+    const lista = await screen.findByRole('list', { name: 'Próximas grades' });
+    const linhas = within(lista).getAllByRole('listitem');
+    expect(linhas.map((l) => l.textContent)).toEqual([
+      'Quinta 10/1215:00gerada, não armadaAbrir',
+      'Sábado 12/1210:00armadaAbrir',
+      'Domingo 13/1208:30gerada, não armadaAbrir',
+      'Sábado 19/1210:00não geradaAbrir',
+      'Domingo 20/1208:00não geradaAbrir',
+    ]);
+    expect(within(lista).getAllByRole('link').map((l) => l.getAttribute('href'))).toEqual([
+      '/fim-de-semana?data=2026-12-10',
+      '/fim-de-semana?data=2026-12-12',
+      '/fim-de-semana?data=2026-12-13',
+      '/fim-de-semana?data=2026-12-19',
+      '/fim-de-semana?data=2026-12-20',
+    ]);
+    expect(screen.getByRole('link', { name: 'Abrir Sábado 12/12' })).toHaveAttribute('href', '/fim-de-semana?data=2026-12-12');
+    expect(falsa.chamadas.find((c) => c.url === '/grades')?.params).toEqual({ de: QUARTA, ate: '2026-12-23' });
+    expect(screen.queryByText(/não está armada/)).toBeNull();
+    expect(screen.queryByRole('region', { name: 'No ar' })).toBeNull();
+    expect(screen.getByText('10:00:00')).toBeInTheDocument();
+  });
+
+  it('hoje com grade não armada: faixa âmbar com link para ela', async () => {
+    abrir({
+      'GET /no-ar': semGrade,
+      'GET /modelos': () => MODELOS,
+      'GET /grades': () => [{ data: QUARTA, armada: false, itens: 2, primeiro: '20:00:00' }, ...GRADES],
+    });
+    expect(await screen.findByText('A grade de hoje não está armada: o playout não mexe no vMix')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Abrir a grade' })).toHaveAttribute('href', `/fim-de-semana?data=${QUARTA}`);
+  });
+
+  it('as próximas datas que não carregam dizem o erro', async () => {
+    abrir({
+      'GET /no-ar': semGrade,
+      'GET /modelos': () => MODELOS,
+      'GET /grades': () => {
+        throw falhaDaApi(500, ['erro lendo o banco']);
+      },
+    });
+    expect(await screen.findByText('Não deu para ler as próximas grades: erro lendo o banco')).toBeInTheDocument();
+  });
+});
+
+describe('Tela No ar — serviço fora', () => {
+  it('serviço que para de responder: faixa vermelha com a hora da última resposta; some quando ele volta', async () => {
+    let fora = false;
+    abrir({
+      'GET /no-ar': () => {
+        if (fora) throw falhaDeRede();
+        return noAr();
+      },
+    });
+    await cartaoNoAr();
+    fora = true;
+    const faixa = await screen.findByText(
+      'O serviço do playout não responde desde 10:10:00 (o que aparece abaixo pode estar velho)',
+      undefined,
+      { timeout: 3000 },
+    );
+    expect((await cartaoNoAr()).closest('.opacity-50')).not.toBeNull();
+    fora = false;
+    await waitForElementToBeRemoved(faixa, { timeout: 3000 });
+    expect((await cartaoNoAr()).closest('.opacity-50')).toBeNull();
+  });
+
+  it('a primeira leitura falha: diz o erro e tenta de novo', async () => {
+    let fora = true;
+    abrir({
+      'GET /no-ar': () => {
+        if (fora) throw falhaDeRede();
+        return noAr();
+      },
+    });
+    expect(await screen.findByText('Não deu para ler o que está no ar: o serviço do playout não respondeu')).toBeInTheDocument();
+    fora = false;
+    expect(await screen.findByRole('region', { name: 'No ar' }, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it('a rota /no-ar abre esta tela', async () => {
+    instalarApiFalsa({ 'GET /servicos': () => SERVICOS, 'GET /gcs': () => GCS, 'GET /no-ar': () => noAr() });
+    renderizar(<RotasDoApp />, { rota: '/no-ar' });
+    expect(await cartaoNoAr()).toBeInTheDocument();
+  });
+});

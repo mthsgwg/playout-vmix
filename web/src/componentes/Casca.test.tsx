@@ -1,12 +1,18 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { RotasDoApp } from '@/rotas';
+import { instalarApiFalsa } from '@/testes/api-falsa';
 import { renderizar } from '@/testes/renderizar';
 
 const ABAS = ['No ar', 'Grade modelo', 'Fim de semana', 'Registro', 'Contingência', 'Configurações'];
 
 describe('Casca e rotas', () => {
+  // As telas de verdade já perguntam à API (No ar, a cada 500 ms): sem rotas, a falsa responde 404, sem rede.
+  beforeEach(() => {
+    instalarApiFalsa({});
+  });
+
   it('as seis abas, na ordem, e "/" abre No ar', async () => {
     renderizar(<RotasDoApp />, { rota: '/' });
     expect(screen.getAllByRole('link').map((l) => l.textContent)).toEqual(ABAS);

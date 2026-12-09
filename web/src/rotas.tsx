@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from 'react-router';
 import { Casca } from '@/componentes/Casca';
+import { TelaNoAr } from '@/telas/no-ar/TelaNoAr';
 
 /** Enquanto a tela de verdade não chega: só o título. As tarefas seguintes trocam cada uma por a sua. */
 function TelaProvisoria({ titulo }: { titulo: string }) {
@@ -12,7 +13,7 @@ export function RotasDoApp() {
     <Routes>
       <Route element={<Casca />}>
         <Route path="/" element={<Navigate to="/no-ar" replace />} />
-        <Route path="/no-ar" element={<TelaProvisoria titulo="No ar" />} />
+        <Route path="/no-ar" element={<TelaNoAr />} />
         <Route path="/modelo" element={<TelaProvisoria titulo="Grade modelo" />} />
         <Route path="/fim-de-semana" element={<TelaProvisoria titulo="Fim de semana" />} />
         <Route path="/registro" element={<TelaProvisoria titulo="Registro" />} />

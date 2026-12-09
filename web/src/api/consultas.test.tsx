@@ -3,7 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { falhaDaApi, instalarApiFalsa } from '@/testes/api-falsa';
-import { chaves, useGcs, useGradesEntre, useInputsDoVmix, useModelos, useServicos } from './consultas';
+import { chaves, useGcs, useGradesEntre, useInputsDoVmix, useModelos, useNoAr, useServicos } from './consultas';
 
 function comQuery() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -61,5 +61,26 @@ describe('consultas compartilhadas', () => {
     const gcs = consultas.find((c) => c.queryKey[0] === 'gcs')!;
     expect(servicos.observers[0].options.refetchInterval).toBe(5_000);
     expect(gcs.observers[0].options.staleTime).toBe(300_000);
+  });
+
+  it('No ar é perguntado a cada 500 ms, com prazo curto (só memória no serviço)', async () => {
+    const falsa = instalarApiFalsa({ 'GET /no-ar': () => ({ fase: 'semGrade' }) });
+    const { client, wrapper } = comQuery();
+    const noAr = renderHook(() => useNoAr(), { wrapper });
+    await waitFor(() => expect(noAr.result.current.data?.fase).toBe('semGrade'));
+    const consulta = client.getQueryCache().find({ queryKey: chaves.noAr })!;
+    expect(consulta.observers[0].options.refetchInterval).toBe(500);
+    expect(falsa.chamadas[0]).toMatchObject({ metodo: 'GET', url: '/no-ar', timeout: 3_000 });
+  });
+
+  it('modelos e grades aceitam repetir a pergunta a cada tanto', () => {
+    instalarApiFalsa({ 'GET /modelos': () => [], 'GET /grades': () => [] });
+    const { client, wrapper } = comQuery();
+    renderHook(() => useModelos({ refetchInterval: 30_000 }), { wrapper });
+    renderHook(() => useGradesEntre('2026-12-09', '2026-12-23', { refetchInterval: 30_000 }), { wrapper });
+    const modelos = client.getQueryCache().find({ queryKey: chaves.modelos })!;
+    const grades = client.getQueryCache().find({ queryKey: chaves.gradesEntre('2026-12-09', '2026-12-23') })!;
+    expect(modelos.observers[0].options.refetchInterval).toBe(30_000);
+    expect(grades.observers[0].options.refetchInterval).toBe(30_000);
   });
 });
