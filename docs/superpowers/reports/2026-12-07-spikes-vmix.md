@@ -8,7 +8,7 @@ resultados lidos do `s1.csv` e do que ele observou na tela.
 | S1 — sinal do SRT | **feito** (2026-12-07) |
 | S4 — edição do vMix | **feito** (2026-12-07) |
 | S2 — precisão do corte | **feito** (2026-12-09) |
-| S3/S6 — reabrir o vMix e a saída SDI | usuário logado, saída externa e login automático **feitos** (2026-12-09); serviço e tarefa agendada pendentes |
+| S3/S6 — reabrir o vMix e a saída SDI | usuário logado, serviço, saída externa e login automático **feitos** (2026-12-09); tarefa agendada pendente |
 | S5 — gravação em sequência | **feito** (2026-12-09); confirmou um defeito no executor (gravação do segundo item seguido) |
 | S1, segunda rodada (som tirado, imagem congelada, queda longa) | **feito** (2026-12-09); achou que a imagem congelada na origem não é detectada |
 
@@ -174,11 +174,22 @@ responder. Hoje nenhum código religa a saída externa; a conferência só acusa
 (`conferencia.ts`, "a saída externa (SDI) do vMix está desligada"). Sem isso, depois de reabrir, o
 vMix fica no ar sem sinal na SDI.
 
-### Serviço (sessão 0) e tarefa agendada
+### Serviço (sessão 0), 2026-12-09
 
-Pendente: os logs desses dois caminhos não foram gravados com a versão antiga do script (ela
-gravava o log na pasta atual, que para serviço e tarefa é dentro do `System32`). Refazer com o
-script novo.
+Log `s3-PLAYOUT$-20261209-124101.log`, script rodando como serviço NSSM (conta do sistema):
+
+- script na **sessão 0**, usuário `PLAYOUT$`;
+- o `taskkill` fechou o vMix da área de trabalho e o script mandou abrir de novo com o preset;
+- **a API não respondeu em 180 s**, e depois disso não havia `vMix64.exe` rodando: na sessão 0 o
+  vMix não sobe.
+
+**Resposta:** um serviço não consegue reabrir o vMix diretamente. Pior, ele consegue **fechar** o
+vMix da área de trabalho. O serviço do playout nunca deve matar o vMix sem ter um caminho que o
+traga de volta na sessão do usuário.
+
+### Tarefa agendada disparada por um serviço
+
+Pendente.
 
 ## S5 — gravação em sequência
 
