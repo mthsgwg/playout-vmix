@@ -20,6 +20,16 @@ export interface SistemaDeArquivos {
   espacoLivre(pasta: string): Promise<number>;
 }
 
+/** O que o serviço precisa para navegar pelas pastas da máquina do vMix (a tela de escolher vídeos). */
+export interface NavegadorDePastas {
+  /**
+   * O que há na pasta: as subpastas (caminho inteiro, em ordem de nome sem diferença de maiúsculas, sem as que começam
+   * com '.' e sem links simbólicos) e os arquivos. Rejeita com o erro do sistema (`code` 'ENOENT' ou 'ENOTDIR') se a
+   * pasta não existe ou não é uma pasta.
+   */
+  conteudo(pasta: string): Promise<{ pastas: string[]; arquivos: InfoArquivo[] }>;
+}
+
 const codigoDe = (erro: unknown): unknown => (erro as { code?: unknown }).code;
 
 /** O `stat`, ou `null` se o caminho não existe (um .tmp renomeado entre a listagem e a leitura não é erro). */
@@ -38,7 +48,22 @@ const infoDe = (caminho: string, s: Stats): InfoArquivo => ({
   tamanho: s.size,
 });
 
-export class ArquivosDoDisco implements SistemaDeArquivos {
+/** Os nomes de `pasta` que são arquivos (os que sumiram no meio do caminho, e as pastas, ficam de fora). */
+async function soArquivos(pasta: string, nomes: readonly string[]): Promise<InfoArquivo[]> {
+  const itens = await Promise.all(
+    nomes.map(async (nome) => {
+      const caminho = join(pasta, nome);
+      const s = await statOuNada(caminho);
+      return s?.isFile() ? infoDe(caminho, s) : null;
+    }),
+  );
+  return itens.filter((i): i is InfoArquivo => i !== null);
+}
+
+/** Ordem de nome sem diferença de maiúsculas (e com os acentos no lugar), a de um explorador de arquivos. */
+const porNome = (a: string, b: string): number => a.localeCompare(b, 'pt-BR', { sensitivity: 'accent' });
+
+export class ArquivosDoDisco implements SistemaDeArquivos, NavegadorDePastas {
   async info(caminho: string): Promise<InfoArquivo> {
     const s = await statOuNada(caminho);
     if (s === null) throw new Error(`o arquivo "${caminho}" não existe`);
@@ -55,14 +80,19 @@ export class ArquivosDoDisco implements SistemaDeArquivos {
       if (codigoDe(erro) === 'ENOTDIR') throw new Error(`"${pasta}" não é uma pasta`);
       throw erro;
     }
-    const itens = await Promise.all(
-      nomes.map(async (nome) => {
-        const caminho = join(pasta, nome);
-        const s = await statOuNada(caminho);
-        return s?.isFile() ? infoDe(caminho, s) : null;
-      }),
-    );
-    return itens.filter((i): i is InfoArquivo => i !== null);
+    return soArquivos(pasta, nomes);
+  }
+
+  async conteudo(pasta: string): Promise<{ pastas: string[]; arquivos: InfoArquivo[] }> {
+    // Sem tratar o erro: o `code` do sistema ('ENOENT', 'ENOTDIR') é o que a rota usa para dizer que a pasta não existe.
+    const entradas = await readdir(pasta, { withFileTypes: true });
+    // `isDirectory` é falso para um link simbólico, mesmo para uma pasta: quem navega não segue atalhos.
+    const subpastas = entradas
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+      .map((e) => e.name)
+      .sort(porNome);
+    const nomes = entradas.filter((e) => !e.isDirectory()).map((e) => e.name);
+    return { pastas: subpastas.map((nome) => join(pasta, nome)), arquivos: await soArquivos(pasta, nomes) };
   }
 
   async espacoLivre(pasta: string): Promise<number> {

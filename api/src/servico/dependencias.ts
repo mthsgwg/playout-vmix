@@ -1,7 +1,7 @@
 import { GcPadrao } from '../adaptadores/ntv-gc';
 import { Registrador } from '../adaptadores/registrador';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
-import { ArquivosDoDisco, SistemaDeArquivos } from '../midia/arquivos';
+import { ArquivosDoDisco, NavegadorDePastas, SistemaDeArquivos } from '../midia/arquivos';
 import { LeitorDeMidia, LeitorFfprobe } from '../midia/leitor-de-midia';
 import { Instante, PortaAvisos } from '../motor';
 import { ConfigPlayout } from '../runtime/config';
@@ -28,6 +28,8 @@ export interface DependenciasServico {
   midia: LeitorDeMidia;
   /** O disco: pastas de programas e espaço livre. */
   arquivos: SistemaDeArquivos;
+  /** O disco, para navegar pelas pastas liberadas (a rota de arquivos). */
+  pastas: NavegadorDePastas;
   /** Por onde os avisos saem: a mesma fila do runtime e da conferência. */
   avisos: PortaAvisos;
   /**
@@ -57,11 +59,13 @@ export interface DependenciasServico {
  */
 export function criarDependencias(config: ConfigPlayout, log: Registrador): DependenciasServico {
   const adaptadores = montarAdaptadores(config, { log });
+  const disco = new ArquivosDoDisco();
   return {
     relogio: () => Date.now(),
     log,
     midia: new LeitorFfprobe({ ffprobe: config.midia.ffprobe, timeoutMs: 15_000 }),
-    arquivos: new ArquivosDoDisco(),
+    arquivos: disco,
+    pastas: disco,
     avisos: adaptadores.avisos,
     vmixEstado: () => adaptadores.cliente.estado(),
     gcs: adaptadores.gc,

@@ -11,6 +11,8 @@ import { GradesController } from '../grades/grades.controller';
 import { GradesService } from '../grades/grades.service';
 import { ModelosController } from '../grades/modelos.controller';
 import { ModelosService } from '../grades/modelos.service';
+import { ArquivosController } from '../midia/arquivos.controller';
+import { CacheDeDuracoes } from '../midia/duracoes';
 import { NoArController } from '../no-ar/no-ar.controller';
 import { PlayoutService } from '../no-ar/playout.service';
 import { RegistroController } from '../registro/registro.controller';
@@ -45,6 +47,7 @@ const CONTROLADORES = [
   VmixController,
   RegistroController,
   ConferenciaController,
+  ArquivosController,
 ];
 const SERVICOS = [
   EventosService,
@@ -80,6 +83,7 @@ export class AppModule {
         { provide: DEPENDENCIAS, useValue: dependencias },
         { provide: CONFIG, useValue: opcoes.config },
         { provide: LACOS, useValue: opcoes.lacos ?? true },
+        { provide: CacheDeDuracoes, useFactory: (d: DependenciasServico) => new CacheDeDuracoes(d.midia), inject: [DEPENDENCIAS] },
         ...SERVICOS,
       ],
     };

@@ -25,22 +25,23 @@ export const nomeDe = (caminho: string): string => caminho.slice(Math.max(caminh
  * Vídeo de verdade: pela extensão, o que ainda está sendo copiado ('.part', '.tmp') já fica de fora; o resto é o que
  * o sistema deixa para trás (escondidos '.', lock do Office '~$').
  */
-function ehVideo(nome: string): boolean {
+export function ehVideo(nome: string): boolean {
   if (nome.startsWith('.') || nome.startsWith('~$')) return false;
   const ponto = nome.lastIndexOf('.');
   return ponto > 0 && EXTENSOES_DE_VIDEO.includes(nome.slice(ponto).toLowerCase());
 }
 
-/** O vídeo de `modificadoEm` maior da pasta; no empate, o de nome maior. */
+/** `a` é mais novo que `b`: `modificadoEm` maior; no empate, o de nome maior. */
+export function maisNovoQue(a: InfoArquivo, b: InfoArquivo): boolean {
+  return a.modificadoEm > b.modificadoEm || (a.modificadoEm === b.modificadoEm && nomeDe(a.caminho) > nomeDe(b.caminho));
+}
+
+/** O vídeo de `modificadoEm` maior da pasta; no empate, o de nome maior (`maisNovoQue`). */
 export async function escolherEpisodio(arquivos: SistemaDeArquivos, pasta: string): Promise<InfoArquivo> {
   let escolhido: InfoArquivo | undefined;
   for (const arquivo of await arquivos.listar(pasta)) {
     if (!ehVideo(nomeDe(arquivo.caminho))) continue;
-    const vence =
-      escolhido === undefined ||
-      arquivo.modificadoEm > escolhido.modificadoEm ||
-      (arquivo.modificadoEm === escolhido.modificadoEm && nomeDe(arquivo.caminho) > nomeDe(escolhido.caminho));
-    if (vence) escolhido = arquivo;
+    if (escolhido === undefined || maisNovoQue(arquivo, escolhido)) escolhido = arquivo;
   }
   if (escolhido === undefined) throw new Error(`a pasta "${pasta}" não tem nenhum vídeo`);
   return escolhido;
