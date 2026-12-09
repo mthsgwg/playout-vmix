@@ -1,8 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { LessThanOrEqual, Repository } from 'typeorm';
 import { GradeEntidade } from '../grades/grade.entity';
-import { Horario, horarioDe } from '../grades/horarios';
+import { dataDe, Horario, horarioDe } from '../grades/horarios';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
 import {
   Desfecho,
@@ -79,6 +79,9 @@ const RESULTADO_DO_DESFECHO: Record<Desfecho, string> = {
   reserva: 'reserva',
 };
 
+/** Quantas datas `datas()` devolve: as 60 mais novas bastam para a tela escolher o dia. */
+const MAXIMO_DE_DATAS = 60;
+
 const CABECALHO_DO_CSV = [
   'tipo',
   'nome',
@@ -142,6 +145,21 @@ export class RegistroService {
     @Inject(DEPENDENCIAS) private readonly dependencias: DependenciasServico,
     @Inject(CONFIG) private readonly config: ConfigPlayout,
   ) {}
+
+  /**
+   * As datas das grades armadas até hoje (Brasília), da mais nova para a mais velha, no máximo 60. Uma grade armada
+   * para depois de hoje ainda não tem o que registrar; o rascunho (não armado) nunca tem. Lê só a coluna da data.
+   */
+  async datas(): Promise<string[]> {
+    const hoje = dataDe(this.dependencias.relogio());
+    const linhas = await this.grades.find({
+      select: { data: true },
+      where: { armada: true, data: LessThanOrEqual(hoje) },
+      order: { data: 'DESC' },
+      take: MAXIMO_DE_DATAS,
+    });
+    return linhas.map((linha) => linha.data);
+  }
 
   /** O registro da data até agora. Sem grade armada, 404; uma armada que o motor não lê é erro nosso (500). */
   async daData(data: string): Promise<RegistroDoDia> {

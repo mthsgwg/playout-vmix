@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { registradorMudo } from '../adaptadores/registrador';
+import { EstadoVmix, InputVmix } from '../adaptadores/vmix/estado-vmix';
 import { ConfigPlayout, lerConfig } from '../runtime/config';
 import { criarApp } from './app';
 import { DEPENDENCIAS, DependenciasServico } from './dependencias';
@@ -270,6 +271,126 @@ describe('serviço', () => {
       await eventos.registrar({ data: '2026-12-11', em: 2, tipo: 'manual', texto: 'sem chave' });
       expect(await eventos.existeChave(chave)).toBe(true);
       expect(await eventos.existeChave('conferencia:2026-12-12')).toBe(false);
+    });
+  });
+
+  describe('GET /api/vmix/fixos', () => {
+    const input = (number: number, key: string, title: string): InputVmix => ({
+      key,
+      number,
+      title,
+      type: 'Capture',
+      state: 'Running',
+      posicaoMs: 0,
+      duracaoMs: 0,
+      meterF1: 0,
+      meterF2: 0,
+    });
+    const vmix = (...inputs: InputVmix[]): EstadoVmix => ({
+      versao: '29.0.0.0',
+      edicao: 'Pro',
+      inputs,
+      ativo: null,
+      externo: false,
+      gravando: false,
+    });
+    const comInputs = (redeMinas: string, contingencia: string, telaSeguranca: string): ConfigPlayout =>
+      lerConfig({ vmix: { inputs: { redeMinas, contingencia, telaSeguranca } } });
+
+    it('os três inputs fixos, na ordem, com o número e o título que o vMix tem', async () => {
+      const vmixEstado = jest.fn(async () => vmix(input(3, 'KEY-TELA', 'TELA'), input(2, 'KEY-RM', 'Rede Minas')));
+      teste = await criarAppDeTeste({ dependencias: { vmixEstado } });
+
+      const res = await teste.http.get('/api/vmix/fixos').expect(200);
+
+      expect(res.body).toEqual([
+        { papel: 'redeMinas', ref: '2', numero: 2, titulo: 'Rede Minas', problema: null },
+        {
+          papel: 'contingencia',
+          ref: 'CONTINGENCIA',
+          numero: null,
+          titulo: null,
+          problema: 'não achei o input "CONTINGENCIA" no vMix',
+        },
+        { papel: 'telaSeguranca', ref: 'TELA', numero: 3, titulo: 'TELA', problema: null },
+      ]);
+      expect(vmixEstado).toHaveBeenCalledTimes(1);
+    });
+
+    it('acha pelo número, pela key ou pelo título (sem diferença de maiúsculas e espaços), como o resto do serviço', async () => {
+      const vmixEstado = async (): Promise<EstadoVmix> =>
+        vmix(input(1, 'KEY-RM', 'Rede  Minas'), input(2, 'KEY-CONT', 'Contingência'), input(7, 'KEY-TELA', 'Tela'));
+      teste = await criarAppDeTeste({
+        config: comInputs('rede minas', 'KEY-CONT', '7'),
+        dependencias: { vmixEstado },
+      });
+
+      const res = await teste.http.get('/api/vmix/fixos').expect(200);
+
+      expect(res.body).toEqual([
+        { papel: 'redeMinas', ref: 'rede minas', numero: 1, titulo: 'Rede  Minas', problema: null },
+        { papel: 'contingencia', ref: 'KEY-CONT', numero: 2, titulo: 'Contingência', problema: null },
+        { papel: 'telaSeguranca', ref: '7', numero: 7, titulo: 'Tela', problema: null },
+      ]);
+    });
+
+    it('input fixo com título PO·: o número e o título aparecem e o problema diz o que fazer', async () => {
+      const titulo = 'PO·G:jornal·0123abcd';
+      const vmixEstado = async (): Promise<EstadoVmix> =>
+        vmix(input(2, 'KEY-RM', 'Rede Minas'), input(3, 'KEY-PO', titulo), input(4, 'KEY-TELA', 'TELA'));
+      teste = await criarAppDeTeste({ config: comInputs('2', '3', 'TELA'), dependencias: { vmixEstado } });
+
+      const res = await teste.http.get('/api/vmix/fixos').expect(200);
+
+      expect(res.body[1]).toEqual({
+        papel: 'contingencia',
+        ref: '3',
+        numero: 3,
+        titulo,
+        problema: `o input 3 "${titulo}" tem título começando por "PO·", que é só dos inputs que o playout cria e apaga; renomeie-o no vMix`,
+      });
+      expect(res.body[0].problema).toBeNull();
+      expect(res.body[2].problema).toBeNull();
+    });
+
+    it('vMix sem nenhum input: os três com o problema, nenhum com número', async () => {
+      teste = await criarAppDeTeste({ dependencias: { vmixEstado: async () => vmix() } });
+
+      const res = await teste.http.get('/api/vmix/fixos').expect(200);
+
+      expect(res.body).toEqual([
+        { papel: 'redeMinas', ref: '2', numero: null, titulo: null, problema: 'não achei o input "2" no vMix' },
+        {
+          papel: 'contingencia',
+          ref: 'CONTINGENCIA',
+          numero: null,
+          titulo: null,
+          problema: 'não achei o input "CONTINGENCIA" no vMix',
+        },
+        {
+          papel: 'telaSeguranca',
+          ref: 'TELA',
+          numero: null,
+          titulo: null,
+          problema: 'não achei o input "TELA" no vMix',
+        },
+      ]);
+    });
+
+    it('com o vMix fora: 422, como GET /api/vmix/inputs', async () => {
+      const vmixEstado = async (): Promise<EstadoVmix> => {
+        throw new Error('vMix estado: ECONNREFUSED (connect ECONNREFUSED 127.0.0.1:8088)');
+      };
+      teste = await criarAppDeTeste({ dependencias: { vmixEstado } });
+
+      const fixos = await teste.http.get('/api/vmix/fixos').expect(422);
+      const inputs = await teste.http.get('/api/vmix/inputs').expect(422);
+
+      expect(fixos.body).toEqual({
+        statusCode: 422,
+        message: ['vMix não respondeu (vMix estado: ECONNREFUSED (connect ECONNREFUSED 127.0.0.1:8088))'],
+      });
+      expect(fixos.body).toEqual(inputs.body);
     });
   });
 

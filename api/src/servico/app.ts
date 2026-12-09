@@ -1,8 +1,11 @@
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
 import { DynamicModule, INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { ServeStaticModule } from '@nestjs/serve-static';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { registradorConsole } from '../adaptadores/registrador';
+import { escreverNoLog, registradorConsole, Registrador } from '../adaptadores/registrador';
 import { AgendaService } from '../conferencia/agenda.service';
 import { ConferenciaController } from '../conferencia/conferencia.controller';
 import { ConferenciaService } from '../conferencia/conferencia.service';
@@ -37,6 +40,11 @@ export interface OpcoesApp {
    * monta: nenhuma chamada ao vMix, ao NTV-GC nem ao Telegram, e nenhum temporizador.
    */
   lacos?: boolean;
+  /**
+   * A pasta do `dist` da web, servida na raiz (as telas); ausente ou `null`: só a API. Sem `index.html` na pasta, o
+   * serviço não serve nada e o log avisa.
+   */
+  web?: string | null;
 }
 
 // Onde as tarefas seguintes registram o que criam: a entidade em `ENTIDADES` (banco.ts), o resto nestas duas listas.
@@ -62,12 +70,35 @@ const SERVICOS = [
   AgendaService,
 ];
 
+/** Se `pasta` tem um `index.html` (arquivo): sem ele, o que a web serviria é um 404 em toda tela. */
+function temIndexHtml(pasta: string): boolean {
+  try {
+    return statSync(join(pasta, 'index.html')).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A pasta da web que o serviço serve, ou `null`: sem `web`, ou numa pasta sem `index.html` (aí o log avisa, uma vez,
+ * porque as telas não abrem mas a API funciona).
+ */
+function pastaDaWebServida(web: string | null | undefined, log: Registrador): string | null {
+  if (web === undefined || web === null) return null;
+  if (temIndexHtml(web)) return web;
+  escreverNoLog(log, 'erro', `A pasta da web (${web}) não tem index.html: as telas não abrem; a API funciona`);
+  return null;
+}
+
 @Module({})
 export class AppModule {
+  /** `opcoes.web` é a pasta da web a servir (já conferida por `criarApp`); `null` ou ausente, só a API. */
   static registrar(opcoes: OpcoesApp, dependencias: DependenciasServico): DynamicModule {
     return {
       module: AppModule,
       imports: [
+        // A web na raiz, menos o que é da API: o `/api/...` que não existe segue para o 404 em JSON do serviço.
+        ...(opcoes.web ? [ServeStaticModule.forRoot({ rootPath: opcoes.web, exclude: ['/api/{*splat}'] })] : []),
         TypeOrmModule.forRoot({
           type: 'better-sqlite3',
           database: opcoes.banco,
@@ -100,7 +131,8 @@ function segredosDe(config: ConfigPlayout): string[] {
 /**
  * Monta o serviço e o deixa iniciado (`init`), sem ouvir porta: quem chama faz o `listen` (`main.ts`) ou usa
  * `getHttpServer()` (os testes). Prefixo `/api`; todo erro sai como `{ statusCode, message: string[] }`; todo pedido
- * fora GET, HEAD e OPTIONS vem com `Content-Type: application/json` (senão, 415).
+ * fora GET, HEAD e OPTIONS vem com `Content-Type: application/json` (senão, 415). Com `web`, serve também as telas
+ * (a SPA, que responde o `index.html` em toda rota fora de `/api`).
  */
 export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   const log = opcoes.dependencias?.log ?? registradorConsole;
@@ -110,7 +142,8 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   // `abortOnError: false`: sem ele o Nest dá `process.abort()` em vez de rejeitar a promessa.
   // `bodyParser: false`: o parser de JSON entra à mão, com o `exigirJson` antes dele e o `corpoNaoEJson` logo depois
   // (a API só fala JSON).
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.registrar(opcoes, dependencias), {
+  const web = pastaDaWebServida(opcoes.web, dependencias.log);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.registrar({ ...opcoes, web }, dependencias), {
     logger: false,
     abortOnError: false,
     bodyParser: false,

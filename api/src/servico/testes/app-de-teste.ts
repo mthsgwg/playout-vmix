@@ -14,6 +14,8 @@ export interface OpcoesAppDeTeste {
   dependencias?: Partial<DependenciasServico>;
   /** Padrão `':memory:'`; um arquivo, para os testes que reiniciam o serviço. */
   banco?: string;
+  /** A pasta do `dist` da web; padrão: nenhuma (só a API). */
+  web?: string | null;
 }
 
 export interface AppDeTeste {
@@ -54,6 +56,7 @@ export async function criarAppDeTeste(opcoes: OpcoesAppDeTeste = {}): Promise<Ap
     config: { ...lerConfig(CONFIG_BASE), ...opcoes.config },
     banco: opcoes.banco ?? ':memory:',
     lacos: false,
+    web: opcoes.web,
     dependencias: {
       relogio: () => relogio.agora,
       log: registradorMudo,

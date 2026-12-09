@@ -10,6 +10,12 @@ const lerDataDaRota = (texto: string): string => lerOuFalhar(() => lerData(texto
 export class RegistroController {
   constructor(private readonly registro: RegistroService) {}
 
+  /** As datas que têm registro (as grades armadas até hoje), da mais nova; a rota `:data` abaixo não a alcança. */
+  @Get()
+  datas(): Promise<string[]> {
+    return this.registro.datas();
+  }
+
   @Get(':data')
   daData(@Param('data') texto: string): Promise<RegistroDoDia> {
     return this.registro.daData(lerDataDaRota(texto));

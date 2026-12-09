@@ -1,6 +1,7 @@
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { GradeEntidade } from '../grades/grade.entity';
+import { somarDias } from '../grades/horarios';
 import { ItemDia } from '../grades/tipos';
 import { SistemaDeArquivos } from '../midia/arquivos';
 import { Episodio } from '../midia/episodio';
@@ -198,6 +199,78 @@ describe('registro do que foi ao ar', () => {
     ]);
     return servico;
   }
+
+  describe('GET /api/registro', () => {
+    const QUINTA = '2026-12-10';
+    const hoje = iso(QUINTA, '12:00:00');
+
+    /** Uma linha de grade gravada direto no banco: armada ou só rascunho. */
+    const linhaDeGrade = (data: string, armada: boolean): GradeEntidade => ({
+      data,
+      armada,
+      armadaEm: armada ? 1 : null,
+      itens: [],
+      gravacoes: [],
+      modelo: null,
+      atualizadoEm: 1,
+    });
+
+    it('as datas armadas até hoje, da mais nova', async () => {
+      const { teste, grades } = await subir(hoje);
+      // Armadas: 05, 10 (hoje) e 12 (depois de hoje). Não armada: 09.
+      await grades.save([
+        linhaDeGrade('2026-12-05', true),
+        linhaDeGrade('2026-12-09', false),
+        linhaDeGrade(QUINTA, true),
+        linhaDeGrade(SABADO, true),
+      ]);
+
+      const res = await teste.http.get('/api/registro').expect(200);
+
+      expect(res.body).toEqual([QUINTA, '2026-12-05']);
+    });
+
+    it('sem nenhuma grade armada, uma lista vazia', async () => {
+      const { teste, grades } = await subir(hoje);
+      expect((await teste.http.get('/api/registro').expect(200)).body).toEqual([]);
+
+      await grades.save(linhaDeGrade('2026-12-09', false));
+      expect((await teste.http.get('/api/registro').expect(200)).body).toEqual([]);
+    });
+
+    it('no máximo 60 datas: as mais novas', async () => {
+      const { teste, grades } = await subir(hoje);
+      // 65 dias seguidos até hoje, gravados do mais velho para o mais novo.
+      const datas = Array.from({ length: 65 }, (_, i) => somarDias(QUINTA, i - 64));
+      await grades.save(datas.map((data) => linhaDeGrade(data, true)));
+
+      const { body } = await teste.http.get('/api/registro').expect(200);
+
+      expect(body).toHaveLength(60);
+      expect(body[0]).toBe(QUINTA);
+      expect(body[59]).toBe(somarDias(QUINTA, -59));
+      expect(body).toEqual([...body].sort().reverse());
+    });
+
+    it('o dia muda à meia-noite de Brasília: hoje entra, amanhã não', async () => {
+      const { teste, grades } = await subir(iso(QUINTA, '23:59:59'));
+      await grades.save([linhaDeGrade(QUINTA, true), linhaDeGrade('2026-12-11', true)]);
+      expect((await teste.http.get('/api/registro').expect(200)).body).toEqual([QUINTA]);
+
+      teste.relogio.avancar(1000);
+      expect((await teste.http.get('/api/registro').expect(200)).body).toEqual(['2026-12-11', QUINTA]);
+    });
+
+    it('com a barra no fim é a mesma lista, e a rota de uma data continua sua', async () => {
+      const { teste, grades, armar } = await subir(hoje);
+      await armar(QUINTA, [gravado('jornal', 'Jornal', 30, '09:00:00')]);
+      await grades.save(linhaDeGrade('2026-12-05', true));
+
+      expect((await teste.http.get('/api/registro/').expect(200)).body).toEqual([QUINTA, '2026-12-05']);
+      expect((await teste.http.get(`/api/registro/${QUINTA}`).expect(200)).body).toMatchObject({ data: QUINTA });
+      await teste.http.get(`/api/registro/${QUINTA}/csv`).expect(200);
+    });
+  });
 
   describe('GET /api/registro/:data', () => {
     it('registro de grade passada: previsto, real e resultado', async () => {

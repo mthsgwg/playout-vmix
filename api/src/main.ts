@@ -1,11 +1,14 @@
 import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { escreverNoLog, registradorConsole } from './adaptadores/registrador';
 import { lerConfig } from './runtime/config';
 import { lerJson } from './runtime/ensaio';
 import { criarApp } from './servico/app';
 
 const CONFIG_PADRAO = 'playout.config.json';
+
+/** A pasta do `dist` da web: `WEB_DIST`, ou `web` na pasta de onde o serviço roda. */
+const pastaDaWeb = (): string => process.env.WEB_DIST ?? join(process.cwd(), 'web');
 
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
 
@@ -21,7 +24,7 @@ async function iniciar(): Promise<void> {
 
   if (config.servico.banco !== ':memory:') mkdirSync(dirname(config.servico.banco), { recursive: true });
 
-  const app = await criarApp({ config, banco: config.servico.banco });
+  const app = await criarApp({ config, banco: config.servico.banco, web: pastaDaWeb() });
   app.enableShutdownHooks();
   await app.listen(config.servico.porta, '0.0.0.0');
   escreverNoLog(registradorConsole, 'info', `NTV Playout ouvindo na porta ${config.servico.porta}`);
