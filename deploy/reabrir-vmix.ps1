@@ -100,6 +100,14 @@ function Abrir-OVmix($programa, $preset) {
   }
   $processo = Start-Process -FilePath $programa -ArgumentList ('"{0}"' -f $preset) -PassThru
   Registrar ('abri o vMix (PID {0}) com o preset {1}' -f $processo.Id, $preset)
+  # Uma tarefa agendada com a prioridade padrão (7) roda abaixo do normal, e o vMix herdaria isso. Volta a prioridade
+  # da CPU ao Normal (a de disco e de memória não dá para trocar daqui). Se não der, só vai ao log: o vMix já abriu.
+  try {
+    $processo.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::Normal
+    Registrar 'prioridade do vMix: Normal'
+  } catch {
+    Registrar ('não consegui pôr o vMix na prioridade Normal ({0}); sigo' -f $_.Exception.Message)
+  }
 }
 
 $codigoDeSaida = 0

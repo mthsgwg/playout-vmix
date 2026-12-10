@@ -101,8 +101,8 @@ function Abre-OVmix($texto, $exe) {
   return [bool]($texto -match ([regex]::Escape($exe) + '|\.vmix\b'))
 }
 
-# Uma tarefa nossa: existe, é do usuário do vMix, é interativa, roda o reabrir-vmix.ps1 no modo certo e, a de abrir,
-# tem o gatilho de logon.
+# Uma tarefa nossa: existe, é do usuário do vMix, é interativa, roda o reabrir-vmix.ps1 no modo certo, não roda com
+# prioridade baixa e, a de abrir, tem o gatilho de logon.
 function Conferir-Tarefa($nomeDaTarefa, $modo, [bool]$deLogon) {
   $tarefa = Get-ScheduledTask -TaskPath '\' -TaskName $nomeDaTarefa -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($null -eq $tarefa) {
@@ -131,12 +131,19 @@ function Conferir-Tarefa($nomeDaTarefa, $modo, [bool]$deLogon) {
       $faltas += 'não tem o gatilho de logon'
     }
   }
-  if ($faltas.Count -eq 0) {
+  # A prioridade padrão de uma tarefa registrada é 7 (abaixo do normal), e o vMix que ela abre herda isso.
+  $prioridade = $tarefa.Settings.Priority
+  $prioridadeBaixa = $null -ne $prioridade -and [int]$prioridade -gt 6
+  if ($faltas.Count -gt 0) {
+    Anotar $false ('a tarefa {0} {1}: rode o setup.ps1 de novo' -f $nomeDaTarefa, ($faltas -join '; '))
+  }
+  if ($prioridadeBaixa) {
+    Anotar $false ('a tarefa {0} roda com prioridade baixa ({1}): o vMix abre com prioridade abaixo do normal; rode o setup de novo' -f $nomeDaTarefa, $prioridade)
+  }
+  if ($faltas.Count -eq 0 -and -not $prioridadeBaixa) {
     $quando = 'disparada pelo serviço'
     if ($deLogon) { $quando = 'no logon' }
     Anotar $true ('tarefa {0}: do usuário do vMix, interativa, {1}' -f $nomeDaTarefa, $quando)
-  } else {
-    Anotar $false ('a tarefa {0} {1}: rode o setup.ps1 de novo' -f $nomeDaTarefa, ($faltas -join '; '))
   }
 }
 
