@@ -87,6 +87,21 @@ describe('AdaptadorVmix', () => {
   const nomes = (): string[] => falso.chamadas.map((c) => c.nome);
   const porTitulo = (titulo: string): InputVmix | undefined => falso.inputs.find((i) => i.title === titulo);
 
+  /** Cliente com timeout curto cujo vMix trava (respostas atrasadas 1 s) logo depois da leitura `n` do estado. */
+  function travarDepoisDaLeitura(n: number): ClienteComGancho {
+    const curto = new ClienteComGancho({ url, timeoutMs: 80 });
+    const original = curto.estado.bind(curto);
+    let leituras = 0;
+    jest.spyOn(curto, 'estado').mockImplementation(async () => {
+      leituras += 1;
+      const estado = await original();
+      if (leituras === n) falso.travar(1000);
+      return estado;
+    });
+    adaptador = new AdaptadorVmix(curto, FIXOS, { esperaCargaMs: 300, intervaloMs: 10, log: registrador });
+    return curto;
+  }
+
   beforeEach(async () => {
     erros = [];
     infos = [];
@@ -291,21 +306,6 @@ describe('AdaptadorVmix', () => {
 
     // Revisão final, I1: `VmixSemResposta` só quando a espera terminou sem o vMix responder; o motor tenta de novo.
     describe('VmixSemResposta na carga', () => {
-      /** Cliente com timeout curto cujo vMix trava (respostas atrasadas 1 s) logo depois da leitura `n` do estado. */
-      function travarDepoisDaLeitura(n: number): ClienteComGancho {
-        const curto = new ClienteComGancho({ url, timeoutMs: 80 });
-        const original = curto.estado.bind(curto);
-        let leituras = 0;
-        jest.spyOn(curto, 'estado').mockImplementation(async () => {
-          leituras += 1;
-          const estado = await original();
-          if (leituras === n) falso.travar(1000);
-          return estado;
-        });
-        adaptador = new AdaptadorVmix(curto, FIXOS, { esperaCargaMs: 300, intervaloMs: 10, log: registrador });
-        return curto;
-      }
-
       it('vMix fora durante toda a espera: VmixSemResposta', async () => {
         const curto = new ClienteComGancho({ url, timeoutMs: 80 });
         adaptador = new AdaptadorVmix(curto, FIXOS, { esperaCargaMs: 250, intervaloMs: 10, log: registrador });
@@ -1169,6 +1169,146 @@ describe('AdaptadorVmix', () => {
       expect(removidos).toEqual([b]);
       expect(erros.join('\n')).toMatch(/RemoveInput/);
       expect(falso.inputs.find((i) => i.key === 'k-b')).toBeUndefined();
+    });
+  });
+
+  // O runtime chama depois de reabrir o vMix: os inputs `PO·` sumiram, e nada do que o adaptador lembra vale mais.
+  describe('esquecerInputs', () => {
+    const caminho = '/media/a.mp4';
+
+    it('depois dele, carregar de uma chave já carregada manda AddInput de novo (o vMix reaberto não tem o input)', async () => {
+      await adaptador.carregar('G:item', caminho);
+      const velho = porTitulo(tituloCarga('G:item', caminho));
+      falso.inputs = falso.inputs.filter((i) => i.key !== velho?.key); // o vMix reabriu sem os PO·
+      falso.chamadas.length = 0;
+
+      await adaptador.esquecerInputs();
+      await adaptador.carregar('G:item', caminho);
+
+      expect(nomes()).toEqual(['AddInput', 'SetInputName']);
+      expect(porTitulo(tituloCarga('G:item', caminho))).toBeDefined();
+    });
+
+    it('esquece as chaves guardadas: colocar no ar rejeita sem tocar no vMix, e o PO· que ficou vira órfão', async () => {
+      await adaptador.carregar('G:item', caminho);
+      const titulo = tituloCarga('G:item', caminho);
+      await expect(adaptador.removerOrfaos()).resolves.toEqual([]); // enquanto lembra, o input é dele
+      falso.chamadas.length = 0;
+
+      await adaptador.esquecerInputs();
+
+      await expect(
+        adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 0),
+      ).rejects.toThrow(/G:item: arquivo não carregado/);
+      expect(falso.chamadas).toEqual([]);
+      await expect(adaptador.removerOrfaos()).resolves.toEqual([titulo]);
+    });
+
+    it('não mexe no vMix: esquecer não manda função nenhuma nem lê o estado', async () => {
+      await adaptador.carregar('G:item', caminho);
+      falso.chamadas.length = 0;
+      const leituras = falso.leiturasDeEstado;
+
+      await adaptador.esquecerInputs();
+
+      expect(falso.chamadas).toEqual([]);
+      expect(falso.leiturasDeEstado).toBe(leituras);
+    });
+
+    it('esquece os inputs que o adaptador criou (a memória do que é dele)', async () => {
+      // Só se vê por dentro: com a chave esquecida junto, nada de fora distingue esta memória das outras.
+      const dentro = adaptador as unknown as { proprios: Map<string, string> };
+      await adaptador.carregar('G:item', caminho);
+      expect(dentro.proprios.size).toBe(1);
+
+      await adaptador.esquecerInputs();
+
+      expect(dentro.proprios.size).toBe(0);
+    });
+
+    it('esquece o AddInput sem resposta: a carga seguinte não adota o input que sobrou, manda outro AddInput', async () => {
+      travarDepoisDaLeitura(1); // a leitura de antes do AddInput responde; o AddInput já não
+      await expect(adaptador.carregar('G:item', caminho)).rejects.toBeInstanceOf(VmixSemResposta);
+      const tardio = falso.inputs.find((i) => i.title === 'a.mp4'); // o vMix executou o AddInput sem responder
+      expect(tardio).toBeDefined();
+      falso.travar(0);
+
+      await adaptador.esquecerInputs();
+      await adaptador.carregar('G:item', caminho);
+
+      expect(nomes()).toEqual(['AddInput', 'AddInput', 'SetInputName']);
+      expect(porTitulo(tituloCarga('G:item', caminho))?.key).not.toBe(tardio?.key);
+      expect(falso.chamadas.filter((c) => c.params.Input === tardio?.key)).toEqual([]);
+    });
+
+    it('esquece o input que travou enquanto abria: a carga seguinte não o retoma, manda outro AddInput', async () => {
+      const lento = '/media/lento.mp4';
+      falso.duracaoDe(lento, null); // nasce com duração 0, abrindo
+      travarDepoisDaLeitura(2); // a leitura que vê o input novo responde; as da espera pela duração, não
+      await expect(adaptador.carregar('G:item', lento)).rejects.toBeInstanceOf(VmixSemResposta);
+      const criado = falso.inputs.find((i) => i.title === 'lento.mp4');
+      expect(criado).toBeDefined();
+      falso.travar(0);
+      criado!.duracaoMs = 60_000;
+      falso.duracaoDe(lento, 60_000);
+
+      await adaptador.esquecerInputs();
+      await adaptador.carregar('G:item', lento);
+
+      expect(nomes()).toEqual(['AddInput', 'AddInput', 'SetInputName']);
+      expect(porTitulo(tituloCarga('G:item', lento))?.key).not.toBe(criado?.key);
+    });
+
+    it('esquece as cargas abandonadas: o mesmo nome de outra pasta carrega, sem a dúvida sobre o input novo', async () => {
+      adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 150, intervaloMs: 10, log: registrador });
+      cliente.reterAddInput = true;
+      await expect(adaptador.carregar('G:a', '/pasta1/abertura.mp4')).rejects.toThrow(/AddInput/);
+      cliente.reterAddInput = false;
+      cliente.retidos.length = 0; // o pedido da abandonada se perdeu: o vMix foi reaberto
+
+      await adaptador.esquecerInputs();
+
+      await expect(adaptador.carregar('G:b', '/pasta2/abertura.mp4')).resolves.toBeUndefined();
+      expect(porTitulo(tituloCarga('G:b', '/pasta2/abertura.mp4'))).toBeDefined();
+    });
+
+    it('esquece o último pedido de gravação: logo depois de iniciar, parar volta a conferir o estado', async () => {
+      falso.aoReceber = (nome) => (nome === 'StartRecording' ? 200 : undefined); // aceita, mas o estado não muda
+      await adaptador.iniciarGravacao();
+
+      await adaptador.esquecerInputs();
+      await adaptador.pararGravacao();
+
+      expect(nomes()).toEqual(['StartRecording']);
+    });
+
+    it('com uma carga em andamento, só esvazia depois dela (e a chave que ela guardou também é esquecida)', async () => {
+      falso.travar(30);
+      const ordem: string[] = [];
+
+      const carga = adaptador.carregar('G:item', caminho).then(() => ordem.push('carga'));
+      const esquecida = adaptador.esquecerInputs().then(() => ordem.push('esquecer'));
+      await Promise.all([carga, esquecida]);
+      falso.travar(0);
+
+      expect(ordem).toEqual(['carga', 'esquecer']);
+      expect(porTitulo(tituloCarga('G:item', caminho))).toBeDefined();
+      await expect(
+        adaptador.colocarNoAr({ tipo: 'carregado', chave: 'G:item' }, { tipo: 'corte' }, 0),
+      ).rejects.toThrow(/arquivo não carregado/);
+    });
+
+    it('uma carga que falhou antes não impede: a fila segue e ele resolve', async () => {
+      falso.duracaoDe('/media/quebrado.mp4', null);
+      adaptador = new AdaptadorVmix(cliente, FIXOS, { esperaCargaMs: 100, intervaloMs: 10, log: registrador });
+
+      const [carga, esquecer] = await Promise.allSettled([
+        adaptador.carregar('G:ruim', '/media/quebrado.mp4'),
+        adaptador.esquecerInputs(),
+      ]);
+
+      expect(carga.status).toBe('rejected');
+      expect(esquecer.status).toBe('fulfilled');
     });
   });
 });

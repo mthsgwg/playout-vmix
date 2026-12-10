@@ -147,6 +147,22 @@ export class AdaptadorVmix implements PortaVmix {
     return this.serializar(() => this.removerOrfaosAgora());
   }
 
+  /**
+   * O vMix foi reaberto (pelo vigia): os inputs `PO·` sumiram e nada do que esta instância lembra sobre eles vale mais.
+   * Entra na fila, depois da carga em andamento, e esvazia as chaves guardadas, os inputs criados, as cargas abandonadas,
+   * as sem resposta e o último pedido de gravação. Não fala com o vMix.
+   */
+  esquecerInputs(): Promise<void> {
+    return this.serializar(async () => {
+      this.guardados.clear();
+      this.proprios.clear();
+      this.abandonadas = [];
+      this.semRespostaNaAbertura.clear();
+      this.semRespostaNoAddInput.clear();
+      this.ultimoPedidoDeGravacao = null;
+    });
+  }
+
   async colocarNoAr(fonte: FonteVmix, transicao: Transicao, posicaoMs: number): Promise<void> {
     const rotulo = rotuloVmix(fonte);
     const referencia = this.referenciaDe(fonte);
