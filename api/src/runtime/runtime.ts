@@ -34,6 +34,11 @@ const CICLO_RECENTE_MS = 10_000;
  * a cada volta; só uma leitura que parou de vez o deixa sem saber.
  */
 const GRAVANDO_VALE_MS = 15_000;
+/**
+ * Por quanto tempo uma leitura presa no detector ainda prova que o vMix responde (o vigia: `contextoDoVigia`). A mesma
+ * conta do `GRAVANDO_VALE_MS`: cerca de 3 vezes a leitura mais lenta; uma leitura que não termina em 15 s não cega o vigia.
+ */
+const DETECTANDO_VALE_MS = 15_000;
 
 export interface FonteDeGrades {
   /** A grade armada de agora, ou `null` se não há. Sem motor, é chamada a cada ciclo (250 ms): precisa ser barata. */
@@ -119,6 +124,11 @@ interface Corrente {
   ultimoTickOk: Instante | null;
   /** O instante de cada `vmix.estado()` que deu certo em `lerSinais` (a última); `null` antes da primeira. */
   ultimaLeituraOk: Instante | null;
+  /**
+   * Com uma leitura em andamento dentro do detector (o `estado()` dela já deu certo): o instante em que ela começou;
+   * senão `null`. Durante esse tempo não há leitura nova do estado, e o vMix que respondeu no começo dela não está calado.
+   */
+  detectandoDesde: Instante | null;
 }
 
 /** Início do primeiro item; sem um fixo no começo a grade é inválida e o motor, ao nascer, diz por quê. */
@@ -345,11 +355,13 @@ export class Runtime {
       corrente.ultimaLeituraOk = agora;
       // A grade encerrou durante a leitura: nenhum snapshot fora dela.
       if (this.corrente !== corrente) return;
+      corrente.detectandoDesde = agora;
       await corrente.detector.observar(estado, agora);
       this.falhaDetector.passou();
     } catch (erro) {
       this.falhaDetector.falhou(erro);
     } finally {
+      corrente.detectandoDesde = null;
       this.lendo = false;
     }
   }
@@ -482,6 +494,7 @@ export class Runtime {
       ticksLiberados: inputs.length === 0,
       ultimoTickOk: null,
       ultimaLeituraOk: null,
+      detectandoDesde: null,
     };
   }
 
@@ -531,15 +544,31 @@ export class Runtime {
   }
 
   /**
-   * O que o vigia recebe a cada passo. Antes da primeira leitura boa deste motor, a "última resposta" é a criação dele
-   * menos o silêncio que abre uma falta (`OLHAR_APOS_MS`): o vMix ainda não respondeu a este motor, e o vigia olha desde o
-   * primeiro passo, em vez de aprender o PID de um vMix que ainda está carregando. O `manual` é lido na hora em que o
-   * vigia pergunta: um "Assumir manual" no meio de um passo lento vale para o resto dele.
+   * A última vez que o vMix respondeu a este motor, para o vigia. Três casos, nesta ordem:
+   * - Uma leitura presa no detector (snapshot de uma live sem sinal: até ~5,5 s) cujo `estado()` já deu certo: não há
+   *   leitura nova do estado enquanto ela dura, mas o vMix respondeu e os snapshots dela falam com ele (e têm prazo).
+   *   Vale `agora`, para o silêncio dela não parecer um vMix calado. Só por `DETECTANDO_VALE_MS`: um detector que não
+   *   termina não pode deixar o vigia cego, e depois do prazo volta a valer a regra seguinte.
+   * - Senão, o instante da última leitura que deu certo (ela termina, e o vMix que cala depois da detecção abre a
+   *   falta contada dessa leitura).
+   * - Antes da primeira leitura boa deste motor (R5): a criação dele menos o silêncio que abre uma falta
+   *   (`OLHAR_APOS_MS`). O vMix ainda não respondeu a este motor, e o vigia olha desde o primeiro passo, em vez de
+   *   aprender o PID de um vMix que ainda está carregando.
+   */
+  private ultimaRespostaDoVmix(corrente: Corrente, agora: Instante): Instante {
+    const detectandoDesde = corrente.detectandoDesde;
+    if (detectandoDesde !== null && agora - detectandoDesde <= DETECTANDO_VALE_MS) return agora;
+    return corrente.ultimaLeituraOk ?? corrente.criadoEm - OLHAR_APOS_MS;
+  }
+
+  /**
+   * O que o vigia recebe a cada passo. O `manual` é lido na hora em que o vigia pergunta: um "Assumir manual" no meio de
+   * um passo lento vale para o resto dele.
    */
   private contextoDoVigia(corrente: Corrente, agora: Instante): ContextoDoVigia {
     const { motor, data } = corrente;
     return {
-      ultimaRespostaEm: corrente.ultimaLeituraOk ?? corrente.criadoEm - OLHAR_APOS_MS,
+      ultimaRespostaEm: this.ultimaRespostaDoVmix(corrente, agora),
       get manual(): boolean {
         return motor.manual;
       },

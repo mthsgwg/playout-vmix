@@ -133,14 +133,17 @@ function conferirGrade(grade: GradeDoDia, tempos: Tempos): Instante {
 /**
  * Liga os adaptadores reais ao `Runtime`: vMix, NTV-GC, avisos (Telegram com fila, ou o log), snapshots do detector de
  * sinal e sinal de vida. `config.vmix.inputs` já são keys (ver `prepararEnsaio`). Não faz nenhuma chamada: só `iniciar`
- * liga os laços, e o runtime só mexe no vMix a partir de 10 min antes do primeiro item.
+ * liga os laços, e o runtime só mexe no vMix a partir de 10 min antes do primeiro item. Nunca com o vigia que reabre o
+ * vMix (`vmix.reabrir`): isso é do serviço.
  */
 export function montarEnsaio(config: ConfigPlayout, grade: GradeDoDia, deps: DependenciasEnsaio = {}): Ensaio {
   const log = deps.log ?? registradorConsole;
   const adaptadores = montarAdaptadores(config, { log, telegramUrlBase: deps.telegramUrlBase });
   const { telegram } = adaptadores;
-  // Sem ganchos: o ensaio não guarda nada, e o motor nasce sem sementes.
-  const runtime = montarRuntime(config, adaptadores, { gradeEm: () => grade }, {}, log);
+  // Sem ganchos: o ensaio não guarda nada, e o motor nasce sem sementes. Sem vigia: a configuração pode ter `vmix.reabrir`
+  // (a cópia do exemplo tem), mas quem reabre o vMix é o serviço; o ensaio nunca dispara a tarefa.
+  const semVigia = { ...config, vmix: { ...config.vmix, reabrir: null } };
+  const runtime = montarRuntime(semVigia, adaptadores, { gradeEm: () => grade }, {}, log);
 
   return {
     runtime,

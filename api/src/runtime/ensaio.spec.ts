@@ -239,6 +239,30 @@ describe('prepararEnsaio', () => {
     expect(gc.requisicoes).toEqual([]);
   });
 
+  // Desenho do Plano 5, §7.1: "sem vmix.reabrir, ninguém vigia: é o caso do Mac e do npm run ensaio". A cópia do exemplo
+  // da configuração traz o bloco `vmix.reabrir`, e o ensaio não pode tratá-lo: quem reabre o vMix é o serviço.
+  it('o ensaio não tem vigia do vMix, mesmo com vmix.reabrir na configuração', async () => {
+    const { data, hora } = brasilia(Date.now() + 5 * 60_000);
+    const grade = {
+      data,
+      itens: [{ id: 'a', nome: 'Programa A', inicio: hora, tipo: 'gravado', arquivo: CAMINHO, duracao: '00:05:00' }],
+    };
+    const config = configJson(vmixUrl, gcUrl, {
+      vmix: {
+        url: vmixUrl,
+        inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' },
+        pastaSnapshots: 'snapshots-do-teste',
+        reabrir: { programa: 'C:\\Program Files (x86)\\vMix\\vMix64.exe', preset: 'D:\\vMix\\playout.vmix' },
+      },
+    });
+    ensaio = await prepararEnsaio(config, grade, { log: registro.log });
+
+    // Dentro dos 10 min do preparo o motor nasce; com um vigia, `estadoDoVigia()` seria `{ situacao: 'ok', ... }`.
+    await ensaio.runtime.ciclo(Date.now());
+    expect(ensaio.runtime.motor).not.toBeNull();
+    expect(ensaio.runtime.estadoDoVigia()).toBeNull();
+  });
+
   it('o log da partida resume o que foi resolvido e nunca mostra token nem URL do sinal de vida', async () => {
     const telegram = new ServidorHttpFalso();
     const urlTelegram = await telegram.iniciar();

@@ -180,6 +180,9 @@ Só com as **três coisas ao mesmo tempo**:
 - o operador **não assumiu o manual**;
 - a configuração tem `vmix.reabrir`.
 
+O ensaio (`npm run ensaio`) **nunca** vigia o vMix, mesmo que a configuração dele tenha `vmix.reabrir` (a cópia do
+exemplo tem): quem reabre o vMix é o serviço.
+
 **Fora da grade, ninguém vigia** (o serviço não lê nem manda nada ao vMix). O buraco que isso deixa: se o vMix fecha
 na madrugada, entre duas grades do fim de semana, ele só volta no preparo da próxima grade, quando o vigia vê o vMix
 fechado e o reabre na hora; até lá a Rede Minas fica sem saída pelo vMix. No manual, o vigia **não reabre** (o operador
@@ -189,7 +192,9 @@ reabre o vMix".
 ### Os casos e os prazos
 
 O serviço lê o estado do vMix a cada 0,25 s. O vigia abre uma **falta** quando a última leitura que deu certo tem
-**2 s** ou mais; aí olha o Windows (o processo do vMix e se o usuário do vMix está logado) e decide:
+**2 s** ou mais; aí olha o Windows (o processo do vMix e se o usuário do vMix está logado) e decide. Uma leitura que
+demora no detector de sinal das lives (a espera do snapshot de uma live sem sinal, até ~5,5 s) não é silêncio do vMix: o
+vMix que respondeu no começo dela conta como respondendo enquanto ela dura (até 15 s).
 
 | O que ele vê | O que faz |
 | --- | --- |
