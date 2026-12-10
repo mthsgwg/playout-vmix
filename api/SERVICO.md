@@ -106,6 +106,12 @@ O que vale saber ao usar:
   vídeos (`.mp4`, `.mov`, `.mxf`, `.m4v`, `.avi`, `.mkv`, `.ts`, `.mts`, `.m2ts`, `.mpg`, `.mpeg` e `.wmv`) com a data, o
   tamanho e a duração; as durações que faltam são lidas pelo `ffprobe`, uma de cada vez, e guardadas na memória (um
   reinício as esquece).
+  **Vídeo que o serviço não consegue ler** (sem permissão, em uso por outro programa, atalho quebrado): a **escolha do
+  episódio** (a prévia, o plano, o armar e o reescolher) falha, com o nome do vídeo e o motivo, como `não deu para ler o
+  vídeo "D:\Programas\Jornal\ep.mp4" (EBUSY)`, em vez de pular o vídeo e escolher um episódio mais antigo; resolva o
+  arquivo e tente de novo. O **Escolher…** deixa esse vídeo fora da lista e escreve no log uma linha (`Escolher…: o vídeo
+  "..." não pôde ser lido (EBUSY); fica fora da lista`), uma vez por vídeo enquanto o serviço roda. O vídeo que sumiu
+  no meio da leitura, ou que não é arquivo, fica fora sem erro.
   **Limitação conhecida:** atalhos (links simbólicos) para **pastas** não são seguidos nem listados, mas um atalho para
   um **arquivo de vídeo** dentro de uma pasta liberada aparece na lista e pode ser lido; não aponte atalhos para fora das
   pastas liberadas.

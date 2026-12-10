@@ -199,6 +199,19 @@ describe('plano previsto', () => {
       expect(midia.duracaoMs).toHaveBeenCalledTimes(1);
     });
 
+    it('vídeo da pasta que não dá para ler: um problema com o nome dele, sem episódio escolhido', async () => {
+      await subir();
+      // O disco de verdade rejeita assim (`ArquivosDoDisco.listar`); só a pasta A falha, a C segue.
+      const listar = disco.listar;
+      jest.spyOn(disco, 'listar').mockImplementation((pasta) =>
+        pasta === 'D:\\P\\A' ? Promise.reject(new Error(`não deu para ler o vídeo "${A1}" (EBUSY)`)) : listar(pasta),
+      );
+      await salvarModelo(6, A_B_C);
+      const { body } = await http.get('/api/modelos/6/plano').expect(200);
+      expect(body.problemas).toEqual([{ itemId: 'a', texto: `não deu para ler o vídeo "${A1}" (EBUSY)` }]);
+      expect(body.itens.map((i: ItemJson) => i.arquivo !== null)).toEqual([false, true, true]);
+    });
+
     it('ffprobe que falha: problema com o motivo, arquivo sem duração', async () => {
       await subir({ [A1]: -1, [B]: 20 * MIN });
       await salvarModelo(6, A_B_C);

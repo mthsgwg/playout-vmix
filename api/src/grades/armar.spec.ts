@@ -269,6 +269,22 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(midia.duracaoMs).not.toHaveBeenCalled();
     });
 
+    it('armar com um vídeo da pasta que não dá para ler: 422 com o nome dele, e a grade não arma', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4', ANTES), arq('D:\\Jornal\\ep-2.mp4', RECENTE)];
+      await rascunho(servico, [gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal'))]);
+      const antes = await guardada(servico);
+      // O disco de verdade rejeita assim (`ArquivosDoDisco.listar`) quando um vídeo da pasta não pode ser lido.
+      jest.mocked(arquivos.listar).mockRejectedValueOnce(new Error('não deu para ler o vídeo "D:\\Jornal\\ep-2.mp4" (EBUSY)'));
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
+      expect(res.status).toBe(422);
+      expect(res.body.message).toEqual(['"Jornal": não deu para ler o vídeo "D:\\Jornal\\ep-2.mp4" (EBUSY)']);
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect(await guardada(servico)).toEqual(antes);
+      expect(await textosDosEventos(servico)).toEqual([]);
+    });
+
     it('armar sem live não lê o vMix', async () => {
       const servico = await subir();
       soltos = [arq('D:\\abertura.mp4')];

@@ -59,7 +59,7 @@ export interface DependenciasServico {
  */
 export function criarDependencias(config: ConfigPlayout, log: Registrador): DependenciasServico {
   const adaptadores = montarAdaptadores(config, { log });
-  const disco = new ArquivosDoDisco();
+  const disco = new ArquivosDoDisco({ log });
   return {
     relogio: () => Date.now(),
     log,

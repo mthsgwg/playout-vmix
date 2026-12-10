@@ -1,6 +1,7 @@
 import { Stats } from 'node:fs';
 import { readdir, stat, statfs } from 'node:fs/promises';
 import { join } from 'node:path';
+import { escreverNoLog, Registrador } from '../adaptadores/registrador';
 import { Instante } from '../motor';
 import { ehVideo } from './episodio';
 
@@ -50,30 +51,66 @@ const infoDe = (caminho: string, s: Stats): InfoArquivo => ({
   tamanho: s.size,
 });
 
+/** Um vídeo que o `stat` não conseguiu ler, e por quê: o `code` do sistema ('EACCES', 'EBUSY'...) ou, sem ele, a mensagem. */
+interface VideoIlegivel {
+  caminho: string;
+  motivo: string;
+}
+
+function motivoDe(erro: unknown): string {
+  const codigo = codigoDe(erro);
+  if (typeof codigo === 'string' && codigo !== '') return codigo;
+  return erro instanceof Error ? erro.message : String(erro);
+}
+
 /**
  * Os vídeos (`ehVideo`) de `pasta` entre os `nomes`, sem ler (`stat`) o que não é vídeo: numa pasta de rede, cada
- * leitura custa. O que sumiu no meio do caminho, o que é pasta e o vídeo que não dá para ler (sem permissão, atalho
- * quebrado...) ficam de fora, sem derrubar a lista inteira.
+ * leitura custa. O que sumiu no meio do caminho (ENOENT) e o que não é arquivo (uma pasta com nome de vídeo) ficam de
+ * fora, sem erro. O vídeo que não dá para ler (sem permissão, em uso, atalho quebrado...) é outra coisa: com `'falhar'`
+ * rejeita com o nome dele (o primeiro, na ordem de `nomes`), porque pular em silêncio deixaria um episódio mais antigo
+ * ser escolhido como se fosse o mais novo; com `'pular'` fica de fora e vem em `ilegiveis`, para quem chamou avisar.
  */
-async function soVideos(pasta: string, nomes: readonly string[]): Promise<InfoArquivo[]> {
-  const itens = await Promise.all(
-    nomes.filter(ehVideo).map(async (nome) => {
+async function soVideos(
+  pasta: string,
+  nomes: readonly string[],
+  seIlegivel: 'falhar' | 'pular',
+): Promise<{ videos: InfoArquivo[]; ilegiveis: VideoIlegivel[] }> {
+  const lidos = await Promise.all(
+    nomes.filter(ehVideo).map(async (nome): Promise<InfoArquivo | VideoIlegivel | null> => {
       const caminho = join(pasta, nome);
       try {
-        const s = await stat(caminho);
-        return s.isFile() ? infoDe(caminho, s) : null;
-      } catch {
-        return null;
+        const s = await statOuNada(caminho);
+        return s !== null && s.isFile() ? infoDe(caminho, s) : null;
+      } catch (erro) {
+        return { caminho, motivo: motivoDe(erro) };
       }
     }),
   );
-  return itens.filter((i): i is InfoArquivo => i !== null);
+  const videos: InfoArquivo[] = [];
+  const ilegiveis: VideoIlegivel[] = [];
+  for (const lido of lidos) {
+    if (lido === null) continue;
+    if ('motivo' in lido) ilegiveis.push(lido);
+    else videos.push(lido);
+  }
+  if (seIlegivel === 'falhar' && ilegiveis.length > 0) {
+    throw new Error(`não deu para ler o vídeo "${ilegiveis[0].caminho}" (${ilegiveis[0].motivo})`);
+  }
+  return { videos, ilegiveis };
 }
 
 /** Ordem de nome sem diferença de maiúsculas (e com os acentos no lugar), a de um explorador de arquivos. */
 const porNome = (a: string, b: string): number => a.localeCompare(b, 'pt-BR', { sensitivity: 'accent' });
 
 export class ArquivosDoDisco implements SistemaDeArquivos, NavegadorDePastas {
+  /** Os caminhos de vídeo ilegível que o **Escolher…** já pôs no log: a tela relê a pasta a cada abertura, e a linha repetiria. */
+  private readonly jaNoLog = new Set<string>();
+  private readonly log: Registrador | undefined;
+
+  constructor(opcoes: { log?: Registrador } = {}) {
+    this.log = opcoes.log;
+  }
+
   async info(caminho: string): Promise<InfoArquivo> {
     const s = await statOuNada(caminho);
     // Com o `code` do sistema: é por ele que a rota diz 404 (e não pelo texto).
@@ -91,7 +128,8 @@ export class ArquivosDoDisco implements SistemaDeArquivos, NavegadorDePastas {
       if (codigoDe(erro) === 'ENOTDIR') throw new Error(`"${pasta}" não é uma pasta`);
       throw erro;
     }
-    return soVideos(pasta, nomes);
+    // A escolha do episódio não pode pular um vídeo: o mais novo podia ser justamente o que não deu para ler.
+    return (await soVideos(pasta, nomes, 'falhar')).videos;
   }
 
   async conteudo(pasta: string): Promise<{ pastas: string[]; arquivos: InfoArquivo[] }> {
@@ -103,7 +141,17 @@ export class ArquivosDoDisco implements SistemaDeArquivos, NavegadorDePastas {
       .map((e) => e.name)
       .sort(porNome);
     const nomes = entradas.filter((e) => !e.isDirectory()).map((e) => e.name);
-    return { pastas: subpastas.map((nome) => join(pasta, nome)), arquivos: await soVideos(pasta, nomes) };
+    // A tela só mostra o que há: o vídeo ilegível fica fora da lista, e o log diz que ele existe.
+    const { videos, ilegiveis } = await soVideos(pasta, nomes, 'pular');
+    for (const { caminho, motivo } of ilegiveis) this.avisarIlegivel(caminho, motivo);
+    return { pastas: subpastas.map((nome) => join(pasta, nome)), arquivos: videos };
+  }
+
+  /** Uma linha de log por caminho, a primeira vez que ele aparece ilegível. */
+  private avisarIlegivel(caminho: string, motivo: string): void {
+    if (this.log === undefined || this.jaNoLog.has(caminho)) return;
+    this.jaNoLog.add(caminho);
+    escreverNoLog(this.log, 'erro', `Escolher…: o vídeo "${caminho}" não pôde ser lido (${motivo}); fica fora da lista`);
   }
 
   async espacoLivre(pasta: string): Promise<number> {

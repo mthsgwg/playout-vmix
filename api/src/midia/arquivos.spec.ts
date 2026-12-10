@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ArquivosDoDisco } from './arquivos';
@@ -15,8 +15,13 @@ describe('ArquivosDoDisco', () => {
   });
   afterEach(async () => {
     jest.restoreAllMocks();
+    // Um teste que tirou a permissão da pasta devolve antes de acabar; isto garante que ela some mesmo se ele falhar.
+    await chmod(pasta, 0o755).catch(() => undefined);
     await rm(pasta, { recursive: true, force: true });
   });
+
+  /** Sem permissão de verdade não há como fazer o `stat` falhar com EACCES: o root passa por tudo, e o Windows não usa o `chmod`. */
+  const itComPermissoes = process.platform === 'win32' || process.getuid?.() === 0 ? it.skip : it;
 
   /** Os caminhos que o `stat` de `node:fs/promises` lê daqui em diante. */
   function espiarStat(): string[] {
@@ -27,6 +32,13 @@ describe('ArquivosDoDisco', () => {
       return (original as (...args: unknown[]) => unknown)(caminho, ...resto);
     }) as typeof promessas.stat);
     return lidos;
+  }
+
+  /** Faz o `stat` de `falha` (um caminho) rejeitar com `erro`; o dos demais caminhos segue o de verdade. */
+  function falharStatDe(falha: string, erro: Error): void {
+    const original = promessas.stat;
+    jest.spyOn(promessas, 'stat').mockImplementation(((caminho: string, ...resto: unknown[]) =>
+      caminho === falha ? Promise.reject(erro) : (original as (...args: unknown[]) => unknown)(caminho, ...resto)) as typeof promessas.stat);
   }
 
   /** Cria um arquivo com `conteudo` e a data de modificação `iso`. */
@@ -80,9 +92,41 @@ describe('ArquivosDoDisco', () => {
     expect(lidos).toEqual([a]);
   });
 
-  it('listar: um vídeo que não dá para ler (stat falha) fica de fora, sem derrubar a lista', async () => {
+  itComPermissoes('listar: vídeo que não dá para ler rejeita com o nome dele e o código', async () => {
     const a = await criar('a.mp4', 'aaa', '2026-12-01T10:00:00Z');
-    await symlink('laco.mp4', join(pasta, 'laco.mp4')); // aponta para si mesmo: o stat dá ELOOP
+    await criar('b.mp4', 'bb', '2026-12-02T10:00:00Z');
+    // Sem a permissão de execução da pasta, o `readdir` funciona e o `stat` de cada arquivo dá EACCES.
+    await chmod(pasta, 0o444);
+    try {
+      await expect(arquivos.listar(pasta)).rejects.toThrow(`não deu para ler o vídeo "${a}" (EACCES)`);
+    } finally {
+      await chmod(pasta, 0o755);
+    }
+  });
+
+  it('listar: vídeo com atalho quebrado (ELOOP) também rejeita, em vez de ficar de fora', async () => {
+    await criar('a.mp4', 'aaa', '2026-12-01T10:00:00Z');
+    const laco = join(pasta, 'laco.mp4');
+    await symlink('laco.mp4', laco); // aponta para si mesmo: o stat dá ELOOP
+    await expect(arquivos.listar(pasta)).rejects.toThrow(`não deu para ler o vídeo "${laco}" (ELOOP)`);
+  });
+
+  it('listar: erro do stat sem code usa a mensagem do erro no lugar do código', async () => {
+    const a = await criar('a.mp4', 'aaa', '2026-12-01T10:00:00Z');
+    falharStatDe(a, new Error('disco desligado'));
+    await expect(arquivos.listar(pasta)).rejects.toThrow(`não deu para ler o vídeo "${a}" (disco desligado)`);
+  });
+
+  it('listar: vídeo apagado entre o readdir e o stat continua fora, sem erro', async () => {
+    const a = await criar('a.mp4', 'aaa', '2026-12-01T10:00:00Z');
+    const b = await criar('b.mp4', 'bb', '2026-12-02T10:00:00Z');
+    falharStatDe(b, Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' }));
+    expect((await arquivos.listar(pasta)).map((i) => i.caminho)).toEqual([a]);
+  });
+
+  it('listar: o que não é arquivo (uma pasta com nome de vídeo) continua fora, sem erro', async () => {
+    const a = await criar('a.mp4', 'aaa', '2026-12-01T10:00:00Z');
+    await mkdir(join(pasta, 'pasta.mp4'));
     expect((await arquivos.listar(pasta)).map((i) => i.caminho)).toEqual([a]);
   });
 
@@ -142,6 +186,79 @@ describe('ArquivosDoDisco', () => {
       expect(await arquivos.conteudo(pasta)).toEqual({
         pastas: [],
         arquivos: [{ caminho: a, modificadoEm: Date.parse('2026-12-01T10:00:00Z'), tamanho: 1 }],
+      });
+    });
+
+    describe('o vídeo que não dá para ler vai ao log', () => {
+      const log = { info: jest.fn(), erro: jest.fn() };
+      beforeEach(() => jest.clearAllMocks());
+
+      it('uma vez só por caminho, com o código, enquanto o serviço roda', async () => {
+        const comLog = new ArquivosDoDisco({ log });
+        const a = await criar('a.mp4', 'a', '2026-12-01T10:00:00Z');
+        const laco = join(pasta, 'laco.mp4');
+        await symlink('laco.mp4', laco);
+
+        for (let volta = 0; volta < 2; volta++) {
+          expect((await comLog.conteudo(pasta)).arquivos.map((i) => i.caminho)).toEqual([a]);
+        }
+        expect(log.erro).toHaveBeenCalledTimes(1);
+        expect(log.erro).toHaveBeenCalledWith(`Escolher…: o vídeo "${laco}" não pôde ser lido (ELOOP); fica fora da lista`);
+        expect(log.info).not.toHaveBeenCalled();
+      });
+
+      it('cada vídeo ilegível tem a sua linha, e o que aparece depois também', async () => {
+        const comLog = new ArquivosDoDisco({ log });
+        const um = join(pasta, 'um.mp4');
+        await symlink('um.mp4', um);
+        await comLog.conteudo(pasta);
+        const dois = join(pasta, 'dois.mp4');
+        await symlink('dois.mp4', dois);
+        await comLog.conteudo(pasta);
+
+        expect(log.erro.mock.calls.map(([texto]) => texto)).toEqual([
+          `Escolher…: o vídeo "${um}" não pôde ser lido (ELOOP); fica fora da lista`,
+          `Escolher…: o vídeo "${dois}" não pôde ser lido (ELOOP); fica fora da lista`,
+        ]);
+      });
+
+      it('sem code, a mensagem do erro entra no lugar', async () => {
+        const comLog = new ArquivosDoDisco({ log });
+        const a = await criar('a.mp4', 'a', '2026-12-01T10:00:00Z');
+        falharStatDe(a, new Error('disco desligado'));
+        expect((await comLog.conteudo(pasta)).arquivos).toEqual([]);
+        expect(log.erro).toHaveBeenCalledWith(`Escolher…: o vídeo "${a}" não pôde ser lido (disco desligado); fica fora da lista`);
+      });
+
+      it('vídeo apagado no meio do caminho e o que não é arquivo não vão ao log', async () => {
+        const comLog = new ArquivosDoDisco({ log });
+        const a = await criar('a.mp4', 'a', '2026-12-01T10:00:00Z');
+        const b = await criar('b.mp4', 'b', '2026-12-02T10:00:00Z');
+        falharStatDe(b, Object.assign(new Error('ENOENT: no such file or directory'), { code: 'ENOENT' }));
+        expect((await comLog.conteudo(pasta)).arquivos.map((i) => i.caminho)).toEqual([a]);
+        expect(log.erro).not.toHaveBeenCalled();
+      });
+
+      it('um log que falha não derruba a lista', async () => {
+        const log2 = { info: jest.fn(), erro: jest.fn(() => { throw new Error('disco cheio'); }) };
+        const comLog = new ArquivosDoDisco({ log: log2 });
+        await symlink('laco.mp4', join(pasta, 'laco.mp4'));
+        expect(await comLog.conteudo(pasta)).toEqual({ pastas: [], arquivos: [] });
+        expect(log2.erro).toHaveBeenCalledTimes(1);
+      });
+
+      itComPermissoes('sem permissão (EACCES): o vídeo fica fora e vai ao log uma vez só', async () => {
+        const comLog = new ArquivosDoDisco({ log });
+        const a = await criar('a.mp4', 'a', '2026-12-01T10:00:00Z');
+        await chmod(pasta, 0o444);
+        try {
+          await comLog.conteudo(pasta);
+          await comLog.conteudo(pasta);
+        } finally {
+          await chmod(pasta, 0o755);
+        }
+        expect(log.erro).toHaveBeenCalledTimes(1);
+        expect(log.erro).toHaveBeenCalledWith(`Escolher…: o vídeo "${a}" não pôde ser lido (EACCES); fica fora da lista`);
       });
     });
 

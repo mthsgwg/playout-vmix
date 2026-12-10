@@ -410,6 +410,29 @@ describe('grades (a grade de cada data)', () => {
       });
     });
 
+    it('um vídeo da pasta que não dá para ler: o item mostra o motivo, sem episódio, e os outros seguem', async () => {
+      pastas['D:\\Programas\\Jornal'] = [arq('D:\\Programas\\Jornal\\ep.mp4', RECENTE)];
+      await modeloDoSabado([
+        jornal({ id: 'jornal' }),
+        missa({ id: 'missa' }),
+      ]);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      // O disco de verdade rejeita assim (`ArquivosDoDisco.listar`) quando um vídeo da pasta não pode ser lido.
+      jest.mocked(arquivos.listar).mockRejectedValueOnce(new Error('não deu para ler o vídeo "D:\\Programas\\Jornal\\ep.mp4" (EBUSY)'));
+
+      const res = await teste.http.get(`/api/grades/${SABADO}`);
+      expect(res.status).toBe(200);
+      expect(res.body.previa[0]).toEqual({
+        itemId: 'jornal',
+        arquivo: null,
+        antigo: false,
+        erro: 'não deu para ler o vídeo "D:\\Programas\\Jornal\\ep.mp4" (EBUSY)',
+        maisNovo: null,
+        reserva: null,
+      });
+      expect(res.body.previa[1]).toMatchObject({ itemId: 'missa', erro: null });
+    });
+
     it('live sem reserva: reserva null; com pasta de reserva, o episódio mais recente e se é antigo', async () => {
       pastas['D:\\Reservas'] = [arq('D:\\Reservas\\r1.mp4', ANTIGO)];
       await modeloDoSabado([
