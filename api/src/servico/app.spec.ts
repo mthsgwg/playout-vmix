@@ -139,6 +139,18 @@ describe('serviço', () => {
       expect(res.body.vmix.pastaSnapshots).toBe('C:\\playout\\snapshots');
       expect(res.body.vmix.pastaGravacoes).toBe('C:\\playout\\gravacoes');
     });
+
+    it('traz vmix.reabrir: o bloco da configuração, ou null quando o playout não reabre o vMix', async () => {
+      const inputs = { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' };
+      const reabrir = { tarefa: 'PlayoutReabrirVmix', programa: 'C:\\Program Files (x86)\\vMix\\vMix64.exe', preset: 'D:\\vMix\\playout.vmix' };
+      teste = await criarAppDeTeste({ config: lerConfig({ vmix: { inputs, reabrir: { programa: reabrir.programa, preset: reabrir.preset } } }) });
+
+      expect((await teste.http.get('/api/configuracao')).body.vmix.reabrir).toEqual(reabrir);
+      await teste.fechar();
+
+      teste = await criarAppDeTeste({ config: lerConfig({ vmix: { inputs } }) });
+      expect((await teste.http.get('/api/configuracao')).body.vmix.reabrir).toBeNull();
+    });
   });
 
   describe('erros respondem { statusCode, message: string[] }', () => {

@@ -88,6 +88,19 @@ function Configuracao({ config }: { config: ConfiguracaoPublica }) {
         <Campo nome="Input da tela de segurança">{vmix.inputs.telaSeguranca}</Campo>
         <Campo nome="Pasta dos snapshots">{vmix.pastaSnapshots}</Campo>
         <Campo nome="Pasta das gravações">{vmix.pastaGravacoes ?? 'não configurada'}</Campo>
+        <Campo nome="Reabrir o vMix">
+          {vmix.reabrir === null ? (
+            'desligado: o playout não reabre o vMix'
+          ) : (
+            <>
+              <span>pela tarefa {vmix.reabrir.tarefa}</span>
+              <ul>
+                <li>Programa: {vmix.reabrir.programa}</li>
+                <li>Preset: {vmix.reabrir.preset}</li>
+              </ul>
+            </>
+          )}
+        </Campo>
       </Secao>
       <Secao titulo="NTV-GC">
         <Campo nome="Endereço">{ntvGc.url}</Campo>

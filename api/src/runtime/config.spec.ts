@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { TEMPOS_PADRAO } from '../motor';
-import { lerConfig } from './config';
+import { lerConfig, nomeDoProcesso } from './config';
 
 const INPUTS = { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' };
 
@@ -19,7 +20,7 @@ function ler(alterar: (config: Record<string, any>) => void = () => undefined): 
 describe('lerConfig', () => {
   it('só com os inputs fixos: URLs padrão, sem Telegram, sem sinal de vida, tempos padrão', () => {
     expect(lerConfig(minima())).toEqual({
-      vmix: { url: 'http://127.0.0.1:8088', inputs: INPUTS, pastaSnapshots: 'snapshots', pastaGravacoes: null },
+      vmix: { url: 'http://127.0.0.1:8088', inputs: INPUTS, pastaSnapshots: 'snapshots', pastaGravacoes: null, reabrir: null },
       ntvGc: { url: 'http://localhost:3100/api' },
       telegram: null,
       sinalDeVida: null,
@@ -94,6 +95,7 @@ describe('lerConfig', () => {
       inputs: INPUTS,
       pastaSnapshots: 'C:\\playout\\snapshots',
       pastaGravacoes: null,
+      reabrir: null,
     });
     expect(config.ntvGc).toEqual({ url: 'http://localhost:3200/api' });
     expect(config.telegram).toEqual({ token: '123:abc', chatId: '-100123' });
@@ -124,6 +126,134 @@ describe('lerConfig', () => {
   it('"tempos" sobrescreve só os campos dados, os outros ficam como TEMPOS_PADRAO', () => {
     const config = ler((c) => (c.tempos = { quedaParaContingenciaMs: 5000, reservaAposMs: 60_000 }));
     expect(config.tempos).toEqual({ ...TEMPOS_PADRAO, quedaParaContingenciaMs: 5000, reservaAposMs: 60_000 });
+  });
+
+  describe('vmix.reabrir', () => {
+    const PROGRAMA = 'C:\\Program Files (x86)\\vMix\\vMix64.exe';
+    const PRESET = 'D:\\vMix\\playout.vmix';
+
+    it('ausente ou null vale null: o playout não reabre o vMix', () => {
+      expect(lerConfig(minima()).vmix.reabrir).toBeNull();
+      expect(ler((c) => (c.vmix.reabrir = null)).vmix.reabrir).toBeNull();
+    });
+
+    it('completo: o que foi escrito', () => {
+      const config = ler((c) => (c.vmix.reabrir = { tarefa: 'MinhaTarefa', programa: PROGRAMA, preset: PRESET }));
+      expect(config.vmix.reabrir).toEqual({ tarefa: 'MinhaTarefa', programa: PROGRAMA, preset: PRESET });
+    });
+
+    it('sem tarefa: PlayoutReabrirVmix', () => {
+      const config = ler((c) => (c.vmix.reabrir = { programa: PROGRAMA, preset: PRESET }));
+      expect(config.vmix.reabrir).toEqual({ tarefa: 'PlayoutReabrirVmix', programa: PROGRAMA, preset: PRESET });
+    });
+
+    it.each([
+      ['sem preset', 'vmix.reabrir.preset', { programa: PROGRAMA }],
+      ['sem programa', 'vmix.reabrir.programa', { preset: PRESET }],
+      ['preset vazio', 'vmix.reabrir.preset', { programa: PROGRAMA, preset: ' ' }],
+      ['programa que não é texto', 'vmix.reabrir.programa', { programa: 5, preset: PRESET }],
+      ['tarefa vazia', 'vmix.reabrir.tarefa', { tarefa: '', programa: PROGRAMA, preset: PRESET }],
+      ['campo a mais', 'vmix.reabrir.extra', { programa: PROGRAMA, preset: PRESET, extra: 1 }],
+      ['reabrir que não é objeto', 'vmix.reabrir', 'vMix64.exe'],
+    ])('%s: erro com o caminho do campo', (_nome, caminho, reabrir) => {
+      const alterar = (c: any): void => {
+        c.vmix.reabrir = reabrir;
+      };
+      expect(() => ler(alterar)).toThrow(caminho);
+    });
+
+    it.each([
+      ['sem .exe', 'C:\\Program Files (x86)\\vMix\\vMix64'],
+      ['termina em .exe.bat', 'C:\\vMix\\vMix64.exe.bat'],
+      ['só a pasta', 'C:\\Program Files (x86)\\vMix\\'],
+      ['só o .exe, sem nome', 'C:\\vMix\\.exe'],
+      ['aspa simples no nome do processo', "C:\\vMix\\vMix'64.exe"],
+    ])('programa inválido (%s): diz como escrever', (_nome, programa) => {
+      const alterar = (c: any): void => {
+        c.vmix.reabrir = { programa, preset: PRESET };
+      };
+      expect(() => ler(alterar)).toThrow(
+        'vmix.reabrir.programa: deve ser o caminho do .exe do vMix (por exemplo "C:\\\\Program Files (x86)\\\\vMix\\\\vMix64.exe")',
+      );
+    });
+
+    it('programa: .exe sem diferença de maiúsculas, caminho com / e aspa simples numa pasta (não no nome)', () => {
+      expect(ler((c) => (c.vmix.reabrir = { programa: 'C:\\vMix\\VMIX64.EXE', preset: PRESET })).vmix.reabrir?.programa).toBe(
+        'C:\\vMix\\VMIX64.EXE',
+      );
+      expect(ler((c) => (c.vmix.reabrir = { programa: 'C:/vMix/vMix64.exe', preset: PRESET })).vmix.reabrir?.programa).toBe(
+        'C:/vMix/vMix64.exe',
+      );
+      expect(ler((c) => (c.vmix.reabrir = { programa: "D:\\Joe's vMix\\vMix64.exe", preset: PRESET })).vmix.reabrir).not.toBeNull();
+    });
+
+    const COM_REABRIR = (c: any): void => {
+      c.vmix.reabrir = { programa: PROGRAMA, preset: PRESET };
+    };
+    const ERRO_DA_MAQUINA =
+      'vmix.reabrir: com ele, vmix.url precisa apontar para esta máquina (127.0.0.1, localhost ou o nome dela): ' +
+      'o playout não fecha nem abre o vMix de outra máquina';
+
+    it('com reabrir, vmix.url de outra máquina é recusada; sem reabrir, é aceita', () => {
+      const outra = (c: any): void => {
+        c.vmix.url = 'http://outra-maquina:8088';
+      };
+      expect(() =>
+        ler((c) => {
+          outra(c);
+          COM_REABRIR(c);
+        }),
+      ).toThrow(ERRO_DA_MAQUINA);
+      expect(ler(outra).vmix.url).toBe('http://outra-maquina:8088');
+      expect(
+        ler((c) => {
+          outra(c);
+          c.vmix.reabrir = null;
+        }).vmix.url,
+      ).toBe('http://outra-maquina:8088');
+    });
+
+    it.each([
+      'http://127.0.0.1:8088',
+      'http://localhost:8088',
+      'http://LOCALHOST:8088',
+      'http://[::1]:8088',
+      `http://${hostname()}:8088`,
+      `http://${hostname().toUpperCase()}:8088`,
+    ])('com reabrir, vmix.url %s aponta para esta máquina', (url) => {
+      const config = ler((c) => {
+        COM_REABRIR(c);
+        c.vmix.url = url;
+      });
+      expect(config.vmix.url).toBe(url);
+      expect(config.vmix.reabrir).not.toBeNull();
+    });
+
+    it.each(['http://192.168.0.10:8088', 'http://localhost.exemplo.com:8088', 'http://127.0.0.2:8088'])(
+      'com reabrir, vmix.url %s não é esta máquina',
+      (url) => {
+        expect(() =>
+          ler((c) => {
+            COM_REABRIR(c);
+            c.vmix.url = url;
+          }),
+        ).toThrow(ERRO_DA_MAQUINA);
+      },
+    );
+
+    it('a mensagem do erro de URL não repete o endereço escrito (pode ter usuário e senha)', () => {
+      const alterar = (c: any): void => {
+        c.vmix.url = 'http://usuario:SENHA-SECRETA@outra-maquina:8088';
+        c.vmix.reabrir = { programa: PROGRAMA, preset: PRESET };
+      };
+      try {
+        ler(alterar);
+        throw new Error('devia ter recusado');
+      } catch (erro) {
+        expect((erro as Error).message).toBe(ERRO_DA_MAQUINA);
+        expect((erro as Error).message).not.toContain('SENHA-SECRETA');
+      }
+    });
   });
 
   describe('erros dizem o caminho do campo', () => {
@@ -239,6 +369,22 @@ describe('lerConfig', () => {
   });
 });
 
+describe('nomeDoProcesso', () => {
+  it('o nome do arquivo depois da última barra invertida', () => {
+    expect(nomeDoProcesso('C:\\Program Files (x86)\\vMix\\vMix64.exe')).toBe('vMix64.exe');
+  });
+
+  it('o nome do arquivo depois da última barra normal', () => {
+    expect(nomeDoProcesso('/opt/vmix/vMix64.exe')).toBe('vMix64.exe');
+    expect(nomeDoProcesso('C:/Program Files/vMix/vMix64.exe')).toBe('vMix64.exe');
+  });
+
+  it('sem pasta: o próprio nome; barras misturadas: a última vale', () => {
+    expect(nomeDoProcesso('vMix64.exe')).toBe('vMix64.exe');
+    expect(nomeDoProcesso('C:/vMix\\bin/vMix64.exe')).toBe('vMix64.exe');
+  });
+});
+
 describe('exemplos/playout.config.json', () => {
   const exemplo = JSON.parse(readFileSync(join(__dirname, '../../exemplos/playout.config.json'), 'utf8')) as unknown;
 
@@ -258,5 +404,13 @@ describe('exemplos/playout.config.json', () => {
     expect(config.midia).toEqual({ ...padrao.midia, pastas: ['D:\\Programas'] });
     expect(config.conferencia).toEqual(padrao.conferencia);
     expect(config.vmix.pastaGravacoes).toBe('C:\\playout\\gravacoes');
+  });
+
+  it('traz o vmix.reabrir do vMix instalado no lugar de sempre', () => {
+    expect(lerConfig(exemplo).vmix.reabrir).toEqual({
+      tarefa: 'PlayoutReabrirVmix',
+      programa: 'C:\\Program Files (x86)\\vMix\\vMix64.exe',
+      preset: 'D:\\vMix\\playout.vmix',
+    });
   });
 });

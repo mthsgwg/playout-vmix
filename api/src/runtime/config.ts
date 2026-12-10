@@ -1,3 +1,4 @@
+import { hostname } from 'node:os';
 import { TEMPOS_PADRAO, Tempos } from '../motor';
 import { erroNoCampo, juntar, lista, objeto, Objeto, somenteCampos, texto, textoOuNumero } from './campos';
 
@@ -16,6 +17,11 @@ export interface ConfigPlayout {
     pastaSnapshots: string;
     /** Onde o vMix grava; a conferência confere o espaço livre dela. `null` = não configurada, espaço não conferido. */
     pastaGravacoes: string | null;
+    /**
+     * Como o playout reabre o vMix quando ele fecha ou trava: ele só dispara a tarefa agendada do Windows (`tarefa`),
+     * que fecha o vMix (`programa`) e o abre de novo com o `preset`. `null` = o playout não reabre o vMix.
+     */
+    reabrir: { tarefa: string; programa: string; preset: string } | null;
   };
   ntvGc: { url: string };
   /** `null` = os avisos vão só para o log. */
@@ -55,6 +61,7 @@ export interface ConfigPlayout {
 }
 
 export const VMIX_URL_PADRAO = 'http://127.0.0.1:8088';
+export const TAREFA_REABRIR_PADRAO = 'PlayoutReabrirVmix';
 export const NTV_GC_URL_PADRAO = 'http://localhost:3100/api';
 /** Relativa à pasta de onde o ensaio roda. */
 export const PASTA_SNAPSHOTS_PADRAO = 'snapshots';
@@ -69,6 +76,7 @@ export const HORARIO_DA_CONFERENCIA_PADRAO = '18:00';
 export const ESPACO_MINIMO_GB_PADRAO = 50;
 
 const PAPEIS: Array<keyof InputsFixosConfig> = ['redeMinas', 'contingencia', 'telaSeguranca'];
+const HOSTS_DESTA_MAQUINA = ['127.0.0.1', 'localhost', '::1'];
 
 /**
  * `playout.config.json` (ver `exemplos/playout.config.json`) para `ConfigPlayout`. Só os três inputs fixos são
@@ -125,11 +133,56 @@ function numero(valor: unknown, caminho: string, padrao: number, serve: (n: numb
   return valor;
 }
 
-function lerVmix(valor: unknown): ConfigPlayout['vmix'] {
-  const vmix = bloco(valor, 'vmix', ['url', 'inputs', 'pastaSnapshots', 'pastaGravacoes']);
-  const inputs = bloco(vmix.inputs, 'vmix.inputs', PAPEIS);
+/**
+ * O nome do processo de um programa, como o Windows o mostra: o nome do arquivo depois da última `\` ou `/`
+ * (`C:\Program Files (x86)\vMix\vMix64.exe` vale `vMix64.exe`), em qualquer sistema.
+ */
+export function nomeDoProcesso(programa: string): string {
+  return programa.slice(Math.max(programa.lastIndexOf('\\'), programa.lastIndexOf('/')) + 1);
+}
+
+const EXEMPLO_DO_PROGRAMA = 'C:\\\\Program Files (x86)\\\\vMix\\\\vMix64.exe';
+
+/** `vmix.reabrir`: ausente ou `null` desliga; `programa` e `preset` são obrigatórios. */
+function lerReabrir(valor: unknown): ConfigPlayout['vmix']['reabrir'] {
+  if (valor === undefined || valor === null) return null;
+  const reabrir = bloco(valor, 'vmix.reabrir', ['tarefa', 'programa', 'preset']);
+  const programa = texto(reabrir.programa, 'vmix.reabrir.programa');
+  const processo = nomeDoProcesso(programa);
+  // O nome do processo vai entre aspas simples num filtro do PowerShell: uma aspa dentro dele quebraria o filtro.
+  if (!/.\.exe$/i.test(processo) || processo.includes("'")) {
+    throw erroNoCampo(
+      'vmix.reabrir.programa',
+      `deve ser o caminho do .exe do vMix (por exemplo "${EXEMPLO_DO_PROGRAMA}")`,
+    );
+  }
   return {
-    url: url(vmix.url, 'vmix.url', VMIX_URL_PADRAO),
+    tarefa: textoOuPadrao(reabrir.tarefa, 'vmix.reabrir.tarefa', TAREFA_REABRIR_PADRAO),
+    programa,
+    preset: texto(reabrir.preset, 'vmix.reabrir.preset'),
+  };
+}
+
+/** O host de uma URL já validada: sem os colchetes do IPv6 e em minúsculas (como o `URL` o devolve). */
+function hostDaUrl(endereco: string): string {
+  return new URL(endereco).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+}
+
+function lerVmix(valor: unknown): ConfigPlayout['vmix'] {
+  const vmix = bloco(valor, 'vmix', ['url', 'inputs', 'pastaSnapshots', 'pastaGravacoes', 'reabrir']);
+  const inputs = bloco(vmix.inputs, 'vmix.inputs', PAPEIS);
+  const endereco = url(vmix.url, 'vmix.url', VMIX_URL_PADRAO);
+  const reabrir = lerReabrir(vmix.reabrir);
+  // Reabrir o vMix é fechar e abrir um programa desta máquina: com o vMix em outra, o playout mexeria no errado.
+  if (reabrir !== null && ![...HOSTS_DESTA_MAQUINA, hostname().toLowerCase()].includes(hostDaUrl(endereco))) {
+    throw erroNoCampo(
+      'vmix.reabrir',
+      'com ele, vmix.url precisa apontar para esta máquina (127.0.0.1, localhost ou o nome dela): ' +
+        'o playout não fecha nem abre o vMix de outra máquina',
+    );
+  }
+  return {
+    url: endereco,
     inputs: {
       redeMinas: textoOuNumero(inputs.redeMinas, 'vmix.inputs.redeMinas'),
       contingencia: textoOuNumero(inputs.contingencia, 'vmix.inputs.contingencia'),
@@ -138,6 +191,7 @@ function lerVmix(valor: unknown): ConfigPlayout['vmix'] {
     pastaSnapshots: textoOuPadrao(vmix.pastaSnapshots, 'vmix.pastaSnapshots', PASTA_SNAPSHOTS_PADRAO),
     pastaGravacoes:
       vmix.pastaGravacoes === undefined || vmix.pastaGravacoes === null ? null : texto(vmix.pastaGravacoes, 'vmix.pastaGravacoes'),
+    reabrir,
   };
 }
 

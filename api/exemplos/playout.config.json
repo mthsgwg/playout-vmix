@@ -3,7 +3,12 @@
     "url": "http://127.0.0.1:8088",
     "inputs": { "redeMinas": "2", "contingencia": "CONTINGENCIA", "telaSeguranca": "TELA" },
     "pastaSnapshots": "C:\\playout\\snapshots",
-    "pastaGravacoes": "C:\\playout\\gravacoes"
+    "pastaGravacoes": "C:\\playout\\gravacoes",
+    "reabrir": {
+      "tarefa": "PlayoutReabrirVmix",
+      "programa": "C:\\Program Files (x86)\\vMix\\vMix64.exe",
+      "preset": "D:\\vMix\\playout.vmix"
+    }
   },
   "ntvGc": { "url": "http://localhost:3100/api" },
   "telegram": null,

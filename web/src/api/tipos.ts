@@ -406,6 +406,8 @@ export interface ConfiguracaoPublica {
     inputs: Record<PapelFixo, string>;
     pastaSnapshots: string;
     pastaGravacoes: string | null;
+    /** A tarefa agendada do Windows que reabre o vMix, o programa dele e o preset; `null` = o playout não reabre o vMix. */
+    reabrir: { tarefa: string; programa: string; preset: string } | null;
   };
   ntvGc: { url: string };
   telegram: { configurado: boolean };

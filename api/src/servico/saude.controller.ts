@@ -14,6 +14,8 @@ export interface ConfiguracaoPublica {
     inputs: ConfigPlayout['vmix']['inputs'];
     pastaSnapshots: string;
     pastaGravacoes: string | null;
+    /** O bloco da configuração: `null` = o playout não reabre o vMix. Não tem segredo. */
+    reabrir: ConfigPlayout['vmix']['reabrir'];
   };
   ntvGc: { url: string };
   telegram: { configurado: boolean };
@@ -44,6 +46,10 @@ export function configuracaoPublica(config: ConfigPlayout): ConfiguracaoPublica 
       inputs: { ...vmix.inputs },
       pastaSnapshots: vmix.pastaSnapshots,
       pastaGravacoes: vmix.pastaGravacoes,
+      reabrir:
+        vmix.reabrir === null
+          ? null
+          : { tarefa: vmix.reabrir.tarefa, programa: vmix.reabrir.programa, preset: vmix.reabrir.preset },
     },
     ntvGc: { url: semCredenciais(ntvGc.url) },
     telegram: { configurado: telegram !== null },

@@ -43,6 +43,13 @@ O serviço acrescenta estes (todos opcionais):
 | `conferencia.semanal.horario` | `18:00` | A hora dela, `HH:MM`, de Brasília. |
 | `conferencia.espacoMinimoGb` | `50` | Abaixo disso de espaço livre na pasta de gravações, a conferência avisa. |
 | `vmix.pastaGravacoes` | sem pasta | Onde o vMix grava. Sem ela, a conferência não olha o espaço em disco. |
+| `vmix.reabrir.tarefa` | `PlayoutReabrirVmix` | O nome da tarefa agendada do Windows que fecha e abre o vMix de novo; o playout só a dispara. Veja [Reabrir o vMix](#reabrir-o-vmix). |
+| `vmix.reabrir.programa` | obrigatório, com `vmix.reabrir` | O caminho do `.exe` do vMix, como `"C:\\Program Files (x86)\\vMix\\vMix64.exe"`. Dele sai o nome do processo que o playout procura (`vMix64.exe`), que não pode ter aspa simples. Veja [Reabrir o vMix](#reabrir-o-vmix). |
+| `vmix.reabrir.preset` | obrigatório, com `vmix.reabrir` | O preset (`.vmix`) com que o vMix é aberto de novo, como `"D:\\vMix\\playout.vmix"`. Veja [Reabrir o vMix](#reabrir-o-vmix). |
+
+Sem `vmix.reabrir` (o padrão), o playout não reabre o vMix. Com ele, `vmix.url` precisa apontar para **esta máquina**
+(`127.0.0.1`, `localhost`, `::1` ou o nome dela): o playout não fecha nem abre o vMix de outra máquina, e o serviço não
+sobe com a `vmix.url` de outra.
 
 ## As telas
 

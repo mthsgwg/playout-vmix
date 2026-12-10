@@ -17,6 +17,11 @@ const CONFIG: ConfiguracaoPublica = {
     inputs: { redeMinas: 'Rede Minas', contingencia: 'Contingência', telaSeguranca: 'Tela de segurança' },
     pastaSnapshots: 'C:\\playout\\snapshots',
     pastaGravacoes: 'D:\\Gravacoes',
+    reabrir: {
+      tarefa: 'PlayoutReabrirVmix',
+      programa: 'C:\\Program Files (x86)\\vMix\\vMix64.exe',
+      preset: 'D:\\vMix\\playout.vmix',
+    },
   },
   ntvGc: { url: 'http://localhost:3100/api' },
   telegram: { configurado: true },
@@ -83,6 +88,24 @@ describe('Tela Configurações', () => {
     abrir({ ...CONFIG, vmix: { ...CONFIG.vmix, pastaGravacoes: null } });
     const vmix = await cartao('vMix');
     expect(valorDe(vmix, 'Pasta das gravações')).toHaveTextContent('não configurada');
+  });
+
+  it('vMix com reabrir: "pela tarefa PlayoutReabrirVmix", o programa e o preset', async () => {
+    abrir();
+    const vmix = await cartao('vMix');
+    const reabrir = valorDe(vmix, 'Reabrir o vMix');
+    expect(reabrir).toHaveTextContent('pela tarefa PlayoutReabrirVmix');
+    expect(reabrir).toHaveTextContent('C:\\Program Files (x86)\\vMix\\vMix64.exe');
+    expect(reabrir).toHaveTextContent('D:\\vMix\\playout.vmix');
+    expect(reabrir).not.toHaveTextContent('desligado');
+  });
+
+  it('vMix sem reabrir: "desligado: o playout não reabre o vMix"', async () => {
+    abrir({ ...CONFIG, vmix: { ...CONFIG.vmix, reabrir: null } });
+    const vmix = await cartao('vMix');
+    const reabrir = valorDe(vmix, 'Reabrir o vMix');
+    expect(reabrir).toHaveTextContent('desligado: o playout não reabre o vMix');
+    expect(reabrir).not.toHaveTextContent('pela tarefa');
   });
 
   it('NTV-GC: o endereço', async () => {
