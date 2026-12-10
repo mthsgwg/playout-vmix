@@ -140,6 +140,19 @@ describe('main', () => {
   });
 
   it.each([
+    ['um programa que não é .exe', 'C:\\vMix\\vmix64.bat'],
+    ['um programa com aspa simples no nome', "C:\\vMix\\v'mix64.exe"],
+  ])('%s: a configuração nova não vale, nada é escrito e devolve 2', (_nome, programa) => {
+    const a = ambiente(false);
+    const argv = ARGV.map((valor, i) => (i === 3 ? programa : valor));
+    expect(main(argv, a.deps)).toBe(2);
+    expect(a.escritos).toEqual([]);
+    expect(a.mensagens).toHaveLength(1);
+    expect(a.mensagens[0]).toMatch(/^Erro: a configuração nova não vale: vmix\.reabrir\.programa: /);
+    expect(a.mensagens[0]).not.toContain(programa);
+  });
+
+  it.each([
     ['nenhum argumento', []],
     ['sem --saida', ARGV.slice(2)],
     ['sem --programa', [...ARGV.slice(0, 2), ...ARGV.slice(4)]],

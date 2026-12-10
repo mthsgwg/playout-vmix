@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
+import { lerConfig } from '../runtime/config';
 
 /**
  * Cria `playout.config.json` a partir do modelo `exemplos/playout.config.json`. Quem chama é o `setup.ps1`:
@@ -119,7 +120,7 @@ function escreverNoDisco(caminho: string, texto: string): void {
 
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
 
-/** A linha de comando: 0 criou, 1 a configuração já existe (ou não deu para criar), 2 argumentos errados. */
+/** A linha de comando: 0 criou, 1 a configuração já existe (ou não deu para criar), 2 argumentos errados (ou que dão uma configuração que não vale). */
 export function main(argv: readonly string[], deps: DependenciasCriar = {}): number {
   const existe = deps.existe ?? existsSync;
   const ler = deps.ler ?? lerNoDisco;
@@ -140,10 +141,26 @@ export function main(argv: readonly string[], deps: DependenciasCriar = {}): num
     return 2;
   }
 
+  let texto: string;
   try {
     // O Bloco de Notas antigo grava o UTF-8 com uma marca no começo, que o JSON não aceita.
     const modelo = JSON.parse(ler(MODELO).replace(/^\uFEFF/, '')) as unknown;
-    escrever(arquivo, configNova(modelo, { programa, preset, ffmpeg, dados }));
+    texto = configNova(modelo, { programa, preset, ffmpeg, dados });
+  } catch (falha) {
+    saida(`Erro: não consegui criar a configuração: ${motivoDe(falha)}`);
+    return 1;
+  }
+  // Uma configuração que o serviço recusaria (um --programa que não é .exe, por exemplo) não pode ser escrita: como
+  // uma que já existe nunca é tocada, ela ficaria lá, e rodar de novo com o argumento certo não a trocaria.
+  try {
+    lerConfig(JSON.parse(texto));
+  } catch (falha) {
+    // As mensagens do `lerConfig` só dizem o caminho do campo, nunca o que foi escrito nele.
+    saida(`Erro: a configuração nova não vale: ${motivoDe(falha)}`);
+    return 2;
+  }
+  try {
+    escrever(arquivo, texto);
   } catch (falha) {
     saida(`Erro: não consegui criar a configuração: ${motivoDe(falha)}`);
     return 1;

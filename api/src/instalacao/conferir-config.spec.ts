@@ -12,6 +12,13 @@ const GRAVACOES = 'E:\\Gravacoes';
 const TOKEN = '123:SEGREDO';
 const CHAT = '-1009876543210';
 const SINAL = 'https://hc-ping.example/SEGREDO-DO-SINAL';
+/**
+ * O erro de edição à mão que vaza: o token sem aspas. Aí o `JSON.parse` do Node não dá a posição: cita um pedaço do texto
+ * em volta (`Unexpected token 'a', ..." "token": abc123:SEG"... is not valid JSON`).
+ */
+const JSON_COM_TOKEN_SEM_ASPAS = `{ "telegram": { "token": abc123:SEGREDO, "chatId": "${CHAT}" } }`;
+/** Pedaços do texto acima que nenhuma mensagem sobre ele pode repetir (nem o começo do token, nem o nome do campo). */
+const PEDACOS_DO_TEXTO = ['abc123', ':SEG', 'SEG', CHAT, '"token"', '"chatId"'];
 
 const MODELO = JSON.parse(
   readFileSync(join(__dirname, '..', '..', 'exemplos', 'playout.config.json'), 'utf8'),
@@ -180,14 +187,16 @@ describe('conferirConfig', () => {
   });
 
   describe('configuração que não vale', () => {
-    it('JSON quebrado: só uma linha, sem pedaço do texto', async () => {
-      const quebrado = `{ "telegram": { "token": "${TOKEN}" "chatId": "${CHAT}" } }`;
+    it.each([
+      ['vírgula faltando', `{ "telegram": { "token": "${TOKEN}" "chatId": "${CHAT}" } }`],
+      ['token sem aspas (o Node cita um pedaço do texto)', JSON_COM_TOKEN_SEM_ASPAS],
+    ])('JSON quebrado, %s: só uma linha, sem pedaço do texto', async (_nome, quebrado) => {
       const linhas = await conferirConfig(quebrado, ambiente(TUDO_EXISTE, TUDO_RODA));
       expect(linhas).toHaveLength(1);
       expect(linhas[0].ok).toBe(false);
       expect(linhas[0].texto.startsWith('a configuração não vale: ')).toBe(true);
       expect(linhas[0].texto).not.toContain(TOKEN);
-      expect(linhas[0].texto).not.toContain(CHAT);
+      for (const pedaco of PEDACOS_DO_TEXTO) expect(linhas[0].texto).not.toContain(pedaco);
     });
 
     it('texto vazio e JSON truncado também são uma linha só', async () => {
@@ -229,14 +238,14 @@ describe('conferirConfig', () => {
       [JSON.stringify(completa()), ambiente(TUDO_EXISTE, TUDO_RODA)],
       [JSON.stringify(completa()), ambiente([], [])],
       [`{ "telegram": { "token": "${TOKEN}", "chatId": "${CHAT}" } ]`, ambiente([], [])],
+      [JSON_COM_TOKEN_SEM_ASPAS, ambiente([], [])],
       [JSON.stringify({ ...completa(), tempos: { naoExiste: 1 } }), ambiente([], [])],
     ];
     for (const [texto, amb] of casos) saidas.push(...textos(await conferirConfig(texto, amb)));
     const tudo = saidas.join('\n');
     expect(tudo).not.toContain(TOKEN);
-    expect(tudo).not.toContain('SEGREDO');
-    expect(tudo).not.toContain(CHAT);
     expect(tudo).not.toContain(SINAL);
+    for (const pedaco of PEDACOS_DO_TEXTO) expect(tudo).not.toContain(pedaco);
   });
 });
 
@@ -308,6 +317,14 @@ describe('main', () => {
     expect(tudo).not.toContain('SEGREDO');
     expect(tudo).not.toContain(CHAT);
     expect(tudo).not.toContain(SINAL);
+  });
+
+  it('JSON quebrado com o token sem aspas: a linha ATENÇÃO não cita pedaço do texto', async () => {
+    const { codigo, linhas } = await roda(['--config', ARQUIVO], JSON_COM_TOKEN_SEM_ASPAS, ambiente([], []));
+    expect(codigo).toBe(0);
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0].startsWith('ATENÇÃO  a configuração não vale: ')).toBe(true);
+    for (const pedaco of PEDACOS_DO_TEXTO) expect(linhas[0]).not.toContain(pedaco);
   });
 
   it.each([
