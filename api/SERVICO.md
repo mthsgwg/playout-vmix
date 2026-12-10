@@ -192,9 +192,16 @@ reabre o vMix".
 ### Os casos e os prazos
 
 O serviço lê o estado do vMix a cada 0,25 s. O vigia abre uma **falta** quando a última leitura que deu certo tem
-**2 s** ou mais; aí olha o Windows (o processo do vMix e se o usuário do vMix está logado) e decide. Uma leitura que
-demora no detector de sinal das lives (a espera do snapshot de uma live sem sinal, até ~5,5 s) não é silêncio do vMix: o
-vMix que respondeu no começo dela conta como respondendo enquanto ela dura (até 15 s).
+**2 s** ou mais; aí olha o Windows (o processo do vMix e se o usuário do vMix está logado) e decide. Dois cuidados para
+não confundir o serviço ocupado com um vMix calado:
+
+- A primeira leitura de cada grade: o vigia só começa a vigiar depois que ela termina (deu certo ou não; no máximo os
+  2 s do prazo do cliente do vMix). Se ela falha, a falta abre contada da criação da grade menos esses 2 s.
+- Uma leitura que demora no detector de sinal das lives (a espera do snapshot de uma live sem sinal, até ~5,5 s) não é
+  silêncio do vMix: enquanto ela dura (até 15 s), o vigia conta o vMix como respondendo e, quando ela termina, o silêncio
+  passa a contar do último passo do vigia dentro dela (a cada 0,5 s), não do começo da leitura.
+
+Com a falta aberta, o que o vigia vê no Windows decide:
 
 | O que ele vê | O que faz |
 | --- | --- |

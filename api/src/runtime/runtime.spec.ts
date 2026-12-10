@@ -1107,9 +1107,15 @@ describe('Runtime — o vigia do vMix', () => {
     await runtime.vigiar(h('09:49'));
     expect(vigia.passos).toEqual([]);
 
-    // Antes da primeira leitura boa do motor, "a última resposta" é a criação dele menos o silêncio que abre a falta: o
-    // vMix ainda não respondeu a este motor, e o vigia olha desde o primeiro passo.
+    // R7: o vigia só passa a vigiar o motor quando a primeira tentativa de leitura dele termina (deu certo ou não).
     await ciclo(h('09:50'));
+    await runtime.vigiar(h('09:50') + 250);
+    expect(vigia.passos).toEqual([]);
+
+    // A primeira leitura falhou: "a última resposta" é a criação do motor menos o silêncio que abre a falta (R5). O vMix
+    // ainda não respondeu a este motor, e o vigia olha desde o primeiro passo.
+    leitor.falhaLeitura = new Error('vMix fora');
+    await ler(h('09:50') + 250);
     await runtime.vigiar(h('09:50') + 500);
     expect(vigia.passos).toHaveLength(1);
     expect(vigia.ultimo.agora).toBe(h('09:50') + 500);
@@ -1117,6 +1123,7 @@ describe('Runtime — o vigia do vMix', () => {
     expect(vigia.ultimo.manual).toBe(false);
 
     // Depois: o instante da última leitura que deu certo.
+    leitor.falhaLeitura = null;
     await ler(h('09:50:01'));
     await runtime.vigiar(h('09:50:01') + 500);
     expect(vigia.ultimo.ctx.ultimaRespostaEm).toBe(h('09:50:01'));
@@ -1137,8 +1144,9 @@ describe('Runtime — o vigia do vMix', () => {
 
   it('o contexto: "o que está no ar" sai da linha do motor, no instante do passo', async () => {
     const vigia = new VigiaFalso();
-    const { runtime, ciclo } = montar(gradeA(), { vigia });
+    const { runtime, ciclo, ler } = montar(gradeA(), { vigia });
     await ciclo(h('09:50'));
+    await ler(h('09:50'));
     await runtime.vigiar(h('09:55'));
     expect(vigia.ultimo.ctx.noAr()).toBe('Rede Minas no ar');
     await ciclo(h('10:00'));
@@ -1153,7 +1161,7 @@ describe('Runtime — o vigia do vMix', () => {
 
   it('a leitura boa de um motor não vale para o motor seguinte', async () => {
     const vigia = new VigiaFalso();
-    const { runtime, fonte, ciclo, ler } = montar(gradeA(), { vigia });
+    const { runtime, fonte, leitor, ciclo, ler } = montar(gradeA(), { vigia });
     await ciclo(h('09:50'));
     await ler(h('09:50:01'));
     await ciclo(h('10:00'));
@@ -1163,11 +1171,14 @@ describe('Runtime — o vigia do vMix', () => {
     fonte.grade = grade([gravado('B', 30, '2026-11-30 10:00')], [], '2026-11-30');
     await ciclo(h('2026-11-30 09:50'));
     expect(runtime.motor).not.toBeNull();
+    // A primeira leitura do motor novo falha: vale a criação dele, não a leitura boa do motor anterior.
+    leitor.falhaLeitura = new Error('vMix fora');
+    await ler(h('2026-11-30 09:50') + 250);
     await runtime.vigiar(h('2026-11-30 09:50') + 500);
     expect(vigia.ultimo.ctx.ultimaRespostaEm).toBe(h('2026-11-30 09:50') - OLHAR_APOS_MS);
   });
 
-  it('um detector preso por mais de 15 s não cega o vigia: passado o prazo, a última resposta volta a ser a da leitura', async () => {
+  it('um detector preso por mais de 15 s não cega o vigia: passado o prazo, o silêncio volta a contar do último passo dentro dele', async () => {
     const vigia = new VigiaFalso();
     const { runtime, detectores, ciclo, ler } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), { vigia });
     await ciclo(h('09:55'));
@@ -1178,26 +1189,29 @@ describe('Runtime — o vigia do vMix', () => {
     await esvaziar();
     expect(detectores[0].retidas).toHaveLength(1);
 
-    // Dentro do prazo, o vMix conta como respondendo agora; passado o prazo (15 s), volta a valer a leitura boa.
+    // Dentro do prazo, o vMix conta como respondendo agora. Passado o prazo (15 s), a última resposta fica no último passo
+    // do vigia dentro dele, e a partir daí o silêncio volta a contar: o detector preso não cega o vigia para sempre.
     await runtime.vigiar(t0 + 250 + 15_000);
     expect(vigia.ultimo.ctx.ultimaRespostaEm).toBe(t0 + 250 + 15_000);
     await runtime.vigiar(t0 + 250 + 15_500);
-    expect(vigia.ultimo.ctx.ultimaRespostaEm).toBe(t0 + 250);
+    expect(vigia.ultimo.ctx.ultimaRespostaEm).toBe(t0 + 250 + 15_000);
+    await runtime.vigiar(t0 + 250 + 17_000);
+    expect(vigia.ultimo.ctx.ultimaRespostaEm).toBe(t0 + 250 + 15_000);
 
     detectores[0].segurar = false;
     detectores[0].retidas[0].resolver();
     await lendo;
-    // Terminada a detecção, a última leitura boa é a que valia.
-    await runtime.vigiar(t0 + 250 + 16_000);
-    expect(vigia.ultimo.ctx.ultimaRespostaEm).toBe(t0 + 250);
+    await runtime.vigiar(t0 + 250 + 17_500);
+    expect(vigia.ultimo.ctx.ultimaRespostaEm).toBe(t0 + 250 + 15_000);
   });
 
   it('aoVoltar: esquece os inputs e o próximo ciclo refaz o ar pelo relógio e varre os órfãos', async () => {
     const vigia = new VigiaFalso();
-    const { runtime, vmix, leitor, ciclo } = montar(gradeA(), { vigia });
+    const { runtime, vmix, leitor, ciclo, ler } = montar(gradeA(), { vigia });
     await ciclo(h('09:50'));
     await ciclo(h('10:00'));
     await ciclo(h('10:05'));
+    await ler(h('10:05'));
     expect(leitor.varreduras).toBe(1);
     const motor = runtime.motor!;
     const desconhecido = jest.spyOn(motor, 'estadoDesconhecido');
@@ -1231,9 +1245,10 @@ describe('Runtime — o vigia do vMix', () => {
   it('aviso do vigia vai ao aoAvisar com a data e à porta de avisos', async () => {
     const vigia = new VigiaFalso();
     const aoAvisar = jest.fn((_data: string, _aviso: Aviso): void => undefined);
-    const { runtime, avisos, ciclo } = montar(gradeA(), { vigia, aoAvisar });
+    const { runtime, avisos, ciclo, ler } = montar(gradeA(), { vigia, aoAvisar });
     const enviar = jest.spyOn(avisos, 'enviar');
     await ciclo(h('09:50'));
+    await ler(h('09:50'));
     await runtime.vigiar(h('10:05'));
 
     vigia.ultimo.ctx.avisar(aviso());
@@ -1246,9 +1261,10 @@ describe('Runtime — o vigia do vMix', () => {
 
   it('aviso do vigia que a porta recusa vai ao log, e o vigia nem fica sabendo', async () => {
     const vigia = new VigiaFalso();
-    const { runtime, avisos, linhas, ciclo } = montar(gradeA(), { vigia });
+    const { runtime, avisos, linhas, ciclo, ler } = montar(gradeA(), { vigia });
     avisos.falharEnvio();
     await ciclo(h('09:50'));
+    await ler(h('09:50'));
     await runtime.vigiar(h('10:05'));
 
     expect(() => vigia.ultimo.ctx.avisar(aviso())).not.toThrow();
@@ -1283,8 +1299,9 @@ describe('Runtime — o vigia do vMix', () => {
 
   it('vigiar nunca rejeita: um passo que lança vai ao log, uma vez por sequência', async () => {
     const vigia = new VigiaFalso();
-    const { runtime, linhas, ciclo } = montar(gradeA(), { vigia });
+    const { runtime, linhas, ciclo, ler } = montar(gradeA(), { vigia });
     await ciclo(h('09:50'));
+    await ler(h('09:50'));
     vigia.falha = new Error('estourou');
     await expect(runtime.vigiar(h('09:51'))).resolves.toBeUndefined();
     await expect(runtime.vigiar(h('09:51') + 500)).resolves.toBeUndefined();
@@ -1482,7 +1499,7 @@ describe('Runtime — o vigia de verdade, com o Windows falso', () => {
       await lendo;
     });
 
-    it('o vMix para de responder logo depois de uma detecção: a falta abre como antes, contada da última leitura boa', async () => {
+    it('o vMix para de responder logo depois de uma detecção: a falta abre como antes, contada da última resposta vista', async () => {
       const c = await prepararPreparo();
       const { runtime, windows, detectores, leitor, passos } = c;
 
@@ -1490,10 +1507,14 @@ describe('Runtime — o vigia de verdade, com o Windows falso', () => {
       const t0 = h('09:55:05') + 250;
       const lendo = c.ler(t0);
       await esvaziar();
-      await runtime.vigiar(t0 + 3_000);
-      expect(passos.at(-1)!.ultimaRespostaEm).toBe(t0 + 3_000);
+      for (const s of [3_000, 5_000]) {
+        windows.agora = t0 + s;
+        await runtime.vigiar(t0 + s);
+        expect(passos.at(-1)!.ultimaRespostaEm).toBe(t0 + s);
+      }
 
-      // A detecção termina aos 5 s e, daí em diante, o vMix não responde mais.
+      // A detecção termina aos 5 s e, daí em diante, o vMix não responde mais: a última resposta é a do último passo
+      // dentro da detecção, e o silêncio só passa dos 2 s dois segundos depois dela.
       detectores[0].segurar = false;
       detectores[0].retidas[0].resolver();
       await lendo;
@@ -1501,10 +1522,108 @@ describe('Runtime — o vigia de verdade, com o Windows falso', () => {
       await c.ler(t0 + 5_250);
       windows.agora = t0 + 5_500;
       await runtime.vigiar(t0 + 5_500);
+      expect(runtime.estadoDoVigia()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+      expect(windows.olhares).toHaveLength(1);
 
-      expect(passos.at(-1)).toEqual({ agora: t0 + 5_500, ultimaRespostaEm: t0 });
-      expect(runtime.estadoDoVigia()).toEqual({ situacao: 'semResposta', desde: t0, tentativas: 0 });
+      windows.agora = t0 + 7_000;
+      await runtime.vigiar(t0 + 7_000);
+      expect(passos.at(-1)).toEqual({ agora: t0 + 7_000, ultimaRespostaEm: t0 + 5_000 });
+      expect(runtime.estadoDoVigia()).toEqual({ situacao: 'semResposta', desde: t0 + 5_000, tentativas: 0 });
       expect(windows.olhares).toHaveLength(2);
+    });
+
+    // Fix round 1: o `finally` do detector limpa a detecção, e a leitura seguinte só chega até 250 ms depois; nesse
+    // intervalo o vigia não pode cair na leitura de ~5 s atrás.
+    it('logo depois da detecção, antes da leitura seguinte, o vigia não vê silêncio e não olha o Windows', async () => {
+      const c = await prepararPreparo();
+      const { runtime, windows, detectores, passos } = c;
+
+      detectores[0].segurar = true;
+      const t0 = h('09:55:05') + 250;
+      const lendo = c.ler(t0);
+      await esvaziar();
+      for (let s = 0.5; s <= 5; s += 0.5) {
+        windows.agora = t0 + s * 1000;
+        await runtime.vigiar(t0 + s * 1000);
+      }
+      detectores[0].segurar = false;
+      detectores[0].retidas[0].resolver();
+      await lendo;
+
+      // Nenhuma leitura nova ainda (a próxima sai no próximo tick de 250 ms).
+      windows.agora = t0 + 5_100;
+      await runtime.vigiar(t0 + 5_100);
+      const passo = passos.at(-1)!;
+      expect(passo.agora).toBe(t0 + 5_100);
+      expect(passo.agora - passo.ultimaRespostaEm).toBeLessThan(OLHAR_APOS_MS);
+      expect(windows.olhares).toHaveLength(1);
+      expect(runtime.estadoDoVigia()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+    });
+  });
+
+  // R7: o vigia só vigia o motor depois que a primeira tentativa de leitura dele terminou (deu certo ou não). Sem isso,
+  // a conta de R5 (criação do motor menos 2 s) abria uma falta falsa em todo início cuja primeira leitura ainda não tinha
+  // chegado, que é o caso comum: a primeira leitura sai até 250 ms depois do motor, e o primeiro passo do vigia, 500 ms.
+  describe('primeira leitura do motor (R7)', () => {
+    const vMixAberto = { processo: { pid: 100, inicio: h('09:00') }, usuarioNoConsole: true };
+    const t0 = h('09:55');
+
+    it('início normal: o primeiro passo do vigia vem antes da primeira leitura, que dá certo: só o olhar que aprende o PID, e nunca semResposta', async () => {
+      const c = montarComVigia(grade([gravado('A', 30, '10:00')]));
+      const { runtime, windows, leitor, passos } = c;
+      windows.mostra = () => vMixAberto;
+      await c.ciclo(t0);
+      leitor.segurarLeituras = true;
+      const lendo = c.ler(t0 + 250);
+      await esvaziar();
+
+      // O primeiro passo chega com a primeira leitura ainda no ar: nada acontece (nem o vigia é chamado).
+      await runtime.vigiar(t0 + 500);
+      expect(passos).toEqual([]);
+      expect(windows.olhares).toEqual([]);
+      expect(runtime.estadoDoVigia()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+
+      // A leitura chega e dá certo: daí em diante o vMix responde, e o vigia só aprende o PID dele.
+      leitor.segurarLeituras = false;
+      leitor.leiturasRetidas[0].resolver();
+      await lendo;
+      for (let t = t0 + 500; t <= t0 + 10_000; t += 250) {
+        await c.passo(t);
+        expect(runtime.estadoDoVigia()?.situacao).toBe('ok');
+      }
+      expect(windows.olhares).toHaveLength(1);
+      expect(windows.disparos).toEqual([]);
+      expect(c.avisos.avisos).toEqual([]);
+    });
+
+    it('início em que a primeira leitura demora ~2 s e falha: o vigia espera até lá e então abre a falta (a conta de R5)', async () => {
+      const c = montarComVigia(grade([gravado('A', 30, '10:00')]));
+      const { runtime, windows, leitor, passos } = c;
+      windows.mostra = () => vMixAberto;
+      await c.ciclo(t0);
+      leitor.segurarLeituras = true;
+      const lendo = c.ler(t0 + 250);
+      await esvaziar();
+
+      for (let s = 500; s <= 2_000; s += 500) {
+        windows.agora = t0 + s;
+        await runtime.vigiar(t0 + s);
+      }
+      expect(passos).toEqual([]);
+      expect(windows.olhares).toEqual([]);
+      expect(runtime.estadoDoVigia()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+
+      // A leitura falha (como o timeout do cliente do vMix): o vigia olha desde o primeiro passo, contando da criação do
+      // motor menos 2 s.
+      leitor.falhaLeitura = new Error('vMix sem resposta em 2000 ms');
+      leitor.segurarLeituras = false;
+      leitor.leiturasRetidas[0].resolver();
+      await lendo;
+      windows.agora = t0 + 2_250;
+      await runtime.vigiar(t0 + 2_250);
+      expect(passos).toEqual([{ agora: t0 + 2_250, ultimaRespostaEm: t0 - OLHAR_APOS_MS }]);
+      expect(windows.olhares).toEqual([t0 + 2_250]);
+      expect(runtime.estadoDoVigia()).toEqual({ situacao: 'semResposta', desde: t0 - OLHAR_APOS_MS, tentativas: 0 });
     });
   });
 });

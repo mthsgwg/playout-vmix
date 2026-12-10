@@ -129,6 +129,14 @@ interface Corrente {
    * senão `null`. Durante esse tempo não há leitura nova do estado, e o vMix que respondeu no começo dela não está calado.
    */
   detectandoDesde: Instante | null;
+  /**
+   * O último passo do vigia que contou o vMix como respondendo por estar dentro de uma detecção (`detectandoDesde`).
+   * Quando a detecção termina, a leitura seguinte só sai até 250 ms depois: nesse intervalo, o silêncio conta daqui, não
+   * do começo da leitura que acabou de terminar (que pode ter ~5 s).
+   */
+  respondeuAte: Instante | null;
+  /** A primeira tentativa de `vmix.estado()` deste motor terminou (deu certo ou não): só então o vigia o vigia (R7). */
+  primeiraLeituraConcluida: boolean;
 }
 
 /** Início do primeiro item; sem um fixo no começo a grade é inválida e o motor, ao nascer, diz por quê. */
@@ -348,6 +356,8 @@ export class Runtime {
       } catch (erro) {
         this.falhaLeitura.falhou(erro);
         return;
+      } finally {
+        corrente.primeiraLeituraConcluida = true;
       }
       this.falhaLeitura.passou();
       this.ultimaGravacaoLida = { gravando: estado.gravando, em: agora };
@@ -393,11 +403,13 @@ export class Runtime {
 
   /**
    * Um passo do vigia do vMix. Sem motor (nenhuma grade em andamento) ou sem vigia, não faz nada: fora da grade o serviço
-   * não olha o vMix. O vigia não é reentrante: com um passo dele em andamento, o seguinte retorna na hora.
+   * não olha o vMix. Com motor, também não faz nada até a primeira tentativa de leitura dele terminar (deu certo ou não):
+   * a primeira leitura sai até 250 ms depois do motor, e sem essa espera a conta de `ultimaRespostaDoVmix` abriria uma
+   * falta falsa em quase todo início. O vigia não é reentrante: com um passo dele em andamento, o seguinte retorna na hora.
    */
   async vigiar(agora: Instante): Promise<void> {
     const { vigia, corrente } = this;
-    if (!vigia || !corrente) return;
+    if (!vigia || !corrente || !corrente.primeiraLeituraConcluida) return;
     try {
       await vigia.passo(agora, this.contextoDoVigia(corrente, agora));
       this.falhaVigia.passou();
@@ -495,6 +507,8 @@ export class Runtime {
       ultimoTickOk: null,
       ultimaLeituraOk: null,
       detectandoDesde: null,
+      respondeuAte: null,
+      primeiraLeituraConcluida: false,
     };
   }
 
@@ -544,21 +558,28 @@ export class Runtime {
   }
 
   /**
-   * A última vez que o vMix respondeu a este motor, para o vigia. Três casos, nesta ordem:
+   * A última vez que o vMix respondeu a este motor, para o vigia (chamada só depois da primeira tentativa de leitura,
+   * em `vigiar`). Em ordem:
    * - Uma leitura presa no detector (snapshot de uma live sem sinal: até ~5,5 s) cujo `estado()` já deu certo: não há
    *   leitura nova do estado enquanto ela dura, mas o vMix respondeu e os snapshots dela falam com ele (e têm prazo).
-   *   Vale `agora`, para o silêncio dela não parecer um vMix calado. Só por `DETECTANDO_VALE_MS`: um detector que não
-   *   termina não pode deixar o vigia cego, e depois do prazo volta a valer a regra seguinte.
-   * - Senão, o instante da última leitura que deu certo (ela termina, e o vMix que cala depois da detecção abre a
-   *   falta contada dessa leitura).
-   * - Antes da primeira leitura boa deste motor (R5): a criação dele menos o silêncio que abre uma falta
-   *   (`OLHAR_APOS_MS`). O vMix ainda não respondeu a este motor, e o vigia olha desde o primeiro passo, em vez de
-   *   aprender o PID de um vMix que ainda está carregando.
+   *   Vale `agora`, para o silêncio dela não parecer um vMix calado, e o passo fica guardado em `respondeuAte`. Só por
+   *   `DETECTANDO_VALE_MS`: um detector que não termina não pode deixar o vigia cego (passado o prazo, o silêncio volta a
+   *   contar do último passo guardado).
+   * - Senão, a mais recente entre a última leitura que deu certo e `respondeuAte`. Este cobre o intervalo entre o fim da
+   *   detecção e a leitura seguinte (até 250 ms mais a latência do `estado()`), em que a última leitura boa tem o
+   *   instante do começo da detecção e já parece velha. Um vMix que cala depois disso abre a falta contada daqui.
+   * - Sem nenhuma leitura boa (a primeira falhou) e sem detecção: a criação do motor menos o silêncio que abre uma falta
+   *   (`OLHAR_APOS_MS`, R5). O vMix não respondeu a este motor, e o vigia olha desde o primeiro passo em vez de aprender
+   *   o PID de um vMix que ainda está carregando.
    */
   private ultimaRespostaDoVmix(corrente: Corrente, agora: Instante): Instante {
     const detectandoDesde = corrente.detectandoDesde;
-    if (detectandoDesde !== null && agora - detectandoDesde <= DETECTANDO_VALE_MS) return agora;
-    return corrente.ultimaLeituraOk ?? corrente.criadoEm - OLHAR_APOS_MS;
+    if (detectandoDesde !== null && agora - detectandoDesde <= DETECTANDO_VALE_MS) {
+      corrente.respondeuAte = agora;
+      return agora;
+    }
+    const visto = Math.max(corrente.ultimaLeituraOk ?? -Infinity, corrente.respondeuAte ?? -Infinity);
+    return Number.isFinite(visto) ? visto : corrente.criadoEm - OLHAR_APOS_MS;
   }
 
   /**
