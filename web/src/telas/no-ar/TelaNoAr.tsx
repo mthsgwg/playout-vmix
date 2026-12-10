@@ -11,6 +11,7 @@ import { DIAS, dataBr, dataDe, diaDaSemana, horaDe, horaSegDe, restante } from '
 import { cn } from '@/lib/utils';
 import { CartaoNoAr } from './CartaoNoAr';
 import { EstadoDosServicos, Ponto } from './EstadoDosServicos';
+import { FaixaDoVmix } from './FaixaDoVmix';
 import { GradeDeHoje } from './GradeDeHoje';
 import { ProximasDatas } from './ProximasDatas';
 
@@ -141,6 +142,7 @@ export function TelaNoAr() {
       )}
       <div className={cn(velho && 'opacity-50')}>
         <Cabecalho agora={s.agora} />
+        <FaixaDoVmix vmix={s.vmix} />
         {s.manual && (
           <div className="mb-4 flex items-center gap-3 rounded bg-orange-500 px-4 py-3 text-white">
             <div>

@@ -25,6 +25,7 @@ const BASE: SituacaoNoAr = {
   sinais: [],
   gravando: null,
   gcsNoAr: [],
+  vmix: null,
 };
 
 describe('textoDaFase', () => {

@@ -204,6 +204,17 @@ export interface LinhaDoDia {
   conflito: string | null;
 }
 
+/** `api/src/runtime/vigia-do-vmix.ts`: em que pé está o vMix para o vigia. */
+export type SituacaoDoVmix = 'ok' | 'semResposta' | 'esperandoLogin' | 'abrindo' | 'reabrindo' | 'naoReabriu';
+
+/** `api/src/runtime/vigia-do-vmix.ts` (`EstadoDoVigia`). */
+export interface EstadoDoVigia {
+  situacao: SituacaoDoVmix;
+  /** Fora de `ok`, o início da falta (a última resposta do vMix); em `ok`, quando a falta fechou (0: nenhuma). */
+  desde: Instante;
+  tentativas: number;
+}
+
 /** `api/src/no-ar/situacao.ts`: `GET /api/no-ar`. */
 export interface SituacaoNoAr {
   agora: Instante;
@@ -234,6 +245,11 @@ export interface SituacaoNoAr {
   gravando: boolean | null;
   /** Os GCs no ar e o fim da ação de cada um (`null`: nenhuma ação o põe no ar agora). */
   gcsNoAr: Array<{ gcPadraoId: string; ate: Instante | null }>;
+  /**
+   * O vigia do vMix: `null` sem vigia (sem `vmix.reabrir` na configuração), sem grade em andamento ou em manual; senão a
+   * situação dele (`ok` quando o vMix responde).
+   */
+  vmix: EstadoDoVigia | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

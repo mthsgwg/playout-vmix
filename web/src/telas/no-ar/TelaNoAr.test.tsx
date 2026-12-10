@@ -3,7 +3,15 @@ import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { Toaster } from 'sonner';
 import { describe, expect, it } from 'vitest';
-import type { EstadoDosServicos, GcPadrao, ItemModelo, ModeloDoDia, ResumoDaGrade, SituacaoNoAr } from '@/api/tipos';
+import type {
+  EstadoDosServicos,
+  GcPadrao,
+  ItemModelo,
+  ModeloDoDia,
+  ResumoDaGrade,
+  SituacaoDoVmix,
+  SituacaoNoAr,
+} from '@/api/tipos';
 import { instante } from '@/lib/tempo';
 import { RotasDoApp } from '@/rotas';
 import { falhaDaApi, falhaDeRede, instalarApiFalsa, type RotaFalsa } from '@/testes/api-falsa';
@@ -48,6 +56,7 @@ function noAr(extra: Partial<SituacaoNoAr> = {}): SituacaoNoAr {
     sinais: [],
     gravando: true,
     gcsNoAr: [{ gcPadraoId: 'gc1', ate: t('10:10:30') }],
+    vmix: null,
     ...extra,
   };
 }
@@ -452,6 +461,41 @@ describe('Tela No ar — fora da execução', () => {
       '/registro?data=2026-12-12',
     );
     expect(screen.queryByRole('button', { name: 'Assumir manual' })).toBeNull();
+  });
+});
+
+describe('Tela No ar — faixa do vMix', () => {
+  const TEXTOS: Array<[SituacaoDoVmix, number, string]> = [
+    ['semResposta', 1, 'vMix sem resposta desde 10:47'],
+    ['esperandoLogin', 0, 'Esperando o usuário do vMix entrar (desde 10:47)'],
+    ['abrindo', 0, 'O vMix está abrindo'],
+    ['reabrindo', 2, 'Reabrindo o vMix (tentativa 2)'],
+    ['naoReabriu', 3, 'O vMix não reabriu: tentando a cada 2 min (3 tentativas)'],
+  ];
+
+  it.each(TEXTOS)('%s: faixa vermelha, acima do cartão do No ar, com o texto exato', async (situacao, tentativas, texto) => {
+    abrir({ 'GET /no-ar': () => noAr({ vmix: { situacao, desde: t('10:47'), tentativas } }) });
+    const faixa = await screen.findByRole('alert');
+    expect(faixa.textContent).toBe(texto);
+    expect(faixa).toHaveClass('bg-destructive', 'text-destructive-foreground');
+    const cartao = await cartaoNoAr();
+    expect(faixa.compareDocumentPosition(cartao) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('o horário é o de Brasília, em HH:MM', async () => {
+    abrir({ 'GET /no-ar': () => noAr({ vmix: { situacao: 'semResposta', desde: t('09:05:40'), tentativas: 0 } }) });
+    expect(await screen.findByRole('alert')).toHaveTextContent('vMix sem resposta desde 09:05');
+  });
+
+  it.each([
+    ['null (sem vigia, fora da grade ou em manual)', null],
+    ['ok', { situacao: 'ok' as const, desde: 0, tentativas: 0 }],
+    ['ok depois de uma falta que fechou', { situacao: 'ok' as const, desde: t('10:47'), tentativas: 2 }],
+  ])('sem faixa com vmix %s', async (_nome, vmix) => {
+    abrir({ 'GET /no-ar': () => noAr({ vmix }) });
+    await cartaoNoAr();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/vMix sem resposta|Esperando o usuário|vMix está abrindo|Reabrindo|não reabriu/)).toBeNull();
   });
 });
 
