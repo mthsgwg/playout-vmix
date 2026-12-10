@@ -12,6 +12,8 @@ import { AcaoGc, Instante } from '../motor';
 import { esvaziar } from '../motor/testes/portas-falsas';
 import { h } from '../motor/testes/tempo';
 import { ConfigPlayout, lerConfig } from '../runtime/config';
+import { DependenciasRuntime } from '../runtime/runtime';
+import { EstadoDoVigia } from '../runtime/vigia-do-vmix';
 import { criarApp } from '../servico/app';
 import { DependenciasServico } from '../servico/dependencias';
 import { Evento } from '../servico/evento.entity';
@@ -94,9 +96,13 @@ describe('no ar (o runtime dentro do serviço)', () => {
 
   async function subir(
     agora: string,
-    opcoes: { dependencias?: Partial<DependenciasServico>; config?: Partial<ConfigPlayout> } = {},
+    opcoes: {
+      dependencias?: Partial<DependenciasServico>;
+      config?: Partial<ConfigPlayout>;
+      vigia?: DependenciasRuntime['vigia'];
+    } = {},
   ): Promise<Servico> {
-    const rt = criarRuntimeDeTeste();
+    const rt = criarRuntimeDeTeste({ vigia: opcoes.vigia });
     const teste = await criarAppDeTeste({
       agora,
       banco,
@@ -513,6 +519,7 @@ describe('no ar (o runtime dentro do serviço)', () => {
       sinais: [],
       gravando: null,
       gcsNoAr: [],
+      vmix: null,
     });
 
     for (const rota of ['/api/no-ar/assumir-manual', '/api/no-ar/retomar']) {
@@ -575,6 +582,7 @@ describe('no ar (o runtime dentro do serviço)', () => {
       sinais: [{ input: 'KEY-SRT', presente: null }],
       gravando: null,
       gcsNoAr: [],
+      vmix: null,
     });
 
     servico.teste.relogio.avancar(40 * 60_000);
@@ -673,6 +681,7 @@ describe('no ar (o runtime dentro do serviço)', () => {
         sinais: [],
         gravando: null,
         gcsNoAr: [],
+        vmix: null,
       });
     });
 
@@ -779,6 +788,34 @@ describe('no ar (o runtime dentro do serviço)', () => {
       for (const espia of espias) espia.mockClear();
       expect((await situacao(servico)).lista).toHaveLength(3);
       for (const espia of espias) expect(espia).not.toHaveBeenCalled();
+    });
+
+    it('vmix: null sem vigia; com vigia, { situacao, desde, tentativas } só com a grade em andamento e fora do manual', async () => {
+      const sem = await subir(iso(SABADO, '09:55:00'));
+      await armar(sem, SABADO, deHoje());
+      await sem.ciclo(t('09:55'));
+      expect(sem.playout.dataEmAndamento).toBe(SABADO);
+      expect((await situacao(sem)).vmix).toBeNull();
+
+      const estado = jest.fn((): EstadoDoVigia => ({ situacao: 'reabrindo', desde: t('09:54'), tentativas: 2 }));
+      const vigia = { passo: async () => undefined, estado, fimDaGrade: () => undefined };
+      const servico = await subir(iso(SABADO, '09:40:00'), { vigia });
+      await armar(servico, SABADO, deHoje());
+      // Sem grade em andamento, ninguém vigia: o campo é null e o estado do vigia nem é lido.
+      expect((await situacao(servico)).vmix).toBeNull();
+      expect(estado).not.toHaveBeenCalled();
+
+      servico.teste.relogio.agora = t('09:55');
+      await servico.ciclo(t('09:55'));
+      const corpo = await situacao(servico);
+      expect(corpo.vmix).toEqual({ situacao: 'reabrindo', desde: t('09:54'), tentativas: 2 });
+      expect(Object.keys(corpo.vmix).sort()).toEqual(['desde', 'situacao', 'tentativas']);
+
+      // No manual o vigia não age: o campo volta a ser null; ao retomar, volta o estado dele.
+      await servico.teste.http.post('/api/no-ar/assumir-manual').send({}).expect(200);
+      expect((await situacao(servico)).vmix).toBeNull();
+      await servico.teste.http.post('/api/no-ar/retomar').send({}).expect(200);
+      expect((await situacao(servico)).vmix).toEqual({ situacao: 'reabrindo', desde: t('09:54'), tentativas: 2 });
     });
 
     it('com motor: noAr, contingência na lista, gravando, GC no ar e manual desde', async () => {

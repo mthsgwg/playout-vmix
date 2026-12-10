@@ -3,6 +3,7 @@ import { AoMudarSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
 import {
   Aviso,
+  descreverNoAr,
   Fato,
   GradeDoDia,
   hora,
@@ -13,10 +14,13 @@ import {
   TEMPOS_PADRAO,
   Tempos,
 } from '../motor';
+import { ContextoDoVigia, EstadoDoVigia, OLHAR_APOS_MS, VigiaDoVmix } from './vigia-do-vmix';
 
 /** Ciclo do relógio e leitura do estado do vMix: cada um a cada 250 ms, sem se sobrepor a si mesmo. */
 const INTERVALO_CICLO_MS = 250;
 const INTERVALO_LEITURA_MS = 250;
+/** O vigia do vMix (só com `vmix.reabrir`): um passo a cada 500 ms. */
+const INTERVALO_VIGIA_MS = 500;
 /** Sinal de vida externo: um pulso por minuto. */
 const INTERVALO_PULSO_MS = 60_000;
 /**
@@ -50,7 +54,9 @@ export interface DetectorDoRuntime {
 export interface DependenciasRuntime {
   fonte: FonteDeGrades;
   portas: PortasMotor;
-  vmix: { estado(): Promise<EstadoVmix>; removerOrfaos(): Promise<string[]> };
+  vmix: { estado(): Promise<EstadoVmix>; removerOrfaos(): Promise<string[]>; esquecerInputs(): Promise<void> };
+  /** O vigia que reabre o vMix; `null` ou ausente: ninguém vigia. */
+  vigia?: Pick<VigiaDoVmix, 'passo' | 'estado' | 'fimDaGrade'> | null;
   criarDetector(inputs: readonly string[], aoMudar: AoMudarSinal): DetectorDoRuntime;
   sinalDeVida: { pulsar(): Promise<void> } | null;
   log: Registrador;
@@ -111,6 +117,8 @@ interface Corrente {
   ticksLiberados: boolean;
   /** Instante do último tick que terminou sem lançar; `null` antes do primeiro. */
   ultimoTickOk: Instante | null;
+  /** O instante de cada `vmix.estado()` que deu certo em `lerSinais` (a última); `null` antes da primeira. */
+  ultimaLeituraOk: Instante | null;
 }
 
 /** Início do primeiro item; sem um fixo no começo a grade é inválida e o motor, ao nascer, diz por quê. */
@@ -135,12 +143,15 @@ function mesmosInputs(a: readonly string[], b: readonly string[]): boolean {
  *
  * Dois laços independentes: o ciclo do relógio (tick) e a leitura do vMix (estado e detector, que pode levar ~5,5 s
  * num snapshot: a espera do arquivo, o vMix e o ffmpeg), cada um sem se sobrepor a si mesmo; um nunca espera o
- * outro. `ciclo`, `lerSinais` e `pulsar` nunca rejeitam.
+ * outro. Com `vigia` (a configuração tem `vmix.reabrir`), um terceiro laço, a cada 500 ms, o chama enquanto há motor
+ * (`vigiar`): ele reabre o vMix quando ele cala, pela tarefa agendada. `ciclo`, `lerSinais`, `vigiar` e `pulsar` nunca
+ * rejeitam.
  */
 export class Runtime {
   private readonly fonte: FonteDeGrades;
   private readonly portas: PortasMotor;
   private readonly vmix: DependenciasRuntime['vmix'];
+  private readonly vigia: DependenciasRuntime['vigia'];
   private readonly criarDetector: DependenciasRuntime['criarDetector'];
   private readonly sinalDeVida: DependenciasRuntime['sinalDeVida'];
   private readonly log: Registrador;
@@ -174,11 +185,13 @@ export class Runtime {
   private readonly pulsoSuspenso: SequenciaDeFalhas;
   private readonly falhaGanchoDeFatos: SequenciaDeFalhas;
   private readonly falhaGanchoDeAvisos: SequenciaDeFalhas;
+  private readonly falhaVigia: SequenciaDeFalhas;
 
   constructor(deps: DependenciasRuntime) {
     this.fonte = deps.fonte;
     this.portas = deps.portas;
     this.vmix = deps.vmix;
+    this.vigia = deps.vigia ?? null;
     this.criarDetector = deps.criarDetector;
     this.sinalDeVida = deps.sinalDeVida;
     this.log = deps.log;
@@ -223,6 +236,11 @@ export class Runtime {
       this.log,
       (motivo) => `Gancho de avisos falhou: ${motivo}`,
       'Gancho de avisos voltou a funcionar',
+    );
+    this.falhaVigia = new SequenciaDeFalhas(
+      this.log,
+      (motivo) => `Vigia do vMix falhou: ${motivo}`,
+      'Vigia do vMix voltou a funcionar',
     );
   }
 
@@ -323,6 +341,8 @@ export class Runtime {
       }
       this.falhaLeitura.passou();
       this.ultimaGravacaoLida = { gravando: estado.gravando, em: agora };
+      // No motor que a leitura começou: uma que termina depois de a grade encerrar não conta para o motor seguinte.
+      corrente.ultimaLeituraOk = agora;
       // A grade encerrou durante a leitura: nenhum snapshot fora dela.
       if (this.corrente !== corrente) return;
       await corrente.detector.observar(estado, agora);
@@ -360,6 +380,31 @@ export class Runtime {
   }
 
   /**
+   * Um passo do vigia do vMix. Sem motor (nenhuma grade em andamento) ou sem vigia, não faz nada: fora da grade o serviço
+   * não olha o vMix. O vigia não é reentrante: com um passo dele em andamento, o seguinte retorna na hora.
+   */
+  async vigiar(agora: Instante): Promise<void> {
+    const { vigia, corrente } = this;
+    if (!vigia || !corrente) return;
+    try {
+      await vigia.passo(agora, this.contextoDoVigia(corrente, agora));
+      this.falhaVigia.passou();
+    } catch (erro) {
+      this.falhaVigia.falhou(erro);
+    }
+  }
+
+  /**
+   * O estado do vigia para a tela "No ar"; só memória. `null` sem vigia, sem grade em andamento e em manual (no manual
+   * o vigia não reabre o vMix).
+   */
+  estadoDoVigia(): EstadoDoVigia | null {
+    const { vigia, corrente } = this;
+    if (!vigia || !corrente || corrente.motor.manual) return null;
+    return vigia.estado();
+  }
+
+  /**
    * O estado do vMix passou a ser desconhecido (vMix reaberto, operador retomou): o próximo ciclo avisa o motor antes
    * do tick (nunca durante um) e varre os órfãos depois dele. Sem motor não faz nada: o próximo nasce sem saber nada
    * do vMix e, se nascer no meio da grade, refaz tudo.
@@ -369,8 +414,8 @@ export class Runtime {
   }
 
   /**
-   * Laços reais: ciclo e leitura a cada 250 ms, pulso a cada 60 s; não seguram o processo. Uma segunda chamada não faz
-   * nada.
+   * Laços reais: ciclo e leitura a cada 250 ms, o vigia (se há) a cada 500 ms, pulso a cada 60 s; não seguram o
+   * processo. Uma segunda chamada não faz nada.
    */
   iniciar(): void {
     if (this.timers.length > 0) return;
@@ -382,11 +427,12 @@ export class Runtime {
     this.timers = [
       laco(INTERVALO_CICLO_MS, () => this.ciclo(Date.now())),
       laco(INTERVALO_LEITURA_MS, () => this.lerSinais(Date.now())),
+      ...(this.vigia ? [laco(INTERVALO_VIGIA_MS, () => this.vigiar(Date.now()))] : []),
       laco(INTERVALO_PULSO_MS, () => this.pulsar(Date.now())),
     ];
   }
 
-  /** Para os laços. Um ciclo, leitura ou pulso em andamento termina sozinho. */
+  /** Para os laços. Um ciclo, leitura, passo do vigia ou pulso em andamento termina sozinho. */
   parar(): void {
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
@@ -435,6 +481,7 @@ export class Runtime {
       inputs,
       ticksLiberados: inputs.length === 0,
       ultimoTickOk: null,
+      ultimaLeituraOk: null,
     };
   }
 
@@ -481,6 +528,39 @@ export class Runtime {
         },
       },
     };
+  }
+
+  /**
+   * O que o vigia recebe a cada passo. Antes da primeira leitura boa deste motor, a "última resposta" é a criação dele
+   * menos o silêncio que abre uma falta (`OLHAR_APOS_MS`): o vMix ainda não respondeu a este motor, e o vigia olha desde o
+   * primeiro passo, em vez de aprender o PID de um vMix que ainda está carregando. O `manual` é lido na hora em que o
+   * vigia pergunta: um "Assumir manual" no meio de um passo lento vale para o resto dele.
+   */
+  private contextoDoVigia(corrente: Corrente, agora: Instante): ContextoDoVigia {
+    const { motor, data } = corrente;
+    return {
+      ultimaRespostaEm: corrente.ultimaLeituraOk ?? corrente.criadoEm - OLHAR_APOS_MS,
+      get manual(): boolean {
+        return motor.manual;
+      },
+      noAr: () => descreverNoAr(motor.grade, motor.linha(), agora),
+      avisar: (aviso) => this.avisarPeloVigia(data, aviso),
+      aoVoltar: async () => {
+        await this.vmix.esquecerInputs();
+        this.marcarEstadoDesconhecido();
+      },
+    };
+  }
+
+  /** Um aviso do vigia: pela porta de avisos da data (que passa por `aoAvisar`); a que recusa vai ao log. */
+  private avisarPeloVigia(data: string, aviso: Aviso): void {
+    const naoSaiu = (erro: unknown): void =>
+      escreverNoLog(this.log, 'erro', `Aviso do vigia do vMix não saiu: ${motivoDe(erro)}`);
+    try {
+      this.portasDeAvisos(data).avisos.enviar(aviso).catch(naoSaiu);
+    } catch (erro) {
+      naoSaiu(erro);
+    }
   }
 
   private async avancar(corrente: Corrente, agora: Instante): Promise<void> {
@@ -568,5 +648,8 @@ export class Runtime {
     this.falhaTick.esquecer();
     this.falhaGanchoDeFatos.esquecer();
     this.falhaGanchoDeAvisos.esquecer();
+    this.falhaVigia.esquecer();
+    // Entre grades ninguém vigia: o vigia esquece a falta em andamento (e o PID do vMix).
+    this.vigia?.fimDaGrade();
   }
 }

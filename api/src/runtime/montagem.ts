@@ -7,9 +7,11 @@ import { ClienteVmix } from '../adaptadores/vmix/cliente-vmix';
 import { DetectorDeSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { CinzaFfmpeg } from '../adaptadores/vmix/cinza-ffmpeg';
 import { SnapshotsVmix } from '../adaptadores/vmix/snapshots-vmix';
+import { WindowsDoVmix } from '../adaptadores/windows/windows-do-vmix';
 import { PortaAvisos } from '../motor';
-import { ConfigPlayout } from './config';
+import { ConfigPlayout, nomeDoProcesso } from './config';
 import { DependenciasRuntime, FonteDeGrades, Runtime } from './runtime';
+import { VigiaDoVmix } from './vigia-do-vmix';
 
 export const TIMEOUT_VMIX_MS = 2000;
 /** O ffmpeg lê um snapshot em ~30 ms; o detector tira um por segundo. */
@@ -70,8 +72,22 @@ export function montarAdaptadores(
 }
 
 /**
+ * O vigia que reabre o vMix pela tarefa agendada, ou `null` sem `vmix.reabrir` na configuração (o caso do Mac e do
+ * ensaio sem ela). Só constrói: nada é chamado antes de o runtime ter um motor.
+ */
+function montarVigia(config: ConfigPlayout, a: Adaptadores, log: Registrador): VigiaDoVmix | null {
+  const { reabrir } = config.vmix;
+  if (reabrir === null) return null;
+  return new VigiaDoVmix({
+    windows: new WindowsDoVmix({ processo: nomeDoProcesso(reabrir.programa), tarefa: reabrir.tarefa }),
+    vmix: { estado: () => a.cliente.estado(), ligarSaidaExterna: () => a.cliente.funcao('StartExternal') },
+    log,
+  });
+}
+
+/**
  * O `Runtime` ligado aos adaptadores, ainda parado (só `iniciar` liga os laços; ele só mexe no vMix a partir de 10 min
- * antes do primeiro item da grade que a `fonte` devolve).
+ * antes do primeiro item da grade que a `fonte` devolve). Com `vmix.reabrir`, leva o vigia que reabre o vMix.
  */
 export function montarRuntime(
   config: ConfigPlayout,
@@ -83,7 +99,12 @@ export function montarRuntime(
   return new Runtime({
     fonte,
     portas: { vmix: a.vmix, gc: a.gc, avisos: a.avisos },
-    vmix: { estado: () => a.cliente.estado(), removerOrfaos: () => a.vmix.removerOrfaos() },
+    vmix: {
+      estado: () => a.cliente.estado(),
+      removerOrfaos: () => a.vmix.removerOrfaos(),
+      esquecerInputs: () => a.vmix.esquecerInputs(),
+    },
+    vigia: montarVigia(config, a, log),
     criarDetector: (inputs, aoMudar) => new DetectorDeSinal(inputs, a.snapshots, aoMudar, { log }),
     sinalDeVida: a.sinalDeVida,
     log,

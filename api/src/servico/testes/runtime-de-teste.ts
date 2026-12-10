@@ -4,7 +4,7 @@ import { EstadoVmix } from '../../adaptadores/vmix/estado-vmix';
 import { Instante } from '../../motor';
 import { AvisosFalsos, GcFalso, VmixFalso } from '../../motor/testes/portas-falsas';
 import { hms } from '../../motor/testes/tempo';
-import { DetectorDoRuntime, Runtime } from '../../runtime/runtime';
+import { DependenciasRuntime, DetectorDoRuntime, Runtime } from '../../runtime/runtime';
 import { DependenciasServico } from '../dependencias';
 
 export interface RuntimeDeTeste {
@@ -52,10 +52,10 @@ class DetectorFalso implements DetectorDoRuntime {
 
 /**
  * Um runtime de verdade com portas falsas (vMix, NTV-GC, avisos), detector falso e sem sinal de vida, para os testes do
- * serviço. Os laços ficam desligados (`criarAppDeTeste` tem `lacos: false`): o teste chama `runtime.ciclo(t)` e
- * `runtime.lerSinais(t)`. Nenhuma rede.
+ * serviço. Os laços ficam desligados (`criarAppDeTeste` tem `lacos: false`): o teste chama `runtime.ciclo(t)`,
+ * `runtime.lerSinais(t)` e `runtime.vigiar(t)`. Sem `vigia` (o padrão), ninguém vigia o vMix. Nenhuma rede.
  */
-export function criarRuntimeDeTeste(): RuntimeDeTeste {
+export function criarRuntimeDeTeste(opcoes: { vigia?: DependenciasRuntime['vigia'] } = {}): RuntimeDeTeste {
   const vmix = new VmixFalso();
   const gc = new GcFalso();
   const avisos = new AvisosFalsos();
@@ -72,7 +72,9 @@ export function criarRuntimeDeTeste(): RuntimeDeTeste {
             vmix.chamadas.push(`${hms(vmix.agora)} removerOrfaos`);
             return [];
           },
+          esquecerInputs: async () => undefined,
         },
+        vigia: opcoes.vigia ?? null,
         criarDetector: (inputs, aoMudar) => new DetectorFalso(inputs, aoMudar, sinais),
         sinalDeVida: null,
         log: registradorMudo,

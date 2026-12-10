@@ -14,6 +14,7 @@ import {
   Tempos,
 } from '../motor';
 import { Runtime } from '../runtime/runtime';
+import { EstadoDoVigia } from '../runtime/vigia-do-vmix';
 import { PlanoArmado } from './grades-no-ar';
 
 /**
@@ -71,11 +72,19 @@ export interface SituacaoNoAr {
   gravando: boolean | null;
   /** Os GCs que o motor conta como no ar e o fim da ação de cada um (`null`: nenhuma ação o põe no ar agora). */
   gcsNoAr: Array<{ gcPadraoId: string; ate: number | null }>;
+  /**
+   * O vigia do vMix (só memória): `null` sem vigia (sem `vmix.reabrir`), sem grade em andamento ou em manual; senão a
+   * situação dele (`ok` até o vMix calar), desde quando e quantas tentativas de reabrir já houve.
+   */
+  vmix: EstadoDoVigia | null;
 }
 
 /** De onde a situação sai, toda da memória (o `PlayoutService` cumpre): nada de banco, disco nem rede. */
 export interface FontesDaSituacao {
-  readonly runtime: Pick<Runtime, 'motor' | 'dataEmAndamento' | 'preparoMs' | 'tempos' | 'encerrou' | 'gravandoEm'>;
+  readonly runtime: Pick<
+    Runtime,
+    'motor' | 'dataEmAndamento' | 'preparoMs' | 'tempos' | 'encerrou' | 'gravandoEm' | 'estadoDoVigia'
+  >;
   planoArmadoDe(data: string): PlanoArmado | null;
   manualDesde(data: string): Instante | null;
 }
@@ -183,6 +192,7 @@ function comMotor(fontes: FontesDaSituacao, motor: Motor, data: string, agora: I
     sinais: motor.sinais(),
     gravando: runtime.gravandoEm(agora),
     gcsNoAr: motor.gcsNoAr(agora),
+    vmix: runtime.estadoDoVigia(),
   };
 }
 
@@ -206,6 +216,7 @@ export function situacaoNoAr(fontes: FontesDaSituacao, agora: Instante): Situaca
     sinais: [],
     gravando: runtime.gravandoEm(agora),
     gcsNoAr: [],
+    vmix: null,
   };
   const hoje = dataDe(agora);
   const plano = fontes.planoArmadoDe(hoje);

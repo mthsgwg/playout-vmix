@@ -71,6 +71,7 @@ describe('situacaoNoAr sem motor', () => {
         tempos: T,
         encerrou: (data) => encerrou && data === g.data,
         gravandoEm: () => null,
+        estadoDoVigia: () => null,
       },
       planoArmadoDe: (data) => (armado !== null && data === armado.grade.data ? armado : null),
       manualDesde: () => null,

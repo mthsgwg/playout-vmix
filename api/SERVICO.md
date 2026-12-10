@@ -166,6 +166,87 @@ O que a agenda **não** faz, sem avisar:
   ffprobe de cada arquivo). Se ela passar de 10 min, a tarefa de 1 h antes que vencer nesse meio-tempo pode perder a
   janela.
 
+## Reabrir o vMix
+
+Com `vmix.reabrir` na [configuração](#configuração), o serviço vigia o vMix durante a grade e, se ele fecha ou fica mudo,
+o reabre pela tarefa agendada do Windows (`vmix.reabrir.tarefa`, `PlayoutReabrirVmix` por padrão), que o instalador
+cria. Sem `vmix.reabrir`, nada disto acontece.
+
+### Quando o vigia age
+
+Só com as **três coisas ao mesmo tempo**:
+
+- há uma **grade em andamento** (do preparo, 10 min antes do primeiro item, até a grade encerrar);
+- o operador **não assumiu o manual**;
+- a configuração tem `vmix.reabrir`.
+
+**Fora da grade, ninguém vigia** (o serviço não lê nem manda nada ao vMix). O buraco que isso deixa: se o vMix fecha
+na madrugada, entre duas grades do fim de semana, ele só volta no preparo da próxima grade, quando o vigia vê o vMix
+fechado e o reabre na hora; até lá a Rede Minas fica sem saída pelo vMix. No manual, o vigia **não reabre** (o operador
+pode ter fechado o vMix de propósito): só avisa, uma vez, "vMix sem resposta desde 10h47; em manual, o playout não
+reabre o vMix".
+
+### Os casos e os prazos
+
+O serviço lê o estado do vMix a cada 0,25 s. O vigia abre uma **falta** quando a última leitura que deu certo tem
+**2 s** ou mais; aí olha o Windows (o processo do vMix e se o usuário do vMix está logado) e decide:
+
+| O que ele vê | O que faz |
+| --- | --- |
+| O vMix **fechou** (já foi visto aberto e não há processo) | Reabre na hora. |
+| Aberto e **mudo** (o processo existe e já carregou) | Espera **30 s** sem resposta e reabre. Se ele responde antes, nada acontece; um vMix que responde aos trancos não é reaberto. |
+| **Abrindo** (o processo começou há menos de 120 s: está carregando o preset) | Espera. Os 30 s só contam depois dos 120 s do começo do processo. |
+| **Sem login** (ninguém logado: a máquina acabou de ligar, ou o login automático falhou) | Espera o login, sem disparar a tarefa (ela não roda sem o usuário) e sem contar tentativa. Aos **5 min** assim, avisa uma vez. |
+| **Depois do login**, sem nunca ter visto o vMix (a tarefa de logon o está abrindo) | Espera até **60 s** desde que viu o usuário logado; sem o processo, reabre. |
+
+O vigia guarda o número do processo (PID) do vMix que responde. Se o vMix volta a responder com **outro** processo
+(alguém o reabriu à mão, ou ele reiniciou sozinho, ou abriu depois de uma queda de energia), o vigia faz o mesmo que
+depois de uma reabertura sua: religa a saída SDI e retoma pelo relógio, e avisa.
+
+### A sequência
+
+1. **Tarefa:** avisa e dispara `schtasks /run /tn <vmix.reabrir.tarefa>` (quem fecha o vMix travado e o abre de novo com
+   o preset é a tarefa). Se a tarefa não roda (não existe, ninguém logado), a tentativa falha, com o motivo no aviso.
+2. **API:** espera o vMix voltar a responder, por até **120 s** (3 a 5 s depois de abrir; um preset grande ou o disco
+   frio demoram mais).
+3. **SDI:** manda `StartExternal` e confere a saída externa por até **10 s**; se não ligou, manda de novo, mais 10 s;
+   se ainda não, segue e o aviso da volta diz "a saída SDI não religou: confira o vMix".
+4. **Retomada pelo relógio:** o serviço esquece o que sabia dos inputs `PO·` (o vMix reaberto não os tem) e o motor
+   refaz o ar pelo relógio (a fonte, a gravação e os GCs, como quando o serviço sobe no meio da grade); a varredura de
+   inputs órfãos vem depois do próximo tick. Se o operador assumiu o manual no meio da reabertura, ela termina (o vMix
+   volta), mas o ar não é refeito.
+5. **Aviso** da volta, com o que está no ar.
+
+### As tentativas
+
+Se uma tentativa falha (a tarefa não rodou, ou a API não voltou em 120 s), a **segunda** vem logo em seguida. Depois de
+**duas** falhas, avisa uma vez que não reabriu e passa a tentar **a cada 2 min**, até o vMix voltar ou a grade encerrar.
+Quando ele volta, o aviso diz quantas tentativas levou.
+
+### Os avisos
+
+Seguem o formato dos outros avisos (`HHhMM — o que aconteceu → o que o sistema fez / o que está no ar`, hora de
+Brasília), saem pelo Telegram (ou só pelo log, sem Telegram) e ficam no registro da data como eventos `aviso`. Cada tipo
+sai **uma vez por falta**, nunca repetido:
+
+- o início: `10h47 — vMix fechou → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar` (ou `vMix sem resposta há
+  30 s`, ou `o vMix não abriu depois do login → abrindo o vMix`);
+- depois de duas tentativas falhas: `10h51 — o vMix não reabriu depois de 2 tentativas (o vMix não respondeu em 120 s);
+  continuo tentando a cada 2 min; sem vMix, nada vai ao ar`;
+- a volta: `10h49 — vMix reaberto em 42 s, saída SDI religada → no ar: Missa no ar` (com `(3 tentativas)` quando foram
+  várias, e `mas a saída SDI não religou: confira o vMix` no lugar de `saída SDI religada` quando ela não ligou);
+- o vMix aberto por outra pessoa ou sozinho: `vMix reaberto fora do playout, ...` (já tinha sido visto) ou `vMix aberto,
+  ...` (nunca visto: depois de uma queda de energia, por exemplo);
+- `vMix voltou a responder → no ar: ...`, quando ele calou, o vigia já tinha avisado e voltou com o mesmo processo;
+- sem login: `o usuário do vMix não entrou há 5 min: o login automático pode ter falhado; sem vMix, nada vai ao ar`;
+- em manual: `vMix sem resposta desde 10h47; em manual, o playout não reabre o vMix`.
+
+### O que o serviço nunca faz
+
+**O serviço nunca fecha o vMix.** Ele só dispara a tarefa agendada com `schtasks /run`; quem fecha e abre o vMix é a
+tarefa. Um vMix que está abrindo (o processo começou há menos de 120 s) não dispara a tarefa: o vigia espera. O estado
+do vigia aparece no campo `vmix` de [`GET /api/no-ar`](#o-que-get-apino-ar-diz).
+
 ## Rotas da API
 
 Todas começam por `/api`, falam JSON e, no erro, respondem `{ "statusCode": 409, "message": ["texto em português"] }`.
@@ -253,3 +334,4 @@ este**).
 | `sinais` | Para cada input SRT da grade em andamento, o último sinal observado (`true`, `false`, ou `null` se ainda não foi observado); vazio sem grade em andamento. |
 | `gravando` | Se o vMix está gravando, pela última leitura que o serviço fez dele (só com a grade em andamento). Ela vale **15 s**; passado isso, ou sem grade em andamento, é `null`: não se sabe. A rota não pergunta nada ao vMix. |
 | `gcsNoAr` | Os GCs que o motor conta como no ar e até quando (`ate`, ou `null` se estão saindo). |
+| `vmix` | O vigia do vMix (veja [Reabrir o vMix](#reabrir-o-vmix)), só da memória: `null` sem `vmix.reabrir`, sem grade em andamento ou no manual; senão `{ situacao, desde, tentativas }`. `situacao` é `ok`, `semResposta` (o vMix calou), `esperandoLogin`, `abrindo` (o vMix está abrindo), `reabrindo` (a tarefa foi disparada) ou `naoReabriu` (duas tentativas falharam, e segue tentando a cada 2 min). `desde` é o começo da falta (a última resposta do vMix; em `ok`, só indica quando a última falta fechou, e `0` é nenhuma) e `tentativas`, quantas reaberturas a falta já pediu. |
