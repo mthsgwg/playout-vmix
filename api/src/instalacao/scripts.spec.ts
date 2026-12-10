@@ -1,0 +1,172 @@
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+
+/**
+ * Teste estático dos scripts do Windows (`deploy/`): o Mac não roda o Windows PowerShell 5.1, então o que dá para
+ * conferir pelo texto é conferido aqui (BOM, sintaxe só do PowerShell 7, as duas primeiras linhas, `#Requires`, `.bat`
+ * em ASCII). Vale para `deploy/**` inteiro (`deploy/testes` também), menos `deploy/bin` (os binários baixados).
+ */
+
+const RAIZ = join(__dirname, '..', '..', '..');
+const DEPLOY = join(RAIZ, 'deploy');
+const BIN = join(DEPLOY, 'bin');
+
+/** Os scripts que esta tarefa escreve: sem eles, os testes abaixo passariam sem olhar nada. */
+const SCRIPTS_DESTA_TAREFA = ['comum.ps1', 'conferir.ps1', 'reabrir-vmix.ps1', 'testes/sintaxe.ps1'];
+
+/** Os que mexem no Windows inteiro e só rodam como administrador. */
+const DE_ADMINISTRADOR = ['setup.ps1', 'atualizar.ps1', 'desinstalar.ps1', 'conferir.ps1'];
+
+/** Os arquivos com a extensão, em `deploy/` e abaixo, menos `deploy/bin`. */
+function arquivosDe(extensao: string, pasta = DEPLOY): string[] {
+  return readdirSync(pasta, { withFileTypes: true }).flatMap((e) => {
+    const caminho = join(pasta, e.name);
+    if (e.isDirectory()) return caminho === BIN ? [] : arquivosDe(extensao, caminho);
+    return e.name.toLowerCase().endsWith(extensao) ? [caminho] : [];
+  });
+}
+
+/** O nome do arquivo a partir de `deploy/`, com `/`. */
+const nome = (arquivo: string): string => relative(DEPLOY, arquivo).split(sep).join('/');
+
+/** O texto do script, sem o BOM (o PowerShell o tira antes de ler; o `readFileSync` não). */
+const lerScript = (arquivo: string): string => readFileSync(arquivo, 'utf8').replace(/^\uFEFF/, '');
+
+// O PowerShell aceita as aspas tipográficas como aspas de verdade: um texto com elas abre ou fecha a string.
+const ASPAS_SIMPLES = new Set(["'", '\u2018', '\u2019', '\u201A', '\u201B']);
+const ASPAS_DUPLAS = new Set(['"', '\u201C', '\u201D', '\u201E']);
+/** Depois destes (ou no começo da linha), um `#` começa um comentário. */
+const ANTES_DE_COMENTARIO = /[\s;(){}|&,=]/;
+
+/** Troca o trecho por espaços, mas deixa as quebras de linha (os números das linhas não mudam). */
+const apagar = (trecho: string): string => trecho.replace(/[^\n]/g, ' ');
+
+/**
+ * O código do PowerShell sem os comentários (`# ...` e `<# ... #>`), e, com `semStrings`, também sem as strings (`'...'`,
+ * `"..."` e as here-strings `@'...'@` e `@"..."@`). O que sai é trocado por espaços.
+ */
+function limpar(codigo: string, semStrings: boolean): string {
+  let saida = '';
+  let i = 0;
+  const fimDaString = (inicio: number, fim: number): void => {
+    const trecho = codigo.slice(inicio, fim);
+    saida += semStrings ? apagar(trecho) : trecho;
+    i = fim;
+  };
+  while (i < codigo.length) {
+    const c = codigo[i];
+    const anterior = i === 0 ? '\n' : codigo[i - 1];
+    if (c === '<' && codigo[i + 1] === '#') {
+      const fim = codigo.indexOf('#>', i + 2);
+      const ate = fim === -1 ? codigo.length : fim + 2;
+      saida += apagar(codigo.slice(i, ate));
+      i = ate;
+    } else if (c === '#' && ANTES_DE_COMENTARIO.test(anterior)) {
+      const fim = codigo.indexOf('\n', i);
+      const ate = fim === -1 ? codigo.length : fim;
+      saida += apagar(codigo.slice(i, ate));
+      i = ate;
+    } else if (c === '@' && (codigo[i + 1] === "'" || codigo[i + 1] === '"') && /^[ \t]*\r?\n/.test(codigo.slice(i + 2))) {
+      // Here-string: termina numa linha que começa com a aspa e o `@`.
+      const fecho = new RegExp(`\\n${codigo[i + 1]}@`).exec(codigo.slice(i + 2));
+      fimDaString(i, fecho === null ? codigo.length : i + 2 + fecho.index + fecho[0].length);
+    } else if (ASPAS_SIMPLES.has(c)) {
+      let j = i + 1;
+      while (j < codigo.length) {
+        if (ASPAS_SIMPLES.has(codigo[j])) {
+          if (ASPAS_SIMPLES.has(codigo[j + 1] ?? '')) j += 2;
+          else break;
+        } else j += 1;
+      }
+      fimDaString(i, Math.min(j + 1, codigo.length));
+    } else if (ASPAS_DUPLAS.has(c)) {
+      let j = i + 1;
+      while (j < codigo.length) {
+        if (codigo[j] === '`') j += 2;
+        else if (ASPAS_DUPLAS.has(codigo[j])) {
+          if (ASPAS_DUPLAS.has(codigo[j + 1] ?? '')) j += 2;
+          else break;
+        } else j += 1;
+      }
+      fimDaString(i, Math.min(j + 1, codigo.length));
+    } else if (c === '`') {
+      saida += codigo.slice(i, i + 2);
+      i += 2;
+    } else {
+      saida += c;
+      i += 1;
+    }
+  }
+  return saida;
+}
+
+/** O que só o PowerShell 7 entende (`??`, `??=`, `?.`, `&&` e `||` entre comandos), fora de comentários e strings. */
+function sintaxeDo7(codigo: string): string[] {
+  const limpo = limpar(codigo, true);
+  return [...limpo.matchAll(/\?\?|\?\.|&&|\|\|/g)].map((m) => {
+    const linha = limpo.slice(0, m.index).split('\n').length;
+    return `linha ${linha}: ${m[0]}`;
+  });
+}
+
+describe('scripts do Windows (deploy/)', () => {
+  it('todo deploy/*.ps1 começa com o BOM do UTF-8', () => {
+    const scripts = arquivosDe('.ps1');
+    expect(scripts.map(nome)).toEqual(expect.arrayContaining(SCRIPTS_DESTA_TAREFA));
+    const semBom = scripts.filter((arquivo) => {
+      const inicio = readFileSync(arquivo).subarray(0, 3);
+      return !(inicio[0] === 0xef && inicio[1] === 0xbb && inicio[2] === 0xbf);
+    });
+    expect(semBom.map(nome)).toEqual([]);
+  });
+
+  it('nenhum deploy/*.ps1 usa sintaxe só do PowerShell 7 (??, ?., && e || entre comandos)', () => {
+    // O detector acha o que deve e não confunde comentário nem string com código.
+    expect(sintaxeDo7('$a = $b ?? 1\nnpm ci && npm run build\n$c?.d\nx || y')).toEqual([
+      'linha 1: ??',
+      'linha 2: &&',
+      'linha 3: ?.',
+      'linha 4: ||',
+    ]);
+    expect(
+      sintaxeDo7("# a ?? b\n<# c && d\n#>\n'e || f' \"g ?. h\" \u2018i ?? j\u2019\n@'\nk && l\n'@\nWrite-Host \"`\" && \"\n"),
+    ).toEqual([]);
+
+    const achados = arquivosDe('.ps1').flatMap((arquivo) =>
+      sintaxeDo7(lerScript(arquivo)).map((achado) => `${nome(arquivo)}, ${achado}`),
+    );
+    expect(achados).toEqual([]);
+  });
+
+  it('todo deploy/*.ps1 põe $ErrorActionPreference = Stop e a saída do console em UTF-8', () => {
+    const faltando = arquivosDe('.ps1').flatMap((arquivo) => {
+      const codigo = limpar(lerScript(arquivo), false);
+      const falta: string[] = [];
+      if (!/^\s*\$ErrorActionPreference\s*=\s*'Stop'\s*$/im.test(codigo)) falta.push('$ErrorActionPreference');
+      if (!/^\s*\[Console\]::OutputEncoding\s*=\s*\[System\.Text\.Encoding\]::UTF8\s*$/im.test(codigo)) {
+        falta.push('[Console]::OutputEncoding');
+      }
+      return falta.map((f) => `${nome(arquivo)}: ${f}`);
+    });
+    expect(faltando).toEqual([]);
+  });
+
+  it('setup, atualizar, desinstalar e conferir têm #Requires -RunAsAdministrator', () => {
+    const existentes = DE_ADMINISTRADOR.filter((arquivo) => existsSync(join(DEPLOY, arquivo)));
+    expect(existentes).toContain('conferir.ps1');
+    const sem = existentes.filter(
+      (arquivo) => !/^#Requires\s+-RunAsAdministrator\s*$/im.test(lerScript(join(DEPLOY, arquivo))),
+    );
+    expect(sem).toEqual([]);
+  });
+
+  it('todo deploy/*.bat é ASCII', () => {
+    const naoAscii = arquivosDe('.bat').filter((arquivo) => readFileSync(arquivo).some((byte) => byte > 0x7f));
+    expect(naoAscii.map(nome)).toEqual([]);
+  });
+
+  it('deploy/bin está no .gitignore', () => {
+    const linhas = readFileSync(join(RAIZ, '.gitignore'), 'utf8').split(/\r?\n/).map((l) => l.trim());
+    expect(linhas.some((l) => /^\/?deploy\/bin\/?$/.test(l))).toBe(true);
+  });
+});

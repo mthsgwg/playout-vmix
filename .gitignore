@@ -5,3 +5,4 @@ api/playout.config.json
 api/*.config.local.json
 api/dados/
 *.tsbuildinfo
+deploy/bin/
