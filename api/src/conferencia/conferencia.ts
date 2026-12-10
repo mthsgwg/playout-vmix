@@ -6,7 +6,7 @@ import { dataDe } from '../grades/horarios';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
 import { textoDoConflito } from '../grades/textos';
 import { GradeSalva, ItemDia, Previa } from '../grades/tipos';
-import { InfoArquivo, SistemaDeArquivos } from '../midia/arquivos';
+import { ehErroDeVideoIlegivel, InfoArquivo, SistemaDeArquivos } from '../midia/arquivos';
 import { Episodio, episodioAntigo, escolherEpisodio, nomeDe, Origem } from '../midia/episodio';
 import { LeitorDeMidia } from '../midia/leitor-de-midia';
 import { conflitos, diaMes, GradeDoDia, hora, Instante, Tempos } from '../motor';
@@ -142,8 +142,13 @@ async function avisarSeHaEpisodioMaisNovo(
   let maisNovo: InfoArquivo;
   try {
     maisNovo = await escolherEpisodio(arquivos, pasta);
-  } catch {
-    // A pasta não entra no ar: quem toca é o congelado (o arquivo dele é conferido acima).
+  } catch (erro) {
+    // A pasta não entra no ar: quem toca é o congelado (o arquivo dele é conferido acima), então nunca é problema. Pasta
+    // que sumiu ou sem vídeo fica quieta; o vídeo que não deu para ler vira observação, porque podia ser justamente o
+    // episódio mais novo que o operador esperava.
+    if (ehErroDeVideoIlegivel(erro)) {
+      achados.observacoes.push(`"${nome}": não deu para ver se há episódio mais novo (${motivoDe(erro)})`);
+    }
     return;
   }
   if (maisNovo.caminho === congelado.caminho || maisNovo.modificadoEm <= congelado.modificadoEm) return;

@@ -57,6 +57,19 @@ interface VideoIlegivel {
   motivo: string;
 }
 
+const INICIO_DO_ERRO_DE_VIDEO = 'não deu para ler o vídeo "';
+
+/**
+ * O erro que `listar` lança quando um vídeo da pasta não pode ser lido. Quem só precisa saber se foi esse o motivo da
+ * falha (a conferência da grade armada) usa `ehErroDeVideoIlegivel`: o texto é o que atravessa o disco falso dos testes.
+ */
+const erroDeVideoIlegivel = (caminho: string, motivo: string): Error =>
+  new Error(`${INICIO_DO_ERRO_DE_VIDEO}${caminho}" (${motivo})`);
+
+/** `erro` é o de um vídeo da pasta que não deu para ler (diferente de a pasta não existir ou não ter vídeo). */
+export const ehErroDeVideoIlegivel = (erro: unknown): boolean =>
+  erro instanceof Error && erro.message.startsWith(INICIO_DO_ERRO_DE_VIDEO);
+
 function motivoDe(erro: unknown): string {
   const codigo = codigoDe(erro);
   if (typeof codigo === 'string' && codigo !== '') return codigo;
@@ -94,7 +107,7 @@ async function soVideos(
     else videos.push(lido);
   }
   if (seIlegivel === 'falhar' && ilegiveis.length > 0) {
-    throw new Error(`não deu para ler o vídeo "${ilegiveis[0].caminho}" (${ilegiveis[0].motivo})`);
+    throw erroDeVideoIlegivel(ilegiveis[0].caminho, ilegiveis[0].motivo);
   }
   return { videos, ilegiveis };
 }

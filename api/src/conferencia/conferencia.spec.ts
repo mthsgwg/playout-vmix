@@ -529,6 +529,23 @@ describe('conferência da grade', () => {
       expect(resultado.observacoes).toEqual([]);
     });
 
+    it('vídeo da pasta que não dá para ler: observação com o motivo, não problema, e a grade segue com o congelado', async () => {
+      const servico = await subir();
+      await servico.armar([
+        gravadoArmado('jornal', 'Jornal', '09:00:00', episodio('D:\\Jornal\\ep-1.mp4', 30), pasta('D:\\Jornal')),
+      ]);
+      // O disco de verdade rejeita assim (`ArquivosDoDisco.listar`) quando um vídeo da pasta não pode ser lido.
+      arquivos.listar.mockRejectedValueOnce(new Error('não deu para ler o vídeo "D:\\Jornal\\ep-2.mp4" (EBUSY)'));
+
+      const resultado = await conferir(servico);
+
+      expect(resultado.problemas).toEqual([]);
+      expect(resultado.observacoes).toEqual([
+        '"Jornal": não deu para ver se há episódio mais novo (não deu para ler o vídeo "D:\\Jornal\\ep-2.mp4" (EBUSY))',
+      ]);
+      expect(arquivos.listar).toHaveBeenCalledTimes(1);
+    });
+
     it('a reserva que vem de uma pasta também avisa do episódio mais novo', async () => {
       const servico = await subir();
       await servico.armar([

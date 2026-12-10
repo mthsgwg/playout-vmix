@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ArquivosDoDisco } from './arquivos';
+import { ArquivosDoDisco, ehErroDeVideoIlegivel } from './arquivos';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const promessas = require('node:fs/promises') as typeof import('node:fs/promises');
@@ -109,6 +109,9 @@ describe('ArquivosDoDisco', () => {
     const laco = join(pasta, 'laco.mp4');
     await symlink('laco.mp4', laco); // aponta para si mesmo: o stat dá ELOOP
     await expect(arquivos.listar(pasta)).rejects.toThrow(`não deu para ler o vídeo "${laco}" (ELOOP)`);
+    // É por este reconhecimento que a conferência da grade armada separa o vídeo ilegível da pasta que sumiu.
+    expect(ehErroDeVideoIlegivel(await arquivos.listar(pasta).catch((erro: unknown) => erro))).toBe(true);
+    expect(ehErroDeVideoIlegivel(await arquivos.listar(join(pasta, 'nao-existe')).catch((erro: unknown) => erro))).toBe(false);
   });
 
   it('listar: erro do stat sem code usa a mensagem do erro no lugar do código', async () => {
