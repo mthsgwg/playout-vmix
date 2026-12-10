@@ -1,0 +1,765 @@
+import { Registrador } from '../adaptadores/registrador';
+import { OlharDoWindows } from '../adaptadores/windows/windows-do-vmix';
+import { Aviso, Instante } from '../motor';
+import { h } from '../motor/testes/tempo';
+import { ContextoDoVigia, SituacaoDoVmix, VigiaDoVmix, VmixDoVigia } from './vigia-do-vmix';
+
+// Windows e vMix falsos, roteirizados por instante; um laço de teste anda em passos de 500 ms (como o laço do
+// runtime) e, como a leitura do runtime, põe `ultimaRespostaEm` no instante de cada passo em que o vMix responde.
+
+type Olhar = Awaited<ReturnType<OlharDoWindows['olhar']>>;
+
+interface Adiado {
+  promessa: Promise<void>;
+  resolver(): void;
+}
+
+function adiado(): Adiado {
+  let resolver!: () => void;
+  const promessa = new Promise<void>((res) => {
+    resolver = res;
+  });
+  return { promessa, resolver };
+}
+
+/** 10:47:50 em Brasília: os avisos dos primeiros 10 s saem às 10h47; os dos 30 s, às 10h48. */
+const T0 = h('10:47:50');
+const seg = (s: number): Instante => T0 + s * 1000;
+const emSegundos = (t: Instante): number => (t - T0) / 1000;
+
+const NO_AR = 'Missa no ar';
+/** O vMix que já estava aberto havia 1 h. */
+const P1 = { pid: 100, inicio: seg(-3600) };
+const comUsuario = (processo: Olhar['processo']): Olhar => ({ processo, usuarioNoConsole: true });
+const SEM_USUARIO: Olhar = { processo: null, usuarioNoConsole: false };
+
+const FECHOU = '10h47 — vMix fechou → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar';
+
+class WindowsFalso implements OlharDoWindows {
+  agora: Instante = 0;
+  /** O que o Windows mostra em `t`; um `Error` faz o `olhar()` rejeitar. */
+  mostra: (t: Instante) => Olhar | Error = () => comUsuario(P1);
+  /** Com valor, `dispararTarefa()` rejeita com ele. */
+  falhaDoDisparo: Error | null = null;
+  /** Com valor, a próxima chamada fica pendente até o teste resolver. */
+  segurarOlhar: Adiado | null = null;
+  segurarDisparo: Adiado | null = null;
+  readonly olhares: Instante[] = [];
+  readonly disparos: Instante[] = [];
+
+  constructor(private readonly eventos: string[]) {}
+
+  async olhar(): Promise<Olhar> {
+    const agora = this.agora;
+    this.olhares.push(agora);
+    const retido = this.segurarOlhar;
+    this.segurarOlhar = null;
+    if (retido) await retido.promessa;
+    const visto = this.mostra(agora);
+    if (visto instanceof Error) throw visto;
+    return visto;
+  }
+
+  async dispararTarefa(): Promise<void> {
+    this.disparos.push(this.agora);
+    this.eventos.push('disparo');
+    const retido = this.segurarDisparo;
+    this.segurarDisparo = null;
+    if (retido) await retido.promessa;
+    if (this.falhaDoDisparo) throw this.falhaDoDisparo;
+  }
+}
+
+class VmixFalso implements VmixDoVigia {
+  agora: Instante = 0;
+  /** O vMix responde (à leitura do runtime e à do vigia) em `t`. */
+  responde: (t: Instante) => boolean = () => true;
+  externo = false;
+  /** O pedido de ligar a saída externa liga mesmo. */
+  ligaDeVerdade = true;
+  readonly leituras: Instante[] = [];
+  readonly pedidosDeSaida: Instante[] = [];
+
+  constructor(private readonly eventos: string[]) {}
+
+  async estado(): Promise<{ externo: boolean }> {
+    this.leituras.push(this.agora);
+    if (!this.responde(this.agora)) throw new Error('vMix sem resposta');
+    return { externo: this.externo };
+  }
+
+  async ligarSaidaExterna(): Promise<void> {
+    this.pedidosDeSaida.push(this.agora);
+    this.eventos.push('ligarSaida');
+    if (!this.responde(this.agora)) throw new Error('vMix sem resposta');
+    if (this.ligaDeVerdade) this.externo = true;
+  }
+}
+
+function cenario(opcoes: { ultimaRespostaEm?: Instante } = {}) {
+  const eventos: string[] = [];
+  const windows = new WindowsFalso(eventos);
+  const vmix = new VmixFalso(eventos);
+  const log = { info: [] as string[], erro: [] as string[] };
+  const registrador: Registrador = { info: (m) => log.info.push(m), erro: (m) => log.erro.push(m) };
+  const avisos: Aviso[] = [];
+  const voltas: Instante[] = [];
+  /** Cada mudança de situação, depois do passo em que aconteceu: `[segundos, situação]`. */
+  const situacoes: Array<[number, SituacaoDoVmix]> = [];
+  let agora: Instante = 0;
+  let falhaDoAoVoltar: Error | null = null;
+
+  const ctx: ContextoDoVigia = {
+    ultimaRespostaEm: opcoes.ultimaRespostaEm ?? 0,
+    manual: false,
+    noAr: () => NO_AR,
+    avisar: (aviso) => {
+      avisos.push(aviso);
+      eventos.push(`aviso ${aviso.chave.split(':')[1]}`);
+    },
+    aoVoltar: async () => {
+      voltas.push(agora);
+      eventos.push('aoVoltar');
+      if (falhaDoAoVoltar) throw falhaDoAoVoltar;
+    },
+  };
+  const vigia = new VigiaDoVmix({ windows, vmix, log: registrador });
+
+  /** Põe os relógios em `t` e, se o vMix responde em `t`, a última resposta também (a leitura do runtime). */
+  function irPara(t: Instante): void {
+    agora = t;
+    windows.agora = t;
+    vmix.agora = t;
+    if (vmix.responde(t)) ctx.ultimaRespostaEm = t;
+  }
+
+  /** Passos de 500 ms de `de` a `ate` (inclusive). */
+  async function rodar(de: Instante, ate: Instante): Promise<void> {
+    for (let t = de; t <= ate; t += 500) {
+      irPara(t);
+      await vigia.passo(t, ctx);
+      const { situacao } = vigia.estado();
+      const anterior = situacoes[situacoes.length - 1]?.[1] ?? 'ok';
+      if (situacao !== anterior) situacoes.push([emSegundos(t), situacao]);
+    }
+  }
+
+  return {
+    windows,
+    vmix,
+    log,
+    avisos,
+    voltas,
+    eventos,
+    situacoes,
+    ctx,
+    vigia,
+    irPara,
+    rodar,
+    textos: () => avisos.map((a) => a.texto),
+    falharAoVoltar: (erro: Error) => {
+      falhaDoAoVoltar = erro;
+    },
+  };
+}
+
+/** O vMix já visto (PID aprendido aos −5 s) que fecha logo depois dos 0 s; o Windows deixa de mostrar o processo. */
+function vmixQueFecha(depois: (t: Instante) => Olhar = () => comUsuario(null)) {
+  const c = cenario();
+  c.vmix.responde = (t) => t <= seg(0);
+  c.windows.mostra = (t) => (t <= seg(0) ? comUsuario(P1) : depois(t));
+  return c;
+}
+
+describe('VigiaDoVmix', () => {
+  it('respondendo: aprende o PID com um olhar só, em muitos passos', async () => {
+    const c = cenario();
+    await c.rodar(seg(0), seg(120));
+
+    expect(c.windows.olhares).toEqual([seg(0)]);
+    expect(c.vmix.leituras).toEqual([]);
+    expect(c.avisos).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+  });
+
+  it('respondendo sem processo à vista: olha no máximo a cada 5 s', async () => {
+    const c = cenario();
+    c.windows.mostra = () => comUsuario(null);
+    await c.rodar(seg(0), seg(12));
+
+    expect(c.windows.olhares).toEqual([seg(0), seg(5), seg(10)]);
+  });
+
+  it('vMix já visto que fecha: aos 2 s dispara a tarefa uma vez e avisa "vMix fechou → reabrindo"', async () => {
+    const c = vmixQueFecha();
+    await c.rodar(seg(-5), seg(60));
+
+    expect(c.windows.disparos).toEqual([seg(2)]);
+    expect(c.avisos).toEqual([{ chave: `vmix:inicio:${seg(0)}`, texto: FECHOU, em: seg(2) }]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'reabrindo', desde: seg(0), tentativas: 1 });
+  });
+
+  it('aberto e mudo: não dispara aos 29,5 s, dispara aos 30 s e avisa "sem resposta há 30 s"', async () => {
+    const c = cenario();
+    c.vmix.responde = (t) => t <= seg(0);
+
+    await c.rodar(seg(-5), seg(29.5));
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.avisos).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'semResposta', desde: seg(0), tentativas: 0 });
+
+    await c.rodar(seg(30), seg(40));
+    expect(c.windows.disparos).toEqual([seg(30)]);
+    expect(c.avisos).toEqual([
+      {
+        chave: `vmix:inicio:${seg(0)}`,
+        texto: '10h48 — vMix sem resposta há 30 s → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
+        em: seg(30),
+      },
+    ]);
+  });
+
+  it('mudo que responde aos 29 s com o mesmo PID: nenhuma tarefa e nenhum aviso', async () => {
+    const c = cenario();
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(29);
+    await c.rodar(seg(-5), seg(60));
+
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.vmix.pedidosDeSaida).toEqual([]);
+    expect(c.voltas).toEqual([]);
+    expect(c.avisos).toEqual([]);
+    expect(c.situacoes).toEqual([
+      [2, 'semResposta'],
+      [29, 'ok'],
+    ]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(29), tentativas: 0 });
+  });
+
+  it('responde aos trancos, uma vez a cada 20 s por 5 min: nenhuma tarefa e nenhum aviso', async () => {
+    const c = cenario();
+    c.vmix.responde = (t) => t <= seg(0) || (t <= seg(300) && (t - seg(0)) % 20_000 === 0);
+    await c.rodar(seg(-5), seg(300));
+
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.vmix.pedidosDeSaida).toEqual([]);
+    expect(c.voltas).toEqual([]);
+    expect(c.avisos).toEqual([]);
+    // Abriu e fechou uma falta a cada volta, sem nunca passar de semResposta.
+    expect(c.situacoes).toHaveLength(30);
+    expect(new Set(c.situacoes.map(([, s]) => s))).toEqual(new Set(['semResposta', 'ok']));
+    expect(c.vigia.estado().situacao).toBe('ok');
+  });
+
+  it('em manual: nunca dispara; aviso "em manual, o playout não reabre" uma vez só', async () => {
+    const c = cenario();
+    c.ctx.manual = true;
+    c.vmix.responde = (t) => t <= seg(0);
+    // Mudo e, aos 100 s, fechado pelo operador.
+    c.windows.mostra = (t) => comUsuario(t < seg(100) ? P1 : null);
+    await c.rodar(seg(-5), seg(600));
+
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.avisos).toEqual([
+      {
+        chave: `vmix:manual:${seg(0)}`,
+        texto: '10h48 — vMix sem resposta desde 10h47; em manual, o playout não reabre o vMix',
+        em: seg(30),
+      },
+    ]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'semResposta', desde: seg(0), tentativas: 0 });
+  });
+
+  it('em manual, mudo que volta com o mesmo PID depois do aviso: "vMix voltou a responder", sem SDI nem aoVoltar', async () => {
+    const c = cenario();
+    c.ctx.manual = true;
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(40);
+    await c.rodar(seg(-5), seg(60));
+
+    expect(c.textos()).toEqual([
+      '10h48 — vMix sem resposta desde 10h47; em manual, o playout não reabre o vMix',
+      `10h48 — vMix voltou a responder → no ar: ${NO_AR}`,
+    ]);
+    expect(c.avisos[1]).toMatchObject({ chave: `vmix:voltouAResponder:${seg(0)}`, em: seg(40) });
+    expect(c.vmix.pedidosDeSaida).toEqual([]);
+    expect(c.voltas).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(40), tentativas: 0 });
+  });
+
+  it('sem usuário no console: esperandoLogin, nenhuma tarefa em 10 min, aviso de login aos 5 min e não aos 4:55', async () => {
+    // A máquina acabou de ligar: o vigia nunca viu o vMix e o motor nasceu aos 0 s.
+    const c = cenario({ ultimaRespostaEm: seg(0) });
+    c.vmix.responde = () => false;
+    c.windows.mostra = () => SEM_USUARIO;
+
+    // Em esperandoLogin desde o olhar dos 2 s (a abertura da falta).
+    await c.rodar(seg(0), seg(2 + 295));
+    expect(c.avisos).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'esperandoLogin', desde: seg(0), tentativas: 0 });
+
+    await c.rodar(seg(297.5), seg(301.5));
+    expect(c.avisos).toEqual([]);
+
+    await c.rodar(seg(302), seg(302));
+    expect(c.avisos).toEqual([
+      {
+        chave: `vmix:login:${seg(0)}`,
+        texto:
+          '10h52 — o usuário do vMix não entrou há 5 min: o login automático pode ter falhado; sem vMix, nada vai ao ar',
+        em: seg(302),
+      },
+    ]);
+
+    await c.rodar(seg(302.5), seg(600));
+    expect(c.avisos).toHaveLength(1);
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.situacoes).toEqual([[2, 'esperandoLogin']]);
+  });
+
+  it('nunca visto, usuário entrou e sem processo: abrindo até 60 s; dispara aos 60 s (causa naoAbriu)', async () => {
+    const c = cenario({ ultimaRespostaEm: seg(0) });
+    c.vmix.responde = () => false;
+    // O usuário entra aos 20 s; o primeiro olhar que o vê é o dos 22 s (olhares aos 2, 7, 12, 17, 22 s).
+    c.windows.mostra = (t) => (t < seg(20) ? SEM_USUARIO : comUsuario(null));
+
+    await c.rodar(seg(0), seg(81.5));
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.situacoes).toEqual([
+      [2, 'esperandoLogin'],
+      [22, 'abrindo'],
+    ]);
+
+    await c.rodar(seg(82), seg(90));
+    expect(c.windows.disparos).toEqual([seg(22) + 60_000]);
+    expect(c.avisos).toEqual([
+      {
+        chave: `vmix:inicio:${seg(0)}`,
+        texto:
+          '10h49 — o vMix não abriu depois do login → abrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
+        em: seg(82),
+      },
+    ]);
+  });
+
+  it('processo aberto há 100 s e mudo: só dispara aos inicio + 120 s + 30 s', async () => {
+    const c = cenario();
+    const processo = { pid: 100, inicio: seg(-100) };
+    c.windows.mostra = () => comUsuario(processo);
+    c.vmix.responde = (t) => t <= seg(0);
+
+    await c.rodar(seg(-5), seg(49.5));
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.situacoes).toEqual([
+      [2, 'abrindo'],
+      [20, 'semResposta'],
+    ]);
+
+    await c.rodar(seg(50), seg(55));
+    expect(c.windows.disparos).toEqual([processo.inicio + 120_000 + 30_000]);
+    expect(c.textos()).toEqual([
+      '10h48 — vMix sem resposta há 30 s → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
+    ]);
+  });
+
+  it('reabertura: API aos 5 s com externo false → ligarSaidaExterna, externo true → aoVoltar e "vMix reaberto em 5 s, saída SDI religada → no ar: <noAr>"', async () => {
+    // Disparo aos 2 s; o vMix novo responde 4,5 s depois com a saída desligada e a SDI liga no passo seguinte (5 s).
+    const P2 = { pid: 200, inicio: seg(3) };
+    const c = vmixQueFecha((t) => comUsuario(t < seg(3) ? null : P2));
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(6.5);
+    c.vmix.externo = false;
+
+    await c.rodar(seg(-5), seg(20));
+
+    expect(c.windows.disparos).toEqual([seg(2)]);
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(6.5)]);
+    expect(c.voltas).toEqual([seg(7)]);
+    expect(c.avisos).toEqual([
+      { chave: `vmix:inicio:${seg(0)}`, texto: FECHOU, em: seg(2) },
+      {
+        chave: `vmix:voltou:${seg(0)}`,
+        texto: `10h47 — vMix reaberto em 5 s, saída SDI religada → no ar: ${NO_AR}`,
+        em: seg(7),
+      },
+    ]);
+    expect(c.eventos).toEqual(['aviso inicio', 'disparo', 'ligarSaida', 'aoVoltar', 'aviso voltou']);
+    expect(c.situacoes).toEqual([
+      [2, 'reabrindo'],
+      [7, 'ok'],
+    ]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(7), tentativas: 0 });
+
+    // O PID novo foi aprendido no sucesso: com o vMix respondendo, nenhum olhar a mais.
+    const olhares = c.windows.olhares.length;
+    await c.rodar(seg(20.5), seg(60));
+    expect(c.windows.olhares).toHaveLength(olhares);
+  });
+
+  it('SDI que não liga: dois pedidos (0 e 10 s), sucesso aos 20 s com "mas a saída SDI não religou: confira o vMix"', async () => {
+    const c = vmixQueFecha((t) => comUsuario(t < seg(5) ? null : { pid: 200, inicio: seg(5) }));
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(10);
+    c.vmix.externo = false;
+    c.vmix.ligaDeVerdade = false;
+
+    await c.rodar(seg(-5), seg(40));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(10), seg(20)]);
+    expect(c.voltas).toEqual([seg(30)]);
+    expect(c.avisos[c.avisos.length - 1]).toEqual({
+      chave: `vmix:voltou:${seg(0)}`,
+      texto: `10h48 — vMix reaberto em 28 s, mas a saída SDI não religou: confira o vMix → no ar: ${NO_AR}`,
+      em: seg(30),
+    });
+    expect(c.log.erro).toEqual([expect.stringContaining('saída SDI não religou')]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(30), tentativas: 0 });
+  });
+
+  it('API que não volta: segunda tentativa logo depois de 120 s; duas falhas → aviso naoReabriu uma vez; depois a cada 2 min sem aviso; volta → "(4 tentativas)"', async () => {
+    const c = vmixQueFecha((t) => comUsuario(t < seg(605) ? null : { pid: 200, inicio: seg(605) }));
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(610);
+    c.vmix.externo = true;
+
+    await c.rodar(seg(-5), seg(121.5));
+    expect(c.windows.disparos).toEqual([seg(2)]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'reabrindo', desde: seg(0), tentativas: 1 });
+
+    await c.rodar(seg(122), seg(242));
+    expect(c.windows.disparos).toEqual([seg(2), seg(122.5)]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'reabrindo', desde: seg(0), tentativas: 2 });
+    expect(c.avisos).toHaveLength(1);
+
+    await c.rodar(seg(242.5), seg(362));
+    expect(c.windows.disparos).toEqual([seg(2), seg(122.5)]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'naoReabriu', desde: seg(0), tentativas: 2 });
+
+    await c.rodar(seg(362.5), seg(400));
+    expect(c.vigia.estado()).toEqual({ situacao: 'naoReabriu', desde: seg(0), tentativas: 3 });
+
+    await c.rodar(seg(400.5), seg(620));
+    expect(c.windows.disparos).toEqual([seg(2), seg(122.5), seg(362.5), seg(602.5)]);
+    expect(c.avisos).toEqual([
+      { chave: `vmix:inicio:${seg(0)}`, texto: FECHOU, em: seg(2) },
+      {
+        chave: `vmix:naoReabriu:${seg(0)}`,
+        texto:
+          '10h51 — o vMix não reabriu depois de 2 tentativas (o vMix não respondeu em 120 s); continuo tentando a cada 2 min; sem vMix, nada vai ao ar',
+        em: seg(242.5),
+      },
+      {
+        chave: `vmix:voltou:${seg(0)}`,
+        texto: `10h58 — vMix reaberto em 608 s (4 tentativas), saída SDI religada → no ar: ${NO_AR}`,
+        em: seg(610),
+      },
+    ]);
+    expect(c.voltas).toEqual([seg(610)]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(610), tentativas: 0 });
+  });
+
+  it('tarefa que não roda conta como tentativa falha, e o motivo aparece no aviso naoReabriu', async () => {
+    const motivo = 'a tarefa PlayoutReabrirVmix não rodou: ERRO: O sistema não pode encontrar o arquivo especificado.';
+    const c = vmixQueFecha();
+    c.windows.falhaDoDisparo = new Error(motivo);
+
+    await c.rodar(seg(-5), seg(130));
+
+    expect(c.windows.disparos).toEqual([seg(2), seg(2.5), seg(122.5)]);
+    expect(c.vmix.leituras).toEqual([]);
+    expect(c.textos()).toEqual([
+      FECHOU,
+      `10h47 — o vMix não reabriu depois de 2 tentativas (${motivo}); continuo tentando a cada 2 min; sem vMix, nada vai ao ar`,
+    ]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'naoReabriu', desde: seg(0), tentativas: 3 });
+    expect(c.log.erro).toHaveLength(3);
+    expect(c.log.erro.every((l) => l.includes(motivo))).toBe(true);
+  });
+
+  it('outro PID respondendo sem tentativa: religa a SDI, aoVoltar e "vMix reaberto fora do playout"', async () => {
+    // Mudo desde os 0 s; alguém o reabre à mão e o vMix novo responde aos 4 s.
+    const c = cenario();
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(4);
+    c.vmix.externo = false;
+    c.windows.mostra = (t) => comUsuario(t < seg(4) ? P1 : { pid: 200, inicio: seg(3) });
+
+    await c.rodar(seg(-5), seg(10));
+
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(4)]);
+    expect(c.voltas).toEqual([seg(4.5)]);
+    expect(c.avisos).toEqual([
+      {
+        chave: `vmix:reabertoFora:${seg(0)}`,
+        texto: `10h47 — vMix reaberto fora do playout, saída SDI religada → no ar: ${NO_AR}`,
+        em: seg(4.5),
+      },
+    ]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(4.5), tentativas: 0 });
+  });
+
+  it('queda de energia: sem usuário 40 s → usuário sem processo 10 s → processo novo mudo 20 s → responde: nenhuma tarefa, SDI religada e aoVoltar', async () => {
+    // O serviço sobe antes do login: o vigia nunca viu o vMix, então o aviso é "vMix aberto" (não "fora do playout").
+    const c = cenario({ ultimaRespostaEm: seg(0) });
+    c.vmix.responde = (t) => t >= seg(70);
+    c.vmix.externo = false;
+    c.windows.mostra = (t) =>
+      t < seg(40) ? SEM_USUARIO : comUsuario(t < seg(50) ? null : { pid: 300, inicio: seg(50) });
+
+    await c.rodar(seg(0), seg(90));
+
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(70)]);
+    expect(c.voltas).toEqual([seg(70.5)]);
+    expect(c.avisos).toEqual([
+      {
+        chave: `vmix:abriu:${seg(0)}`,
+        texto: `10h49 — vMix aberto, saída SDI religada → no ar: ${NO_AR}`,
+        em: seg(70.5),
+      },
+    ]);
+    expect(c.situacoes).toEqual([
+      [2, 'esperandoLogin'],
+      [42, 'abrindo'],
+      [70.5, 'ok'],
+    ]);
+  });
+
+  it('serviço que sobe no meio da grade com a primeira leitura lenta (processo antigo, PID ainda não conhecido): volta sem SDI, sem aoVoltar e sem aviso', async () => {
+    // O motor nasceu aos 0 s e a primeira leitura do runtime só dá certo aos 5 s; o primeiro passo do vigia já encontra
+    // 2 s de silêncio, então o PID não foi aprendido antes da falta.
+    const c = cenario({ ultimaRespostaEm: seg(0) });
+    c.vmix.responde = (t) => t >= seg(5);
+    c.windows.mostra = () => comUsuario(P1);
+
+    await c.rodar(seg(2), seg(20));
+
+    expect(c.windows.olhares[0]).toBe(seg(2));
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.vmix.leituras).toEqual([]);
+    expect(c.vmix.pedidosDeSaida).toEqual([]);
+    expect(c.voltas).toEqual([]);
+    expect(c.avisos).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(5), tentativas: 0 });
+
+    // O PID ficou conhecido na volta: o vMix que cai e volta com outro processo é "reaberto fora do playout".
+    c.vmix.responde = (t) => t <= seg(20) || t >= seg(30);
+    c.vmix.externo = true;
+    c.windows.mostra = (t) => comUsuario(t < seg(30) ? P1 : { pid: 200, inicio: seg(-3000) });
+    await c.rodar(seg(20.5), seg(31));
+    expect(c.textos()).toEqual([`10h48 — vMix reaberto fora do playout, saída SDI religada → no ar: ${NO_AR}`]);
+  });
+
+  it('manual durante a reabertura: o vMix volta, a SDI é religada, sem aoVoltar', async () => {
+    const c = vmixQueFecha((t) => comUsuario(t < seg(3) ? null : { pid: 200, inicio: seg(3) }));
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(8);
+    c.vmix.externo = false;
+
+    await c.rodar(seg(-5), seg(3.5));
+    expect(c.windows.disparos).toEqual([seg(2)]);
+
+    c.ctx.manual = true;
+    await c.rodar(seg(4), seg(20));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(8)]);
+    expect(c.voltas).toEqual([]);
+    expect(c.textos()).toEqual([FECHOU, `10h47 — vMix reaberto em 7 s, saída SDI religada → no ar: ${NO_AR}`]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(8.5), tentativas: 0 });
+  });
+
+  it('fimDaGrade no meio da falta: ok e 0 tentativas; na grade seguinte, sem processo, dispara aos 2 s (já visto)', async () => {
+    const c = vmixQueFecha();
+    await c.rodar(seg(-5), seg(10));
+    expect(c.vigia.estado()).toEqual({ situacao: 'reabrindo', desde: seg(0), tentativas: 1 });
+
+    c.vigia.fimDaGrade();
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(10), tentativas: 0 });
+
+    // A grade seguinte: o motor nasce 1 h depois e o vMix continua fechado.
+    c.ctx.ultimaRespostaEm = seg(3600);
+    const leiturasAntes = c.vmix.leituras.length;
+    await c.rodar(seg(3600), seg(3610));
+
+    // A espera da API da grade anterior foi esquecida: nenhuma leitura antes do novo disparo.
+    expect(c.vmix.leituras.slice(leiturasAntes).every((t) => t > seg(3602))).toBe(true);
+    expect(c.windows.disparos).toEqual([seg(2), seg(3602)]);
+    expect(c.avisos.slice(1)).toEqual([
+      {
+        chave: `vmix:inicio:${seg(3600)}`,
+        texto: '11h47 — vMix fechou → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
+        em: seg(3602),
+      },
+    ]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'reabrindo', desde: seg(3600), tentativas: 1 });
+  });
+
+  it('fimDaGrade com um olhar em andamento: depois do fim da grade o passo não dispara a tarefa nem avisa', async () => {
+    const c = vmixQueFecha();
+    await c.rodar(seg(-5), seg(1.5));
+
+    // A abertura da falta (2 s): o olhar fica pendente, e a grade acaba antes dele responder "sem processo".
+    const retido = adiado();
+    c.windows.segurarOlhar = retido;
+    c.irPara(seg(2));
+    const emAndamento = c.vigia.passo(seg(2), c.ctx);
+    c.vigia.fimDaGrade();
+    retido.resolver();
+    await emAndamento;
+
+    expect(c.windows.olhares).toEqual([seg(-5), seg(2)]);
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.avisos).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(2), tentativas: 0 });
+  });
+
+  it('fimDaGrade com um disparo em andamento: a grade seguinte não continua a espera da API da anterior', async () => {
+    const c = vmixQueFecha();
+    await c.rodar(seg(-5), seg(1.5));
+
+    const retido = adiado();
+    c.windows.segurarDisparo = retido;
+    c.irPara(seg(2));
+    const emAndamento = c.vigia.passo(seg(2), c.ctx);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(c.windows.disparos).toEqual([seg(2)]);
+
+    c.vigia.fimDaGrade();
+    retido.resolver();
+    await emAndamento;
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(2), tentativas: 0 });
+
+    // A grade seguinte: o vMix responde dos 100 aos 110 s e fica mudo (aberto). Nada de ler a API antes da hora.
+    c.vmix.responde = (t) => t >= seg(100) && t <= seg(110);
+    c.windows.mostra = () => comUsuario(P1);
+    c.ctx.ultimaRespostaEm = seg(100);
+    await c.rodar(seg(100), seg(139.5));
+    expect(c.vmix.leituras).toEqual([]);
+    expect(c.vmix.pedidosDeSaida).toEqual([]);
+    expect(c.voltas).toEqual([]);
+    expect(c.textos()).toEqual([FECHOU]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'semResposta', desde: seg(110), tentativas: 0 });
+
+    await c.rodar(seg(140), seg(140));
+    expect(c.windows.disparos).toEqual([seg(2), seg(140)]);
+  });
+
+  it('vMix travado que a tarefa reabre e continua mudo: a segunda tentativa sai logo depois dos 120 s, mesmo com o processo novo "carregando"', async () => {
+    const c = cenario();
+    c.vmix.responde = (t) => t <= seg(0);
+    // A tarefa fecha o travado e abre outro aos 33 s, que também não responde.
+    c.windows.mostra = (t) => comUsuario(t < seg(33) ? P1 : { pid: 200, inicio: seg(33) });
+
+    await c.rodar(seg(-5), seg(151));
+
+    expect(c.windows.disparos).toEqual([seg(30), seg(150.5)]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'reabrindo', desde: seg(0), tentativas: 2 });
+  });
+
+  it('resposta que um passo lento perdeu: a falta fecha e a seguinte começa na resposta nova', async () => {
+    const c = cenario();
+    c.vmix.responde = (t) => t <= seg(0) || t === seg(18);
+    await c.rodar(seg(-5), seg(16.5));
+    expect(c.vigia.estado()).toEqual({ situacao: 'semResposta', desde: seg(0), tentativas: 0 });
+
+    // O olhar dos 17 s demora 3 s; nesse meio-tempo o vMix responde uma vez (aos 18 s) e cala de novo.
+    const retido = adiado();
+    c.windows.segurarOlhar = retido;
+    c.irPara(seg(17));
+    const lento = c.vigia.passo(seg(17), c.ctx);
+    for (let t = seg(17.5); t <= seg(20); t += 500) {
+      c.irPara(t);
+      await c.vigia.passo(t, c.ctx);
+    }
+    retido.resolver();
+    await lento;
+
+    await c.rodar(seg(20.5), seg(47.5));
+    expect(c.vigia.estado()).toEqual({ situacao: 'semResposta', desde: seg(18), tentativas: 0 });
+    expect(c.windows.disparos).toEqual([]);
+
+    await c.rodar(seg(48), seg(48));
+    expect(c.windows.disparos).toEqual([seg(48)]);
+    expect(c.avisos.map((a) => a.chave)).toEqual([`vmix:inicio:${seg(18)}`]);
+  });
+
+  it('olhar que rejeita: log uma vez por falta, e só a regra dos 30 s reabre', async () => {
+    const erro = new Error('não deu para olhar o vMix no Windows: código 1');
+    const c = cenario();
+    c.vmix.responde = (t) => t <= seg(0) || (t >= seg(45) && t <= seg(60));
+    c.vmix.externo = true;
+    c.windows.mostra = (t) => (t <= seg(-5) ? comUsuario(P1) : erro);
+    const errosDoOlhar = () => c.log.erro.filter((l) => l.includes('código 1'));
+
+    await c.rodar(seg(-5), seg(29.5));
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.vigia.estado().situacao).toBe('semResposta');
+
+    await c.rodar(seg(30), seg(44.5));
+    expect(c.windows.disparos).toEqual([seg(30)]);
+    expect(c.textos()).toEqual([
+      '10h48 — vMix sem resposta há 30 s → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
+    ]);
+    expect(errosDoOlhar()).toHaveLength(1);
+
+    // Volta aos 45 s (o olhar do sucesso também falha: PID desconhecido) e cala de novo depois dos 60 s.
+    await c.rodar(seg(45), seg(95));
+    expect(c.voltas).toEqual([seg(45)]);
+    expect(c.windows.disparos).toEqual([seg(30), seg(90)]);
+    expect(errosDoOlhar()).toHaveLength(2);
+  });
+
+  it('passo não reentrante: um segundo passo durante um olhar() pendente não chama nada', async () => {
+    const c = cenario({ ultimaRespostaEm: seg(0) });
+    c.vmix.responde = () => false;
+    const retido = adiado();
+    c.windows.segurarOlhar = retido;
+
+    // Falta aberta aos 2 s: o olhar da abertura fica pendente.
+    c.irPara(seg(2));
+    const primeiro = c.vigia.passo(seg(2), c.ctx);
+    for (const t of [seg(2.5), seg(40), seg(400)]) {
+      c.irPara(t);
+      await c.vigia.passo(t, c.ctx);
+    }
+    expect(c.windows.olhares).toEqual([seg(2)]);
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.vmix.leituras).toEqual([]);
+    expect(c.avisos).toEqual([]);
+
+    retido.resolver();
+    await primeiro;
+    expect(c.windows.olhares).toEqual([seg(2)]);
+  });
+
+  it('aoVoltar que rejeita não derruba o passo (log) e a situação volta a ok', async () => {
+    const c = vmixQueFecha((t) => comUsuario(t < seg(3) ? null : { pid: 200, inicio: seg(3) }));
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(6.5);
+    c.vmix.externo = true;
+    c.falharAoVoltar(new Error('motor sumiu'));
+
+    await expect(c.rodar(seg(-5), seg(10))).resolves.toBeUndefined();
+
+    expect(c.voltas).toEqual([seg(6.5)]);
+    expect(c.log.erro).toEqual([expect.stringContaining('motor sumiu')]);
+    expect(c.textos()).toEqual([FECHOU, `10h47 — vMix reaberto em 5 s, saída SDI religada → no ar: ${NO_AR}`]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(6.5), tentativas: 0 });
+  });
+
+  it('nunca rejeita: avisar e noAr que lançam vão ao log', async () => {
+    const c = vmixQueFecha((t) => comUsuario(t < seg(3) ? null : { pid: 200, inicio: seg(3) }));
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(6.5);
+    c.vmix.externo = true;
+    c.ctx.avisar = () => {
+      throw new Error('registro caiu');
+    };
+    c.ctx.noAr = () => {
+      throw new Error('linha do tempo sem segmento');
+    };
+
+    await expect(c.rodar(seg(-5), seg(10))).resolves.toBeUndefined();
+
+    expect(c.windows.disparos).toEqual([seg(2)]);
+    expect(c.voltas).toEqual([seg(6.5)]);
+    expect(c.log.erro).toEqual([
+      expect.stringContaining('registro caiu'),
+      expect.stringContaining('linha do tempo sem segmento'),
+      expect.stringContaining('registro caiu'),
+    ]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(6.5), tentativas: 0 });
+  });
+});
