@@ -520,6 +520,57 @@ describe('VigiaDoVmix', () => {
     ]);
   });
 
+  it("travada logo depois de uma reabertura, mesmo PID e ainda abrindo: fecha a falta sem SDI, sem aoVoltar e sem 'reaberto fora'", async () => {
+    // Reaberto pelo vigia (PID 200 aprendido no sucesso, aos 7 s, com o vMix respondendo); aos 20 s, com o processo de
+    // 17 s (ainda carregando o preset), trava por 5 s e volta com o mesmo PID.
+    const P2 = { pid: 200, inicio: seg(3) };
+    const c = vmixQueFecha((t) => comUsuario(t < seg(3) ? null : P2));
+    c.vmix.responde = (t) => t <= seg(0) || (t >= seg(6.5) && t <= seg(20)) || t >= seg(25);
+    c.vmix.externo = false;
+
+    await c.rodar(seg(-5), seg(40));
+
+    expect(c.situacoes).toEqual([
+      [2, 'reabrindo'],
+      [7, 'ok'],
+      [22, 'abrindo'],
+      [25, 'ok'],
+    ]);
+    expect(c.windows.disparos).toEqual([seg(2)]);
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(6.5)]);
+    expect(c.vmix.leituras.filter((t) => t > seg(7))).toEqual([]);
+    expect(c.voltas).toEqual([seg(7)]);
+    expect(c.textos()).toEqual([FECHOU, `10h47 — vMix reaberto em 5 s, saída SDI religada → no ar: ${NO_AR}`]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(25), tentativas: 0 });
+  });
+
+  it('vMix reaberto entre grades: depois de fimDaGrade, a grade seguinte reaprende o PID respondendo; uma travada curta com esse PID não religa a SDI nem chama aoVoltar', async () => {
+    const c = cenario();
+    await c.rodar(seg(-5), seg(10));
+    expect(c.windows.olhares).toEqual([seg(-5)]);
+    c.vigia.fimDaGrade();
+
+    // Entre as grades (ninguém vigia) o vMix foi reaberto: outro processo, já aberto há 30 min quando a grade começa.
+    const P3 = { pid: 300, inicio: seg(1800) };
+    c.windows.mostra = () => comUsuario(P3);
+    c.vmix.responde = (t) => (t >= seg(3600) && t <= seg(3620)) || t >= seg(3625);
+    c.ctx.ultimaRespostaEm = seg(3600);
+
+    await c.rodar(seg(3600), seg(3640));
+
+    // O PID foi reaprendido no primeiro passo, com o vMix respondendo; a travada (3620–3625 s) volta com ele.
+    expect(c.windows.olhares).toEqual([seg(-5), seg(3600), seg(3622), seg(3625)]);
+    expect(c.situacoes).toEqual([
+      [3622, 'semResposta'],
+      [3625, 'ok'],
+    ]);
+    expect(c.vmix.leituras).toEqual([]);
+    expect(c.vmix.pedidosDeSaida).toEqual([]);
+    expect(c.voltas).toEqual([]);
+    expect(c.avisos).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(3625), tentativas: 0 });
+  });
+
   it('serviço que sobe no meio da grade com a primeira leitura lenta (processo antigo, PID ainda não conhecido): volta sem SDI, sem aoVoltar e sem aviso', async () => {
     // O motor nasceu aos 0 s e a primeira leitura do runtime só dá certo aos 5 s; o primeiro passo do vigia já encontra
     // 2 s de silêncio, então o PID não foi aprendido antes da falta.

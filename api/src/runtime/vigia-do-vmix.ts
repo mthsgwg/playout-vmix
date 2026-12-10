@@ -76,8 +76,8 @@ interface Falta {
   olhar: Olhar | null;
   olharEm: Instante | null;
   /**
-   * Nesta falta o vMix esteve abrindo, esperando o login, ou um olhar não viu o processo: o que responder na volta é um
-   * vMix novo (Ruling R1).
+   * Nesta falta o vMix esteve abrindo, esperando o login, ou um olhar não viu o processo. Só decide a volta quando o PID
+   * guardado não é conhecido (Ruling R4, c).
    */
   vmixNovo: boolean;
   esperandoLoginDesde: Instante | null;
@@ -116,7 +116,10 @@ export class VigiaDoVmix {
   private tentativas = 0;
   /** Algum processo do vMix já foi visto nesta execução (com o vMix respondendo, ou num sucesso). */
   private jaViu = false;
-  /** O PID do vMix que responde: aprendido só com ele respondendo, ou no sucesso; os olhares da falta não o trocam. */
+  /**
+   * O PID do vMix que responde: aprendido só com ele respondendo, ou no sucesso; os olhares da falta não o trocam, e o
+   * fim da grade o esquece.
+   */
   private pid: number | null = null;
   private ultimoOlharEm: Instante | null = null;
   private falta: Falta | null = null;
@@ -154,9 +157,14 @@ export class VigiaDoVmix {
     return { situacao: this.situacao, desde: this.desde, tentativas: this.tentativas };
   }
 
-  /** Fim da grade: a falta em andamento é esquecida (situação ok, 0 tentativas); "já viu o vMix" e o PID ficam. */
+  /**
+   * Fim da grade: a falta em andamento é esquecida (situação ok, 0 tentativas), e o PID também (entre grades ninguém
+   * vigia: o vMix pode ter sido reaberto); a grade seguinte o reaprende pela regra 1, com o vMix respondendo. "Já viu o
+   * vMix" fica.
+   */
   fimDaGrade(): void {
     this.geracao++;
+    this.pid = null;
     this.fase = 'livre';
     this.falta = null;
     this.situacao = 'ok';
@@ -353,15 +361,17 @@ export class VigiaDoVmix {
   }
 
   /**
-   * Regra 1, volta de uma falta (Ruling R1): é um vMix novo se houve tentativa, se o PID guardado antes da falta é
-   * outro, ou se nesta falta ele esteve abrindo, esperando o login ou sem processo. Novo → SDI e sucesso; senão a falta
-   * só fecha.
+   * Regra 1, volta de uma falta (Ruling R4): é um vMix novo se (a) houve tentativa nesta falta; (b) o PID guardado é
+   * conhecido e o olhar da volta mostra outro; ou (c) o PID guardado não é conhecido e nesta falta o vMix esteve
+   * abrindo, esperando o login ou sem processo. O mesmo PID conhecido nunca é novo (a travada enquanto o preset carrega,
+   * logo depois de uma reabertura). Novo → SDI e sucesso; senão a falta só fecha.
    */
   private async voltar(agora: Instante, ctx: ContextoDoVigia, falta: Falta): Promise<void> {
     const o = await this.olhar(agora);
     const pidAgora = o?.processo?.pid ?? null;
     const outroPid = this.pid !== null && pidAgora !== null && pidAgora !== this.pid;
-    if (this.tentativas > 0 || outroPid || falta.vmixNovo) return this.cuidarDaSaida(agora, ctx, falta);
+    const novoSemPid = this.pid === null && falta.vmixNovo;
+    if (this.tentativas > 0 || outroPid || novoSemPid) return this.cuidarDaSaida(agora, ctx, falta);
     // O mesmo vMix: com ele respondendo, o PID pode ser aprendido aqui.
     if (this.pid === null && pidAgora !== null) {
       this.pid = pidAgora;
