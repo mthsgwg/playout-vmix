@@ -141,6 +141,36 @@ function recusarOutroSite(
   proximo(new FalhaDoServico(403, ['pedido de outro site recusado']));
 }
 
+/** As rotas que leem o disco e rodam o ffprobe (`/api/arquivos` e o que vem abaixo), com o mesmo critério de `ehDaApi`. */
+function ehDeArquivos(caminho: string): boolean {
+  const minusculo = caminho.toLowerCase();
+  return minusculo === '/api/arquivos' || minusculo.startsWith('/api/arquivos/');
+}
+
+/** O cabeçalho que as telas mandam em todo pedido (`web/src/api/cliente.ts`), e o valor dele. */
+const CABECALHO_DAS_TELAS = 'x-playout';
+const VALOR_DAS_TELAS = '1';
+
+/**
+ * Middleware do Express, logo depois de `recusarOutroSite`: as rotas de arquivos (`/api/arquivos`...) só respondem a quem
+ * manda `X-Playout: 1`, em qualquer método; sem ele (ou com outro valor), 403 `pedido de outro site recusado`, antes de
+ * o pedido tocar o disco ou o ffprobe. O `Sec-Fetch-Site` sozinho não basta: o navegador não o manda para http fora de
+ * `localhost` (uma página aberta noutro computador, chamando `http://<máquina>:3200`). Já um cabeçalho que não é de
+ * pedido simples só sai da página de outro endereço se o serviço permitir (CORS), e ele não permite: o navegador
+ * não manda o pedido. As telas mandam o cabeçalho em todo pedido; o `curl` manda com `-H "X-Playout: 1"`. As outras
+ * rotas não mudam.
+ */
+function exigirCabecalhoDasTelas(
+  req: PedidoDeTela & { headers: Record<string, string | string[] | undefined> },
+  _res: unknown,
+  proximo: Proximo,
+): void {
+  if (!ehDeArquivos(req.path)) return proximo();
+  const valor = req.headers[CABECALHO_DAS_TELAS];
+  if (typeof valor === 'string' && valor.trim() === VALOR_DAS_TELAS) return proximo();
+  proximo(new FalhaDoServico(403, ['pedido de outro site recusado']));
+}
+
 /**
  * A web na raiz, num middleware só e **antes** das rotas: todo GET (ou HEAD) fora da API devolve o arquivo da pasta, ou,
  * se não é um arquivo, o `index.html` (a tela cuida do resto: um endereço que não é de tela volta ao No ar). Os
@@ -205,9 +235,9 @@ function segredosDe(config: ConfigPlayout): string[] {
 /**
  * Monta o serviço e o deixa iniciado (`init`), sem ouvir porta: quem chama faz o `listen` (`main.ts`) ou usa
  * `getHttpServer()` (os testes). Prefixo `/api`; todo erro sai como `{ statusCode, message: string[] }`; o pedido à API
- * que o navegador diz vir de outro site é 403; todo pedido fora GET, HEAD e OPTIONS vem com `Content-Type:
- * application/json` (senão, 415). Com `web`, serve também as telas (a SPA, que responde o `index.html` em toda rota fora
- * de `/api`).
+ * que o navegador diz vir de outro site é 403; as rotas de arquivos só respondem com `X-Playout: 1` (senão, 403); todo
+ * pedido fora GET, HEAD e OPTIONS vem com `Content-Type: application/json` (senão, 415). Com `web`, serve também as
+ * telas (a SPA, que responde o `index.html` em toda rota fora de `/api`).
  */
 export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   const log = opcoes.dependencias?.log ?? registradorConsole;
@@ -224,6 +254,7 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
     bodyParser: false,
   });
   app.use(recusarOutroSite);
+  app.use(exigirCabecalhoDasTelas);
   app.use(exigirJson);
   app.useBodyParser('json');
   app.use(corpoNaoEJson);

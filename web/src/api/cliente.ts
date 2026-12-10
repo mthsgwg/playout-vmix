@@ -1,7 +1,11 @@
 import axios, { isAxiosError } from 'axios';
 
-/** O serviço do playout: a mesma origem da web (em desenvolvimento, o Vite repassa `/api` para a porta 3200). */
-export const api = axios.create({ baseURL: '/api', timeout: 10_000 });
+/**
+ * O serviço do playout: a mesma origem da web (em desenvolvimento, o Vite repassa `/api` para a porta 3200). Todo pedido
+ * leva `X-Playout: 1`: as rotas de arquivos do serviço só respondem a quem o manda (uma página de outro endereço não
+ * consegue mandá-lo, o navegador pede permissão antes e o serviço não dá).
+ */
+export const api = axios.create({ baseURL: '/api', timeout: 10_000, headers: { 'X-Playout': '1' } });
 
 interface Opcoes {
   /** Prazo deste pedido, no lugar dos 10 s de sempre (conferência e leitura de arquivos podem demorar mais). */

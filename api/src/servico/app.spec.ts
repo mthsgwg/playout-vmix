@@ -241,7 +241,11 @@ describe('serviço', () => {
       '%s: GET /api/arquivos/origem é 403, sem tocar o disco nem o ffprobe',
       async (site) => {
         const { http, info, listar, duracaoMs } = await comDiscoEspiao();
-        const res = await http.get('/api/arquivos/origem').query({ tipo: 'arquivo', caminho: VIDEO }).set('Sec-Fetch-Site', site);
+        const res = await http
+          .get('/api/arquivos/origem')
+          .query({ tipo: 'arquivo', caminho: VIDEO })
+          .set('X-Playout', '1')
+          .set('Sec-Fetch-Site', site);
         expect(res.status).toBe(403);
         expect(res.body).toEqual(OUTRO_SITE);
         expect(info).not.toHaveBeenCalled();
@@ -256,7 +260,7 @@ describe('serviço', () => {
       ['sem o cabeçalho (curl, o ensaio, os testes)', undefined],
     ])('%s: a resposta de sempre', async (_nome, site) => {
       const { http, info, duracaoMs } = await comDiscoEspiao();
-      const pedido = http.get('/api/arquivos/origem').query({ tipo: 'arquivo', caminho: VIDEO });
+      const pedido = http.get('/api/arquivos/origem').query({ tipo: 'arquivo', caminho: VIDEO }).set('X-Playout', '1');
       const res = await (site === undefined ? pedido : pedido.set('Sec-Fetch-Site', site));
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ arquivo: { caminho: VIDEO, modificadoEm: 1_000, tamanho: 10 }, duracaoMs: 60_000, antigo: true, erro: null });
@@ -277,6 +281,98 @@ describe('serviço', () => {
         expect(res.status).toBe(403);
         expect(res.body).toEqual(OUTRO_SITE);
       }
+    });
+  });
+
+  describe('rotas de arquivos só com o cabeçalho das telas (X-Playout)', () => {
+    const OUTRO_SITE = { statusCode: 403, message: ['pedido de outro site recusado'] };
+    const VIDEO = 'D:\\Programas\\Missa\\ep1.mp4';
+
+    /** O serviço com o disco e o ffprobe espionados: sem o cabeçalho, a rota de arquivos não pode chegar a eles. */
+    async function comDiscoEspiao() {
+      const info = jest.fn(async (caminho: string) => ({ caminho, modificadoEm: 1_000, tamanho: 10 }));
+      const listar = jest.fn(async () => []);
+      const conteudo = jest.fn(async () => ({ pastas: [], arquivos: [] }));
+      const duracaoMs = jest.fn(async () => 60_000);
+      teste = await criarAppDeTeste({
+        config: { midia: { ffprobe: 'ffprobe', ffmpeg: 'ffmpeg', pastas: ['D:\\Programas'] } },
+        dependencias: { arquivos: { info, listar, espacoLivre: async () => 0 }, pastas: { conteudo }, midia: { duracaoMs } },
+      });
+      return { http: teste.http, info, listar, conteudo, duracaoMs };
+    }
+
+    it('GET /api/arquivos sem X-Playout: 403 "pedido de outro site recusado"', async () => {
+      const { http } = await comDiscoEspiao();
+      const res = await http.get('/api/arquivos');
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual(OUTRO_SITE);
+    });
+
+    it('GET /api/arquivos/origem?... com X-Playout: 1 segue para a rota', async () => {
+      const { http, info, duracaoMs } = await comDiscoEspiao();
+      const res = await http.get('/api/arquivos/origem').query({ tipo: 'arquivo', caminho: VIDEO }).set('X-Playout', '1');
+      expect(res.status).toBe(200); // segue para a rota (não é o 403 do cabeçalho)
+      expect(info).toHaveBeenCalledTimes(1);
+      expect(duracaoMs).toHaveBeenCalledTimes(1);
+    });
+
+    it('GET /api/ARQUIVOS/duracao sem o cabeçalho: 403 (o Express não diferencia maiúsculas nas rotas)', async () => {
+      const { http } = await comDiscoEspiao();
+      const res = await http.get('/api/ARQUIVOS/duracao').query({ caminho: VIDEO });
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual(OUTRO_SITE);
+    });
+
+    it('X-Playout: 0 conta como sem o cabeçalho: 403', async () => {
+      const { http } = await comDiscoEspiao();
+      for (const valor of ['0', '', 'true', '11', '1, 1']) {
+        const res = await http.get('/api/arquivos').set('X-Playout', valor);
+        expect(res.status).toBe(403);
+        expect(res.body).toEqual(OUTRO_SITE);
+      }
+    });
+
+    it('vale também com a barra no fim e em qualquer método', async () => {
+      const { http } = await comDiscoEspiao();
+      for (const pedido of [
+        http.get('/api/arquivos/'),
+        http.get('/api/arquivos/origem'),
+        http.head('/api/arquivos'),
+        http.post('/api/arquivos').send({}),
+        http.delete('/api/arquivos/duracao').send({}),
+      ]) {
+        const res = await pedido;
+        expect(res.status).toBe(403);
+      }
+    });
+
+    it('o cabeçalho não substitui o Sec-Fetch-Site: com X-Playout, o pedido de outro site continua recusado', async () => {
+      const { http, listar } = await comDiscoEspiao();
+      const res = await http.get('/api/arquivos').set('X-Playout', '1').set('Sec-Fetch-Site', 'cross-site');
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual(OUTRO_SITE);
+      expect(listar).not.toHaveBeenCalled();
+    });
+
+    it('GET /api/no-ar e GET /api/arquivosx sem o cabeçalho não são barrados por ele', async () => {
+      const { http } = await comDiscoEspiao();
+      const noAr = await http.get('/api/no-ar');
+      expect(noAr.status).toBe(200);
+      const outra = await http.get('/api/arquivosx');
+      expect(outra.status).toBe(404);
+      expect(outra.body).toEqual({ statusCode: 404, message: ['rota não encontrada'] });
+      expect((await http.get('/api/saude')).status).toBe(200);
+    });
+
+    it('sem o cabeçalho, a rota de arquivos não toca o disco nem o ffprobe', async () => {
+      const { http, info, listar, conteudo, duracaoMs } = await comDiscoEspiao();
+      await http.get('/api/arquivos').query({ pasta: 'D:\\Programas' }).expect(403);
+      await http.get('/api/arquivos/duracao').query({ caminho: VIDEO }).expect(403);
+      await http.get('/api/arquivos/origem').query({ tipo: 'arquivo', caminho: VIDEO }).expect(403);
+      expect(info).not.toHaveBeenCalled();
+      expect(listar).not.toHaveBeenCalled();
+      expect(conteudo).not.toHaveBeenCalled();
+      expect(duracaoMs).not.toHaveBeenCalled();
     });
   });
 

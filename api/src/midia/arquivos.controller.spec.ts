@@ -1,3 +1,4 @@
+import request from 'supertest';
 import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
 import { discoFalso, midiaFalsa } from '../servico/testes/disco-falso';
 import { InfoArquivo } from './arquivos';
@@ -8,6 +9,9 @@ const MIN = 60_000;
 const EP1 = Date.parse('2026-12-05T08:00:00-03:00');
 const EP2 = Date.parse('2026-12-12T08:00:00-03:00');
 
+/** Os pedidos como as telas os mandam: toda rota de arquivos exige `X-Playout: 1` (o 403 sem ele é testado em `app.spec.ts`). */
+const dasTelas = (t: AppDeTeste) => request.agent(t.app.getHttpServer()).set('X-Playout', '1');
+
 const arq = (caminho: string, modificadoEm: number, tamanho = 1000): InfoArquivo => ({ caminho, modificadoEm, tamanho });
 
 describe('rotas de arquivos', () => {
@@ -15,7 +19,7 @@ describe('rotas de arquivos', () => {
   let disco: ReturnType<typeof discoFalso>;
   let midia: ReturnType<typeof midiaFalsa>;
   let teste: AppDeTeste;
-  let http: AppDeTeste['http'];
+  let http: ReturnType<typeof dasTelas>;
 
   beforeEach(async () => {
     pastas = {
@@ -29,7 +33,7 @@ describe('rotas de arquivos', () => {
       config: { midia: { ffprobe: 'ffprobe', ffmpeg: 'ffmpeg', pastas: W } },
       dependencias: { arquivos: disco, pastas: disco, midia },
     });
-    http = teste.http;
+    http = dasTelas(teste);
   });
 
   afterEach(() => teste.fechar());
@@ -42,7 +46,7 @@ describe('rotas de arquivos', () => {
     it('sem raízes configuradas: lista vazia', async () => {
       const vazio = await criarAppDeTeste({ dependencias: { arquivos: disco, pastas: disco, midia } });
       try {
-        expect((await vazio.http.get('/api/arquivos').expect(200)).body).toEqual({ pasta: null, acima: null, pastas: [], videos: [] });
+        expect((await dasTelas(vazio).get('/api/arquivos').expect(200)).body).toEqual({ pasta: null, acima: null, pastas: [], videos: [] });
       } finally {
         await vazio.fechar();
       }
@@ -130,7 +134,7 @@ describe('rotas de arquivos', () => {
         jest
           .spyOn(disco, 'conteudo')
           .mockRejectedValueOnce(Object.assign(new Error(`${code}: operation not permitted, scandir '${MISSA}'`), { code }));
-        const res = await comLog.http.get('/api/arquivos').query({ pasta: MISSA }).expect(403);
+        const res = await dasTelas(comLog).get('/api/arquivos').query({ pasta: MISSA }).expect(403);
         expect(res.body).toEqual({ statusCode: 403, message: [`sem permissão para abrir a pasta "${MISSA}"`] });
         expect(linhas).toEqual([]);
       } finally {

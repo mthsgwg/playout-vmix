@@ -52,8 +52,15 @@ tela também tem o seu: `/no-ar`, `/modelo`, `/fim-de-semana`, `/registro`, `/co
 
 > **Não há login.** Quem alcança a porta 3200 pode armar, desarmar e assumir o manual. Deixe o serviço **só na rede
 > interna**, nunca exposto à internet (nem com redirecionamento de porta no roteador).
-> O pedido à API que o navegador diz vir de outra página (`Sec-Fetch-Site` que não é `same-origin` nem `none`) é
-> recusado com 403 (`pedido de outro site recusado`); o `curl`, que não manda esse cabeçalho, segue funcionando.
+> Uma página aberta em outro endereço (um site qualquer, ou outro computador da rede) não consegue mexer no serviço
+> pelo navegador: os pedidos que mudam alguma coisa (`POST`, `PUT`, `DELETE`) exigem `Content-Type: application/json`, e
+> as rotas de arquivos (`/api/arquivos*`, que leem o disco da máquina e rodam o `ffprobe`) exigem o cabeçalho
+> `X-Playout: 1`, que as telas mandam em todo pedido. Uma página de outro endereço não consegue mandar nenhum dos dois
+> sem a permissão do serviço (CORS), e ele não a dá. Sem o `X-Playout: 1`, a rota de arquivos responde 403
+> (`pedido de outro site recusado`) e não toca o disco. O `Sec-Fetch-Site` que o navegador manda também é conferido
+> (`cross-site` e `same-site` são recusados em toda a API), mas o navegador só o manda para `localhost` e https: na rede
+> interna, quem barra são os dois cuidados acima. O `curl` e os scripts não passam pelo navegador, mas nas rotas de
+> arquivos precisam mandar o cabeçalho: `curl -H "X-Playout: 1" "http://localhost:3200/api/arquivos"`.
 
 **Gerar as telas** (uma vez, e de novo a cada versão nova do código; use o Node 22.12 ou mais novo, veja
 [`web/README.md`](../web/README.md)):
@@ -176,9 +183,9 @@ desarmar ou assumir o manual.
 | `POST /api/no-ar/retomar` | Volta ao automático, refazendo o ar pelo relógio. |
 | `GET /api/vmix/inputs` | Os inputs do vMix (sem os `PO·`), para escolher o de uma live. vMix fora: 422. |
 | `GET /api/vmix/fixos` | Os três inputs fixos da configuração (`redeMinas`, `contingencia`, `telaSeguranca`): como a configuração os escreve (`ref`), o número e o título que o vMix tem para cada um e, se o input não serve, o `problema`. Só lê o vMix; vMix fora: 422. |
-| `GET /api/arquivos?pasta=` | O que o **Escolher…** mostra. Sem `pasta`, as pastas liberadas (`midia.pastas`). Com `pasta`, as subpastas (cada uma com o caminho inteiro) e os vídeos dela, o mais novo primeiro: caminho, nome, data, tamanho, `duracaoMs` (só a que já foi lida, senão `null`) e `maisNovo` (o que um item de pasta tocaria hoje); e `acima`, a pasta de cima (`null` numa raiz). Só dentro de `midia.pastas`: fora, 403; pasta que não existe, 404; pasta que o serviço não tem permissão de abrir, 403. |
-| `GET /api/arquivos/duracao?caminho=` | A duração (`duracaoMs`) de um vídeo das pastas liberadas, lida pelo `ffprobe` (um por vez) e guardada na memória. Fora das pastas: 403; arquivo que não existe: 404; o que não é vídeo: 400; o arquivo que não dá para ler (sem permissão, não é arquivo) ou que o `ffprobe` não leu: 422. |
-| `GET /api/arquivos/origem?tipo=&caminho=&data=` | O que uma origem tocaria na `data` (padrão hoje): `tipo` é `pasta` (o episódio mais novo dela) ou `arquivo`. Devolve `arquivo`, `duracaoMs`, `antigo` (mais de 7 dias) e `erro`: o que falha no disco ou no `ffprobe` vem em `erro`, não é erro da rota. Aceita qualquer caminho, como a prévia da grade. |
+| `GET /api/arquivos?pasta=` | (Exige `X-Playout: 1`, como todo `/api/arquivos*`.) O que o **Escolher…** mostra. Sem `pasta`, as pastas liberadas (`midia.pastas`). Com `pasta`, as subpastas (cada uma com o caminho inteiro) e os vídeos dela, o mais novo primeiro: caminho, nome, data, tamanho, `duracaoMs` (só a que já foi lida, senão `null`) e `maisNovo` (o que um item de pasta tocaria hoje); e `acima`, a pasta de cima (`null` numa raiz). Só dentro de `midia.pastas`: fora, 403; pasta que não existe, 404; pasta que o serviço não tem permissão de abrir, 403. |
+| `GET /api/arquivos/duracao?caminho=` | (Exige `X-Playout: 1`.) A duração (`duracaoMs`) de um vídeo das pastas liberadas, lida pelo `ffprobe` (um por vez) e guardada na memória. Fora das pastas: 403; arquivo que não existe: 404; o que não é vídeo: 400; o arquivo que não dá para ler (sem permissão, não é arquivo) ou que o `ffprobe` não leu: 422. |
+| `GET /api/arquivos/origem?tipo=&caminho=&data=` | (Exige `X-Playout: 1`.) O que uma origem tocaria na `data` (padrão hoje): `tipo` é `pasta` (o episódio mais novo dela) ou `arquivo`. Devolve `arquivo`, `duracaoMs`, `antigo` (mais de 7 dias) e `erro`: o que falha no disco ou no `ffprobe` vem em `erro`, não é erro da rota. Aceita qualquer caminho, como a prévia da grade. |
 | `GET /api/registro` | As datas que têm registro (as grades armadas até hoje), da mais nova para a mais velha, no máximo 60. |
 | `GET /api/registro/:data` | O registro do que foi ao ar na data, por item e GC, e os eventos; só da grade armada (senão, 404). |
 | `GET /api/registro/:data/csv` | O mesmo registro, para baixar em CSV. |

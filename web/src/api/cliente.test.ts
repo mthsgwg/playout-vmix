@@ -33,6 +33,23 @@ describe('cliente da API', () => {
     expect(falsa.chamadas[1].corpo).toEqual({});
   });
 
+  it('todo pedido do cliente leva X-Playout: 1 (as rotas de arquivos só aceitam quem o manda)', async () => {
+    const falsa = instalarApiFalsa({
+      'GET /arquivos': () => ({ pasta: null }),
+      'POST /no-ar/retomar': () => ({ ok: true }),
+      'PUT /modelos/6': () => ({ ok: true }),
+      'DELETE /grades/2026-12-12': () => ({ ok: true }),
+    });
+    await ler('/arquivos');
+    await enviar('post', '/no-ar/retomar');
+    await enviar('put', '/modelos/6', {});
+    await enviar('delete', '/grades/2026-12-12');
+    expect(falsa.chamadas).toHaveLength(4);
+    for (const chamada of falsa.chamadas) expect(chamada.headers['X-Playout']).toBe('1');
+    // O Content-Type do `enviar` continua junto com o cabeçalho novo.
+    expect(String(falsa.chamadas[1].headers['Content-Type'])).toContain('application/json');
+  });
+
   it('enviar devolve o corpo da resposta', async () => {
     instalarApiFalsa({ 'POST /no-ar/retomar': () => ({ retomado: true }) });
     await expect(enviar<{ retomado: boolean }>('post', '/no-ar/retomar')).resolves.toEqual({ retomado: true });
