@@ -63,15 +63,18 @@ tela também tem o seu: `/no-ar`, `/modelo`, `/fim-de-semana`, `/registro`, `/co
 
 > **Não há login.** Quem alcança a porta 3200 pode armar, desarmar e assumir o manual. Deixe o serviço **só na rede
 > interna**, nunca exposto à internet (nem com redirecionamento de porta no roteador).
-> Uma página aberta em outro endereço (um site qualquer, ou outro computador da rede) não consegue mexer no serviço
-> pelo navegador: os pedidos que mudam alguma coisa (`POST`, `PUT`, `DELETE`) exigem `Content-Type: application/json`, e
-> as rotas de arquivos (`/api/arquivos*`, que leem o disco da máquina e rodam o `ffprobe`) exigem o cabeçalho
-> `X-Playout: 1`, que as telas mandam em todo pedido. Uma página de outro endereço não consegue mandar nenhum dos dois
-> sem a permissão do serviço (CORS), e ele não a dá. Sem o `X-Playout: 1`, a rota de arquivos responde 403
-> (`pedido de outro site recusado`) e não toca o disco. O `Sec-Fetch-Site` que o navegador manda também é conferido
-> (`cross-site` e `same-site` são recusados em toda a API), mas o navegador só o manda para `localhost` e https: na rede
-> interna, quem barra são os dois cuidados acima. O `curl` e os scripts não passam pelo navegador, mas nas rotas de
-> arquivos precisam mandar o cabeçalho: `curl -H "X-Playout: 1" "http://localhost:3200/api/arquivos"`.
+> Uma página aberta em outro endereço (um site qualquer, ou outro computador da rede) não mexe no serviço pelo
+> navegador do jeito comum: os pedidos que mudam alguma coisa (`POST`, `PUT`, `DELETE`) exigem
+> `Content-Type: application/json`, e as rotas de arquivos (`/api/arquivos*`, que leem o disco da máquina e rodam o
+> `ffprobe`) exigem o cabeçalho `X-Playout: 1`, que as telas mandam em todo pedido. Uma página de outro endereço não
+> consegue mandar nenhum dos dois sem a permissão do serviço (CORS), e ele não a dá. Sem o `X-Playout: 1`, a rota de
+> arquivos responde 403 (`pedido de outro site recusado`) e não toca o disco. O `Sec-Fetch-Site` que o navegador manda
+> também é conferido (`cross-site` e `same-site` são recusados em toda a API), mas o navegador só o manda para
+> `localhost` e https: na rede interna, quem barra são os dois cuidados acima. O `curl` e os scripts não passam pelo
+> navegador, mas nas rotas de arquivos precisam mandar o cabeçalho:
+> `curl -H "X-Playout: 1" "http://localhost:3200/api/arquivos"`. Esses cuidados barram o caso comum, não um ataque
+> feito sob medida para esta rede: um site que faz o nome dele apontar para o endereço desta máquina (DNS rebinding)
+> vira, para o navegador, o mesmo endereço das telas e passa por eles (o serviço não confere o nome pedido).
 
 **Gerar as telas** (uma vez, e de novo a cada versão nova do código; o Node 20 ou mais novo basta, veja
 [`web/README.md`](../web/README.md)):
@@ -228,7 +231,10 @@ novo no mesmo vMix, o vigia não a religa.
 ### A sequência
 
 1. **Tarefa:** avisa e dispara `schtasks /run /tn <vmix.reabrir.tarefa>` (quem fecha o vMix travado e o abre de novo com
-   o preset é a tarefa). Se a tarefa não roda (não existe, ninguém logado), a tentativa falha, com o motivo no aviso.
+   o preset é a tarefa). Se o `schtasks` falha (a tarefa não existe, por exemplo), a tentativa falha, com o motivo no
+   aviso. Com ninguém logado, o vigia não dispara (veja a tabela acima); se disparasse, o `schtasks` provavelmente
+   sairia com 0 sem abrir nada, e a tentativa só falharia 120 s depois, como "o vMix não respondeu" (ainda não visto: o
+   roteiro da máquina de teste anota o que ele faz).
 2. **API:** espera o vMix voltar a responder, por até **120 s** (3 a 5 s depois de abrir; um preset grande ou o disco
    frio demoram mais).
 3. **SDI:** manda `StartExternal` e confere a saída externa por até **10 s**; se não ligou, manda de novo, mais 10 s;

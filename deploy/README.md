@@ -161,8 +161,8 @@ conferência lembra disso e confere o login automático.
 
 ## Atualizar
 
-**Jeito fácil — um clique:** ícone **Atualizar Playout** na área de trabalho (pede confirmação de administrador: clique
-"Sim"). Ele:
+**Jeito fácil — um clique:** ícone **Atualizar Playout** na área de trabalho. Ele pede confirmação de administrador:
+clique "Sim" (se o usuário do vMix não é administrador, o Windows pede o usuário e a senha de um administrador). Ele:
 
 1. confere se há uma grade em andamento: com uma, **não atualiza** e diz até quando ela vai (atualize depois dela);
 2. puxa o código novo da branch `main` do GitHub (`git fetch origin` e `git checkout -f -B main origin/main`, como o
@@ -275,13 +275,22 @@ avisou, apague antes cada link com `rmdir "<link>"` (sem o `/s`: apaga só o lin
   (outro computador, outra rede) e passe-o com `-ArquivoNssm` ou `-ArquivoFfmpeg`.
 - **`npm warn EBADENGINE` do Vitest no build das telas:** com o Node mais velho que o 22.12, é só aviso (os testes da web
   não rodam nesta máquina).
-- **"detected dubious ownership" no `git fetch` do atualizar:** a dona da pasta do código não é a sua conta nem o grupo
-  Administradores (ela foi clonada por outra conta, ou de um PowerShell comum). Num PowerShell de administrador, passe a
-  pasta para o grupo Administradores e atualize de novo:
-  `icacls "C:\ntv\playout-vmix" /setowner *S-1-5-32-544 /T`.
+- **"detected dubious ownership" no atualizar** (logo no primeiro comando do git, o `git rev-parse`, antes do
+  `git fetch`): a dona da pasta do código não é a sua conta nem o grupo Administradores (ela foi clonada por outra
+  conta, ou de um PowerShell comum). Num PowerShell de administrador, passe a pasta para o grupo Administradores e
+  atualize de novo: `icacls "C:\ntv\playout-vmix" /setowner *S-1-5-32-544 /T`.
+- **"Unable to create '...\.git\index.lock': File exists" no atualizar:** um atualizar anterior parou no meio do
+  `git checkout` (Ctrl+C, a janela fechada, a máquina desligada) e deixou a trava do git. Confira no Gerenciador de
+  Tarefas que nenhum `git.exe` está rodando, apague a trava num PowerShell de administrador e atualize de novo (o
+  `git checkout -f` refaz a pasta inteira): `Remove-Item C:\ntv\playout-vmix\.git\index.lock`.
 - **As telas não abrem:** em `services.msc`, `NTV-Playout` deve estar "Em execução"; veja
   `C:\ProgramData\NTV-Playout\logs\playout.err.log` (uma configuração com um campo errado aparece ali como `Erro: ...`) e
   rode `conferir.ps1`.
+- **Uma pasta de vídeos da rede "não existe" para o playout** (o **Escolher…** não a abre, a grade diz que o arquivo
+  não existe, mas no Explorador do usuário do vMix ela abre): o serviço roda como SYSTEM, que não vê as unidades
+  mapeadas do usuário (`Z:\`) nem os compartilhamentos que ele abriu com a senha dele. Em `midia.pastas` e nos itens da
+  grade, use o caminho UNC (`\\servidor\videos`), e o compartilhamento tem de dar leitura à conta desta máquina
+  (`DOMINIO\NOME-DA-MAQUINA$`, é por ela que o SYSTEM entra na rede): peça ao TI.
 - **As telas abrem nesta máquina, mas não de outro computador:** use `http://<nome-da-máquina>:3200` e rode
   `conferir.ps1` (ele diz se a regra do firewall existe e está ligada). Se o passo 13 do setup disse que a política do
   domínio ignora as regras locais do firewall, a regra existe e não vale: peça ao TI para liberar a porta TCP 3200 vinda
@@ -293,7 +302,7 @@ avisou, apague antes cada link com `rmdir "<link>"` (sem o `/s`: apaga só o lin
   terminal padrão, o `-WindowStyle Hidden` da tarefa pode não esconder a janela. Na conta do vMix, abra o Terminal,
   Configurações > Inicialização > "Aplicativo de terminal padrão" e escolha "Host da Janela de Console do Windows".
 - **O atalho Atualizar Playout pisca e some:** a confirmação de administrador foi recusada (ou fechada). Clique de novo
-  e responda "Sim".
+  e responda "Sim" (ou, com o usuário do vMix sem ser administrador, o usuário e a senha de um administrador).
 
 ## Roteiro da máquina de teste
 
@@ -367,9 +376,13 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
      reinicie a máquina com a grade em andamento e não entre por uns 6 min. *Deve acontecer:* a faixa "Esperando o
      usuário do vMix entrar", nenhuma linha `[Reabrir]` no log da tarefa (nenhuma tarefa disparada) e, aos 5 min, o
      aviso "o usuário do vMix não entrou há 5 min: o login automático pode ter falhado ...". Entre: a tarefa de logon
-     abre o vMix e o ar é retomado. Ligue o login automático de novo (**Enable**).
+     abre o vMix e o ar é retomado. Ligue o login automático de novo (**Enable**);
+   - **a tarefa com ninguém logado:** ainda no boot frio, antes de entrar, rode a tarefa de outro computador da rede com
+     uma conta de administrador desta máquina (`schtasks /run /s <nome-da-máquina> /tn PlayoutReabrirVmix`) e anote o
+     código de saída (`echo %errorlevel%` no `cmd`) e o "Resultado da última execução" dela no Agendador de Tarefas. O
+     serviço não dispara a tarefa sem ninguém logado, mas o que o `schtasks` faz nesse caso ainda não foi visto.
 6. **Atualizar fora e durante uma grade.** Fora de uma grade, clique em **Atualizar Playout**. *Deve acontecer:* os 5
-   passos sem erro (o `git fetch` funciona com a pasta do código trancada, sem "dubious ownership"), o serviço de volta,
+   passos sem erro (o git funciona com a pasta do código trancada, sem "dubious ownership"), o serviço de volta,
    a versão e o código no fim, e o lembrete do Ctrl+F5. Durante uma grade, clique de novo. *Deve acontecer:* "A
    atualização parou: Há uma grade em andamento até HH:MM", e nada muda (o serviço segue no ar). Depois, com
    `-Forcar` (o [equivalente manual](#atualizar)): "há uma grade em andamento ...; com -Forcar, sigo", o serviço para

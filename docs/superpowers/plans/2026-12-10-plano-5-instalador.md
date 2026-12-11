@@ -23,7 +23,7 @@ Windows) nos scripts; NSSM 2.24; ffmpeg "essentials" (gyan.dev) de versão fixa.
 **Spec:** `docs/superpowers/specs/2026-12-10-plano-5-instalador-design.md` (o desenho aprovado em 2026-12-10). Spec
 principal: `docs/superpowers/specs/2026-11-25-playout-vmix-design.md` §7.3 e §9. Spikes:
 `docs/superpowers/reports/2026-12-07-spikes-vmix.md` (S3/S6). Padrão de instalação:
-`/Users/matheusfaria/dev/ntv/ntv-gc/ntv-gc-api/deploy/` (`setup.ps1`, `update.ps1`, `update.bat`, `uninstall.ps1`,
+o deploy do NTV-GC (`ntv-gc-api/deploy`, no repositório do NTV-GC: `setup.ps1`, `update.ps1`, `update.bat`, `uninstall.ps1`,
 `create-shortcuts.ps1`).
 
 **Sequência de planos:** 0 spikes → 1 motor → 2 adaptadores + runtime → 3 serviço → 4 telas → **5 instalação e
