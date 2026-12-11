@@ -17,6 +17,9 @@ const emBrasilia = (t: number): Date => new Date(t - DESLOCAMENTO_MS);
 /** 'HH:MM'. */
 export const horaDe = (t: number): string => horaSegDe(t).slice(0, 5);
 
+/** 'HHhMM', como nos textos da API (o `hora()` do motor, `api/src/motor/hora.ts`): '16h00'. */
+export const hora = (t: number): string => horaDe(t).replace(':', 'h');
+
 /** 'HH:MM:SS'. */
 export function horaSegDe(t: number): string {
   const d = emBrasilia(t);

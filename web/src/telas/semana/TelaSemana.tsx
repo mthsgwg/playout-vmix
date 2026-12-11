@@ -3,7 +3,16 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { enviar, mensagensDoErro, statusDoErro } from '@/api/cliente';
-import { chaves, useGcs, useGrade, useGradesEntre, useModelos, usePlanoDaGrade } from '@/api/consultas';
+import {
+  chaves,
+  continuarGrade,
+  PRAZO_LONGO_MS,
+  useGcs,
+  useGrade,
+  useGradesEntre,
+  useModelos,
+  usePlanoDaGrade,
+} from '@/api/consultas';
 import type {
   GradeDaTela,
   GradeSalva,
@@ -18,13 +27,14 @@ import { Cartao } from '@/componentes/ui/cartao';
 import { Confirmar } from '@/componentes/ui/confirmar';
 import { DIAS, dataBr, dataCurta, dataDe, diaDaSemana, instante, somarDias } from '@/lib/tempo';
 import { nomeDoCaminho } from '@/lib/texto';
-import { cn } from '@/lib/utils';
 import { DialogoItem } from '@/telas/itens/DialogoItem';
 import { descer, incluir, subir, tirar, trocar } from '@/telas/itens/editar-lista';
 import { GravacoesSoltas } from '@/telas/itens/GravacoesSoltas';
 import { ListaDeItens } from '@/telas/itens/ListaDeItens';
 import { CabecalhoDaData } from './CabecalhoDaData';
+import { CaixaDoArmar, type AvisoDoArmar } from './CaixaDoArmar';
 import { guardarConferencia, lerConferencia, type ConferenciaGuardada } from './conferencias';
+import { BotaoDeContinuar, ContinuarGrade, fechando } from './ContinuarGrade';
 import { DIAS_A_FRENTE, proximasDatas } from './datas';
 import { ListaDeDatas } from './ListaDeDatas';
 import { ResultadoDaConferencia } from './ResultadoDaConferencia';
@@ -39,11 +49,10 @@ const TIQUE_MS = 10_000;
 const PREPARO_MS = 10 * 60_000;
 
 /**
- * Armar, editar a grade armada e reescolher congelam vídeos pelo ffprobe, um por vez (até 15 s cada); a conferência
- * também lê os vídeos e ainda pergunta ao vMix e ao NTV-GC. Prazo bem maior que os 10 s de sempre: estourar o prazo
- * diria "não respondeu" de uma mudança que o serviço acabaria fazendo.
+ * Enquanto a grade de hoje terminou mas ainda fecha, a tela pergunta de novo a cada 10 s: o Continuar a grade liga
+ * quando ela fechar.
  */
-const PRAZO_LONGO_MS = 120_000;
+const FECHANDO_MS = 10_000;
 
 /** Depois de um 404 ou 409, a grade da data não é mais a que a tela tem: relê. */
 const RELER = new Set([404, 409]);
@@ -51,7 +60,7 @@ const RELER = new Set([404, 409]);
 /** A conferência guardada da data, no cache do TanStack: quem conferir avisa a tela, mesmo que ela tenha mudado de data. */
 const chaveDaConferencia = (data: string) => ['conferencia', data] as const;
 
-/** O que o `PUT /api/grades/:data` leva: a grade inteira e a versão que a tela leu. */
+/** O que o `PUT /api/grades/:data` leva: a grade inteira e a versão que a tela leu (o continuar, só o que é novo). */
 interface Salvar {
   itens: ItemModelo[];
   gravacoes: GravacaoModelo[];
@@ -60,12 +69,6 @@ interface Salvar {
 
 /** O que o diálogo está editando: o item (pelo id, que não muda se a lista mudar) ou um item novo (`null`). */
 type Editando = { item: ItemModelo | null };
-
-/** A caixa do Armar: a recusa (os problemas da API) ou os conflitos da grade que armou. */
-interface AvisoDoArmar {
-  tipo: 'recusa' | 'conflitos';
-  textos: string[];
-}
 
 /** `Date.now()`, olhado de novo a cada `TIQUE_MS`. */
 function useAgora(): number {
@@ -113,33 +116,6 @@ function textoDaTroca(item: ItemModelo, salva: GradeSalva): string {
   return arquivo === null ? `${item.nome}: episódio escolhido de novo` : `${item.nome}: trocado para ${nomeDoCaminho(arquivo.caminho)}`;
 }
 
-/** A recusa do Armar (vermelha) ou os conflitos da grade que armou (âmbar), até a próxima mudança ou fechar. */
-function CaixaDoArmar({ aviso, onFechar }: { aviso: AvisoDoArmar; onFechar: () => void }) {
-  const recusa = aviso.tipo === 'recusa';
-  return (
-    <div
-      role={recusa ? 'alert' : 'status'}
-      className={cn(
-        'mb-4 rounded border px-3 py-2 text-sm',
-        recusa ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-900',
-      )}
-    >
-      <div className="flex items-center gap-2">
-        <span className="font-semibold">{recusa ? 'Não dá para armar' : 'Grade armada, com avisos'}</span>
-        <Button variant="ghost" size="sm" className="ml-auto h-6" aria-label="Fechar o aviso" onClick={onFechar}>
-          ✕
-        </Button>
-      </div>
-      <div>{recusa ? 'Resolva antes:' : 'Os vídeos foram fixados (congelados). Avisos:'}</div>
-      <ul className="mt-1 list-disc pl-5">
-        {aviso.textos.map((texto, i) => (
-          <li key={i}>{texto}</li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 /**
  * A data escolhida: o cabeçalho com o estado e as ações, a última conferência, a lista dos itens e as gravações soltas.
  * Uma por data (`key`): nada do que está a meio caminho (o diálogo, uma gravação sem horário, a caixa do Armar) passa
@@ -148,7 +124,7 @@ function CaixaDoArmar({ aviso, onFechar }: { aviso: AvisoDoArmar; onFechar: () =
  */
 function DataEscolhida({ data, agora }: { data: string; agora: number }) {
   const queryClient = useQueryClient();
-  const consulta = useGrade(data);
+  const consulta = useGrade(data, (lida) => (lida && fechando(lida.continuacao) !== null ? FECHANDO_MS : false));
   const tela = consulta.data;
   const grade = tela?.grade ?? null;
   const plano = usePlanoDaGrade(data, grade?.versao ?? null);
@@ -161,6 +137,8 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
   const [aviso, setAviso] = useState<AvisoDoArmar | null>(null);
   const [editando, setEditando] = useState<Editando | null>(null);
   const [perguntando, setPerguntando] = useState<'desarmar' | 'regerar' | null>(null);
+  // O painel de continuar a grade, aberto.
+  const [continuando, setContinuando] = useState(false);
   const nomeDoDia = DIAS[diaDaSemana(data)].toLowerCase();
 
   /** A grade da data (com a prévia e as exceções) e as listas de grades (o estado de cada data), de novo. */
@@ -257,7 +235,19 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
     onError: relerSePrecisa,
   });
 
-  const ocupado = [gerar, armar, desarmar, reescolher, salvar].some((m) => m.isPending);
+  // A recusa fica no painel (`ContinuarGrade`), que rejeita de novo depois da releitura.
+  const continuar = useMutation({
+    mutationFn: (corpo: Salvar) => continuarGrade(data, corpo),
+    onMutate: limparAviso,
+    onSuccess: async () => {
+      await reler();
+      setContinuando(false);
+      toast.success('Grade continuada: os vídeos novos foram fixados');
+    },
+    onError: relerSePrecisa,
+  });
+
+  const ocupado = [gerar, armar, desarmar, reescolher, salvar, continuar].some((m) => m.isPending);
 
   /** A grade inteira com a mudança, na versão lida. Rejeita com o erro da API (a grade na tela fica a do servidor). */
   const gravar = async (mudanca: { itens?: readonly ItemModelo[]; gravacoes?: GravacaoModelo[] }): Promise<void> => {
@@ -323,7 +313,7 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
       </Cartao>
     );
   } else {
-    const { grade: g } = tela;
+    const { grade: g, continuacao } = tela;
     conteudo = (
       <>
         {conferencia.data && <ResultadoDaConferencia conferencia={conferencia.data} />}
@@ -335,9 +325,14 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
         <Cartao
           titulo="Itens"
           acoes={
-            <Button variant="outline" size="sm" disabled={ocupado} onClick={() => setEditando({ item: null })}>
-              + Incluir item nesta data
-            </Button>
+            <>
+              {!continuando && (
+                <BotaoDeContinuar estado={continuacao} ocupado={ocupado} onAbrir={() => setContinuando(true)} />
+              )}
+              <Button variant="outline" size="sm" disabled={ocupado} onClick={() => setEditando({ item: null })}>
+                + Incluir item nesta data
+              </Button>
+            </>
           }
         >
           <div className="mb-3 text-xs text-muted-foreground">
@@ -362,6 +357,16 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
             onTrocarEpisodio={(i) => reescolher.mutate(g.itens[i])}
           />
         </Cartao>
+        {continuando && (
+          <ContinuarGrade
+            data={data}
+            estado={continuacao}
+            ocupado={ocupado}
+            continuando={continuar.isPending}
+            onContinuar={(novos) => continuar.mutateAsync({ ...novos, versao: g.versao })}
+            onCancelar={() => setContinuando(false)}
+          />
+        )}
         <GravacoesSoltas
           gravacoes={g.gravacoes}
           conflitos={plano.data?.conflitos.filter((c) => c.itemId === null).map((c) => c.texto)}

@@ -1,13 +1,16 @@
 import { skipToken, useQuery } from '@tanstack/react-query';
-import { ler, statusDoErro } from './cliente';
+import { enviar, ler, statusDoErro } from './cliente';
 import type {
   ConfiguracaoPublica,
   ConteudoDePasta,
   EstadoDosServicos,
   GcPadrao,
   GradeDaTela,
+  GradeSalva,
+  GravacaoModelo,
   InputDoVmix,
   InputFixo,
+  ItemModelo,
   ModeloDoDia,
   Origem,
   PlanoPrevisto,
@@ -63,6 +66,13 @@ const PRAZO_DO_FFPROBE_MS = 60_000;
  * primeira vez, uma grade com muitos vídeos novos passa fácil dos 10 s de sempre.
  */
 const PRAZO_DO_PLANO_MS = 120_000;
+
+/**
+ * Armar, editar a grade armada, reescolher e continuar congelam vídeos pelo ffprobe, um por vez (até 15 s cada); a
+ * conferência também lê os vídeos e ainda pergunta ao vMix e ao NTV-GC. Prazo bem maior que os 10 s de sempre: estourar
+ * o prazo diria "não respondeu" de uma mudança que o serviço acabaria fazendo.
+ */
+export const PRAZO_LONGO_MS = 120_000;
 
 /** O que uma tela pode pedir a mais de uma consulta compartilhada: perguntar de novo a cada tanto (ms). */
 interface Repetir {
@@ -138,10 +148,12 @@ export const useGradesEntre = (de: string, ate: string, opcoes: Repetir = {}) =>
 
 /**
  * A grade da data (`GET /api/grades/:data`): a grade com a `versao` que o PUT leva de volta, a prévia de cada item (na
- * armada, com o episódio mais novo de cada pasta) e as exceções. Sem grade a API responde 404: aqui é `null`, um estado
- * da data, e não um erro (nem se repete o pedido). A prévia lista a pasta de cada item: prazo de pasta.
+ * armada, com o episódio mais novo de cada pasta), as exceções e se ela pode ser continuada agora. Sem grade a API
+ * responde 404: aqui é `null`, um estado da data, e não um erro (nem se repete o pedido). A prévia lista a pasta de
+ * cada item: prazo de pasta. `repetir` diz, pela grade já lida, de quanto em quanto (ms) perguntar de novo (`false`,
+ * não pergunta).
  */
-export const useGrade = (data: string) =>
+export const useGrade = (data: string, repetir?: (lida: GradeDaTela | null | undefined) => number | false) =>
   useQuery({
     queryKey: chaves.grade(data),
     queryFn: async (): Promise<GradeDaTela | null> => {
@@ -152,7 +164,17 @@ export const useGrade = (data: string) =>
         throw erro;
       }
     },
+    refetchInterval: repetir === undefined ? undefined : (query) => repetir(query.state.data),
   });
+
+/**
+ * Continua a grade armada de hoje que terminou (`POST /api/grades/:data/continuar`): só os itens e as gravações novos,
+ * com a `versao` lida. Devolve a grade salva. Congela os vídeos novos: prazo longo.
+ */
+export const continuarGrade = (
+  data: string,
+  corpo: { itens: ItemModelo[]; gravacoes: GravacaoModelo[]; versao: number },
+): Promise<GradeSalva> => enviar<GradeSalva>('post', `/grades/${data}/continuar`, corpo, { timeoutMs: PRAZO_LONGO_MS });
 
 /**
  * O plano da grade da data: horários, contingências, conflitos e problemas (a armada, pelo congelado; as outras, pelos

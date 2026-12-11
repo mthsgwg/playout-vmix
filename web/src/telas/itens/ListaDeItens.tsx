@@ -28,7 +28,7 @@ type Linha =
 const NENHUM: ReadonlySet<string> = new Set();
 
 /** 'HH:MM' de um horário 'HH:MM:SS'; com os segundos, se não são zero. */
-const horarioCurto = (horario: string): string => (horario.endsWith(':00') ? horario.slice(0, 5) : horario);
+export const horarioCurto = (horario: string): string => (horario.endsWith(':00') ? horario.slice(0, 5) : horario);
 
 /**
  * Os itens na ordem, cada um com o que o plano previu para ele (pelo id), e cada contingência do plano logo antes do

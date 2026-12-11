@@ -148,11 +148,22 @@ export interface Excecoes {
   tirados: string[];
 }
 
+/**
+ * `api/src/grades/tipos.ts`: se a grade da data pode ser continuada agora. Pode: se continuar fecha na hora o motor do
+ * trecho anterior, que terminou no manual, e o instante a partir do qual o primeiro item novo pode começar. Não pode: o
+ * motivo, com o texto que `POST /api/grades/:data/continuar` daria.
+ */
+export type EstadoDaContinuacao =
+  | { pode: true; fechaOManual: boolean; minimo: Instante }
+  | { pode: false; motivo: string };
+
 /** `api/src/grades/grades.service.ts`: a resposta de `GET /api/grades/:data`. */
 export interface GradeDaTela {
   grade: GradeSalva;
   previa: Previa[];
   excecoes: Excecoes;
+  /** Se a grade pode ser continuada agora (`ArmadaService.estadoDaContinuacao`). */
+  continuacao: EstadoDaContinuacao;
 }
 
 /** `api/src/grades/grades.service.ts`: uma linha de `GET /api/grades?de=&ate=`. */

@@ -4,6 +4,7 @@ import { Toaster, toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   Congelado,
+  EstadoDaContinuacao,
   Excecoes,
   GradeSalva,
   GravacaoModelo,
@@ -17,7 +18,7 @@ import type {
   ResultadoConferencia,
   ResumoDaGrade,
 } from '@/api/tipos';
-import { diaDaSemana, instante, somarDias } from '@/lib/tempo';
+import { dataDe, diaDaSemana, instante, somarDias } from '@/lib/tempo';
 import { RotasDoApp } from '@/rotas';
 import { falhaDaApi, instalarApiFalsa, type PedidoFalso, type RotaFalsa } from '@/testes/api-falsa';
 import { renderizar } from '@/testes/renderizar';
@@ -107,11 +108,15 @@ const PREVIA_DE_ORIGEM: PreviaDeOrigem = { arquivo: EP2, duracaoMs: 30 * MIN, an
 const semModelo = (diaSemana: number): ModeloDoDia => ({ diaSemana, itens: [], gravacoes: [], versao: null });
 const MODELO_DO_SABADO: ModeloDoDia = { diaSemana: 6, itens: DO_MODELO, gravacoes: [], versao: 5 };
 
-/** Uma grade guardada na API falsa: a grade, os itens do modelo de onde ela veio e o episódio mais novo de cada pasta. */
+/**
+ * Uma grade guardada na API falsa: a grade, os itens do modelo de onde ela veio, o episódio mais novo de cada pasta e,
+ * se o teste quer, se ela pode ser continuada (sem isso, `continuacaoDe` responde como a API, pela grade e pela data).
+ */
 interface NaApi {
   grade: GradeSalva;
   modelo: ItemModelo[] | null;
   maisNovo: Record<string, InfoArquivo>;
+  continuacao?: EstadoDaContinuacao;
 }
 
 const comCongelado = (itens: ItemModelo[], armada: boolean): ItemDia[] =>
@@ -159,6 +164,18 @@ function excecoesDe({ grade, modelo }: NaApi): Excecoes {
 }
 
 const infoDe = ({ caminho, modificadoEm, tamanho }: InfoArquivo): InfoArquivo => ({ caminho, modificadoEm, tamanho });
+
+/**
+ * `ArmadaService.estadoDaContinuacao` (`api/src/grades/armada.service.ts` e `continuacao.ts`): a não armada e a de outra
+ * data não continuam; a armada de hoje, só a que o teste diz que terminou (`continuacao`).
+ */
+function continuacaoDe({ grade, continuacao }: NaApi): EstadoDaContinuacao {
+  if (continuacao !== undefined) return continuacao;
+  if (!grade.armada) return { pode: false, motivo: `a grade de ${textoDaData(grade.data)} não está armada` };
+  if (grade.data !== dataDe(Date.now())) return { pode: false, motivo: 'só a grade de hoje pode ser continuada' };
+  const motivo = `a grade de ${textoDaData(grade.data)} ainda não terminou; edite os itens que não começaram`;
+  return { pode: false, motivo };
+}
 
 /** `GradesService.previa`: a armada mostra o congelado e, nas pastas, o episódio mais novo; o rascunho, o disco. */
 function previaDe({ grade, maisNovo }: NaApi): Previa[] {
@@ -239,7 +256,7 @@ function servidor({
     const data = somarDias('2026-12-09', i);
     rotas[`GET /grades/${data}`] = () => {
       const g = guardada(data);
-      return { grade: g.grade, previa: previaDe(g), excecoes: excecoesDe(g) };
+      return { grade: g.grade, previa: previaDe(g), excecoes: excecoesDe(g), continuacao: continuacaoDe(g) };
     };
     rotas[`GET /grades/${data}/plano`] = () => {
       const { grade } = guardada(data);
@@ -283,6 +300,23 @@ function servidor({
         gravacoes,
         versao: versao++,
       };
+      return g.grade;
+    };
+    // Só os itens e as gravações novos, com a versão; a grade continuada ainda não terminou (`continuacaoDe`).
+    rotas[`POST /grades/${data}/continuar`] = ({ corpo }) => {
+      const { itens, gravacoes, versao: lida } = corpo as CorpoDoPut;
+      const g = guardada(data);
+      if (lida !== g.grade.versao) throw falhaDaApi(409, [outraPessoa(data)]);
+      const estado = continuacaoDe(g);
+      if (!estado.pode) throw falhaDaApi(409, [estado.motivo]);
+      g.grade = {
+        ...g.grade,
+        itens: [...g.grade.itens, ...comCongelado(itens, true)],
+        gravacoes: [...g.grade.gravacoes, ...gravacoes],
+        trechos: [...g.grade.trechos, { primeiroItemId: itens[0].id, abertoEm: Date.now() }],
+        versao: versao++,
+      };
+      g.continuacao = undefined;
       return g.grade;
     };
     rotas[`POST /grades/${data}/armar`] = () => {
@@ -740,7 +774,10 @@ describe('Tela Fim de semana — os itens', () => {
   });
 
   it('409: a tela fica ocupada até a grade nova chegar', async () => {
-    const leitura = segurar(() => ({ grade: naoArmada(SABADO, [MISSA, JORNAL], { versao: 90 }).grade, previa: [], excecoes: { itens: {}, tirados: [] } }));
+    const leitura = segurar(() => {
+      const relida = naoArmada(SABADO, [MISSA, JORNAL], { versao: 90 });
+      return { grade: relida.grade, previa: [], excecoes: { itens: {}, tirados: [] }, continuacao: continuacaoDe(relida) };
+    });
     let releu = false;
     const { user, chamadas } = abrir({
       grades: [naoArmada(SABADO)],
@@ -975,5 +1012,273 @@ describe('Tela Fim de semana — os itens', () => {
     expect(await achar('Missa')).toBeInTheDocument();
     expect(await screen.findByText('armada em 09/12 11:20')).toBeInTheDocument();
     expect(screen.queryByText('já foi ao ar')).toBeNull();
+  });
+});
+
+describe('Tela Fim de semana — continuar a grade', () => {
+  // Sábado, 15:20: a grade de hoje (Missa, Novela e Jornal) terminou às 12:00.
+  const AGORA = t('15:20:00');
+  const TERMINOU: EstadoDaContinuacao = { pode: true, fechaOManual: false, minimo: AGORA };
+  /** `estadoDoTrecho` (`api/src/grades/continuacao.ts`): terminou, mas o motor ainda não fechou, fora do manual. */
+  const FECHANDO =
+    'a grade de sábado 12/12 ainda está fechando (a Rede Minas no ar, os GCs fora e a gravação parada); ' +
+    'tente de novo até 12h30, ou assuma o manual para fechar agora';
+  const IDS_DE_ANTES = DO_MODELO.map((item) => item.id);
+
+  /** A armada de hoje, terminada: pode continuar (ou o motivo de não poder). */
+  const terminada = (continuacao: EstadoDaContinuacao = TERMINOU, extra: Partial<GradeSalva> = {}): NaApi => ({
+    ...armada(SABADO, DO_MODELO, extra),
+    continuacao,
+  });
+  const botaoContinuar = () => screen.findByRole('button', { name: 'Continuar a grade' });
+  const painel = () => within(screen.getByRole('region', { name: 'Continuar a grade' }));
+  const itensNovos = () =>
+    within(painel().getByRole('list', { name: 'Itens novos' }))
+      .queryAllByRole('listitem')
+      .map((li) => li.getAttribute('aria-label'));
+
+  /** "+ Incluir item" do painel: o diálogo de sempre, com o nome, o vídeo e, se vier, o horário fixo. */
+  async function incluirNovo(user: ReturnType<typeof userEvent.setup>, nome: string, horario?: string) {
+    await user.click(painel().getByRole('button', { name: '+ Incluir item' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Incluir item em 12/12/2026' });
+    await user.type(within(dialogo).getByLabelText('Nome'), nome);
+    if (horario !== undefined) await user.type(within(dialogo).getByLabelText('Horário de início'), horario);
+    await user.type(within(dialogo).getByLabelText('Vídeo'), `D:\\P\\${nome}`);
+    await user.click(within(dialogo).getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  }
+
+  beforeEach(() => {
+    vi.setSystemTime(AGORA);
+  });
+
+  it('mostra Continuar a grade só na armada de hoje que pode continuar', async () => {
+    const { user, chamadas } = abrir({ grades: [terminada()] });
+    const botao = await botaoContinuar();
+    expect(botao).toBeEnabled();
+    await user.click(botao);
+
+    expect(
+      painel().getByText(
+        'A Rede Minas fica no ar até o primeiro programa novo. O primeiro precisa de horário fixo, a partir das 15h20.',
+      ),
+    ).toBeInTheDocument();
+    expect(painel().queryByText(/manual/)).toBeNull();
+    // Começa vazio: nada a mandar ainda.
+    expect(itensNovos()).toEqual([]);
+    expect(painel().getByText('Nenhum item novo.')).toBeInTheDocument();
+    expect(painel().getByRole('button', { name: 'Continuar' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Continuar a grade' })).toBeNull();
+
+    // Cancelar fecha sem mandar nada.
+    await incluirNovo(user, 'Tarde', '16:00');
+    await user.click(painel().getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('region', { name: 'Continuar a grade' })).toBeNull();
+    expect(await botaoContinuar()).toBeEnabled();
+    expect(chamadas(`POST /grades/${SABADO}/continuar`)).toHaveLength(0);
+    expect(chamadas(`PUT /grades/${SABADO}`)).toHaveLength(0);
+  });
+
+  it('fora disso, o botão não aparece', async () => {
+    // A grade de hoje, não armada.
+    const rascunho = abrir({ grades: [naoArmada(SABADO)] });
+    expect(await achar('Missa')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continuar a grade' })).toBeNull();
+    rascunho.tela.unmount();
+
+    // A armada de outra data.
+    const outra = abrir({ rota: `/fim-de-semana?data=${SABADO_19}`, grades: [armada(SABADO_19)] });
+    expect(await titulo('Sábado, 19/12/2026')).toBeInTheDocument();
+    expect(await achar('Missa')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continuar a grade' })).toBeNull();
+    outra.tela.unmount();
+
+    // A armada de hoje que ainda não terminou: o motivo não fala em "fechando".
+    abrir({ grades: [armada(SABADO)] });
+    expect(await achar('Missa')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continuar a grade' })).toBeNull();
+  });
+
+  it('fechando: o botão aparece desligado com o motivo', async () => {
+    abrir({ grades: [terminada({ pode: false, motivo: FECHANDO })] });
+    const botao = await botaoContinuar();
+    expect(botao).toBeDisabled();
+    expect(botao).toHaveAttribute('title', FECHANDO);
+  });
+
+  it('fechando: a tela pergunta de novo e o botão liga quando a grade fecha', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(AGORA);
+    const grade = terminada({ pode: false, motivo: FECHANDO });
+    const { chamadas } = abrir({ grades: [grade] });
+    expect(await botaoContinuar()).toBeDisabled();
+    const lidas = chamadas(`GET /grades/${SABADO}`).length;
+
+    // O motor do trecho fechou.
+    grade.continuacao = { ...TERMINOU, minimo: t('15:20:10') };
+    await vi.advanceTimersByTimeAsync(10_000);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continuar a grade' })).toBeEnabled());
+    expect(chamadas(`GET /grades/${SABADO}`).length).toBeGreaterThan(lidas);
+  });
+
+  it('continuar manda só os itens e as gravações novos, com a versão', async () => {
+    const gravacoes: GravacaoModelo[] = [
+      { horario: '06:00:00', comando: 'iniciar' },
+      { horario: '12:00:00', comando: 'parar' },
+    ];
+    const { user, chamadas } = abrir({ grades: [terminada(TERMINOU, { gravacoes })] });
+    await user.click(await botaoContinuar());
+
+    // O primeiro item novo precisa de horário fixo: já vem com ele; o seguinte, em seguida.
+    await user.click(painel().getByRole('button', { name: '+ Incluir item' }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('Horário fixo')).toBeChecked();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+    await incluirNovo(user, 'Tarde', '16:00');
+    await user.click(painel().getByRole('button', { name: '+ Incluir item' }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('Em seguida')).toBeChecked();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+    await incluirNovo(user, 'Noite');
+    await incluirNovo(user, 'Extra');
+    expect(itensNovos()).toEqual(['Tarde', 'Noite', 'Extra']);
+
+    // Editar e tirar mexem só no que vai ser mandado.
+    const noite = within(painel().getByRole('listitem', { name: 'Noite' }));
+    await user.click(noite.getByRole('button', { name: 'Editar' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Editar "Noite" em 12/12/2026' });
+    await user.clear(within(dialogo).getByLabelText('Nome'));
+    await user.type(within(dialogo).getByLabelText('Nome'), 'Noite feliz');
+    await user.click(within(dialogo).getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await user.click(within(painel().getByRole('listitem', { name: 'Extra' })).getByRole('button', { name: 'Tirar' }));
+    expect(itensNovos()).toEqual(['Tarde', 'Noite feliz']);
+
+    // Uma gravação nova, no painel.
+    await user.click(painel().getByRole('button', { name: '+ Gravação' }));
+    await user.type(painel().getByLabelText('Horário da gravação'), '15:58{Enter}');
+    await waitFor(() => expect(painel().getByLabelText('Horário da gravação')).toHaveValue('15:58:00'));
+    expect(chamadas(`PUT /grades/${SABADO}`)).toHaveLength(0);
+    expect(chamadas(`POST /grades/${SABADO}/continuar`)).toHaveLength(0);
+
+    await user.click(painel().getByRole('button', { name: 'Continuar' }));
+    expect(await screen.findByText('Grade continuada: os vídeos novos foram fixados')).toBeInTheDocument();
+    const pedidos = chamadas(`POST /grades/${SABADO}/continuar`);
+    expect(pedidos).toHaveLength(1);
+    expect(pedidos[0].corpo).toEqual({
+      itens: [
+        expect.objectContaining({
+          nome: 'Tarde',
+          tipo: 'gravado',
+          inicio: { tipo: 'fixo', horario: '16:00:00' },
+          origem: { tipo: 'pasta', caminho: 'D:\\P\\Tarde' },
+        }),
+        expect.objectContaining({ nome: 'Noite feliz', inicio: { tipo: 'emSeguida' } }),
+      ],
+      gravacoes: [{ horario: '15:58:00', comando: 'iniciar' }],
+      versao: 88,
+    });
+    const { itens } = pedidos[0].corpo as CorpoDoPut;
+    expect(itens.every((item) => !IDS_DE_ANTES.includes(item.id) && !('congelado' in item))).toBe(true);
+    expect(pedidos[0].headers['Content-Type']).toBe('application/json');
+    // Congela os vídeos novos pelo ffprobe, como o armar: prazo maior que os 10 s de sempre.
+    expect(pedidos[0].timeout).toBeGreaterThanOrEqual(60_000);
+
+    // A tela relê a grade: os itens novos na lista, o painel fechado.
+    await waitFor(() => expect(nomesNaLista()).toEqual(['Missa', 'Novela', 'Jornal', 'Tarde', 'Noite feliz']));
+    expect(screen.queryByRole('region', { name: 'Continuar a grade' })).toBeNull();
+  });
+
+  it('uma recusa mostra Não dá para continuar e as mensagens', async () => {
+    const recusa = 'o primeiro item novo ("Tarde") começa às 15h00; ele precisa começar depois das 15h20';
+    const { user, chamadas } = abrir({
+      grades: [terminada()],
+      rotas: {
+        [`POST /grades/${SABADO}/continuar`]: () => {
+          throw falhaDaApi(409, [recusa]);
+        },
+      },
+    });
+    await user.click(await botaoContinuar());
+    await incluirNovo(user, 'Tarde', '15:00');
+    await user.click(painel().getByRole('button', { name: 'Continuar' }));
+
+    expect(await painel().findByText('Não dá para continuar')).toBeInTheDocument();
+    expect(painel().getByText('Resolva antes:')).toBeInTheDocument();
+    expect(painel().getByText(recusa)).toBeInTheDocument();
+    // 409: a tela relê a grade; o painel fica com o que foi preenchido, para corrigir.
+    await waitFor(() => expect(chamadas(`GET /grades/${SABADO}`)).toHaveLength(2));
+    expect(itensNovos()).toEqual(['Tarde']);
+    expect(painel().getByRole('button', { name: 'Continuar' })).toBeEnabled();
+    // Fechar a caixa.
+    await user.click(painel().getByRole('button', { name: 'Fechar o aviso' }));
+    expect(screen.queryByText('Não dá para continuar')).toBeNull();
+  });
+
+  it('outra pessoa continuou antes: a recusa e o motivo ficam no painel, e o Continuar desliga', async () => {
+    const { user } = abrir({
+      grades: [terminada()],
+      rotas: ({ guardadas }) => ({
+        [`POST /grades/${SABADO}/continuar`]: () => {
+          // A outra continuação já entrou: a grade relida ainda não terminou.
+          const g = guardadas.get(SABADO)!;
+          const outro = comCongelado([{ ...JORNAL, id: 'outro', nome: 'Outro' }], true);
+          g.grade = { ...g.grade, itens: [...g.grade.itens, ...outro], versao: 95 };
+          g.continuacao = undefined;
+          throw falhaDaApi(409, [outraPessoa(SABADO)]);
+        },
+      }),
+    });
+    await user.click(await botaoContinuar());
+    await incluirNovo(user, 'Tarde', '16:00');
+    await user.click(painel().getByRole('button', { name: 'Continuar' }));
+
+    expect(await painel().findByText(outraPessoa(SABADO))).toBeInTheDocument();
+    expect(
+      painel().getByText('a grade de sábado 12/12 ainda não terminou; edite os itens que não começaram'),
+    ).toBeInTheDocument();
+    expect(painel().getByRole('button', { name: 'Continuar' })).toBeDisabled();
+    expect(itensNovos()).toEqual(['Tarde']);
+    expect(nomesNaLista()).toEqual(['Missa', 'Novela', 'Jornal', 'Outro']);
+    await user.click(painel().getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('region', { name: 'Continuar a grade' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Continuar a grade' })).toBeNull();
+  });
+
+  it('em manual, o painel avisa que continuar fecha a grade agora', async () => {
+    const { user } = abrir({ grades: [terminada({ pode: true, fechaOManual: true, minimo: t('12:00:00') })] });
+    await user.click(await botaoContinuar());
+    expect(
+      painel().getByText(
+        'A Rede Minas fica no ar até o primeiro programa novo. O primeiro precisa de horário fixo, a partir das 12h00.',
+      ),
+    ).toBeInTheDocument();
+    expect(painel().getByText('A grade está em manual: continuar fecha a grade agora.')).toBeInTheDocument();
+  });
+
+  it('depois de continuar, os itens que já foram ao ar ficam só leitura e os novos se editam', async () => {
+    const { user, chamadas } = abrir({ grades: [terminada()] });
+    await user.click(await botaoContinuar());
+    await incluirNovo(user, 'Tarde', '16:00');
+    await user.click(painel().getByRole('button', { name: 'Continuar' }));
+    await waitFor(() => expect(nomesNaLista()).toEqual(['Missa', 'Novela', 'Jornal', 'Tarde']));
+
+    for (const nome of ['Missa', 'Novela', 'Jornal']) {
+      expect(within(linha(nome)).getByText('já foi ao ar')).toBeInTheDocument();
+      expect(within(linha(nome)).queryByRole('button', { name: 'Editar' })).toBeNull();
+    }
+    // A grade continuada ainda não terminou: nada de continuar de novo.
+    expect(screen.queryByRole('button', { name: 'Continuar a grade' })).toBeNull();
+
+    // O item novo se edita como os da armada em andamento: o PUT de sempre, com a grade inteira e a versão nova.
+    await user.click(within(linha('Tarde')).getByRole('button', { name: 'Editar' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Editar "Tarde" em 12/12/2026' });
+    await user.clear(within(dialogo).getByLabelText('Nome'));
+    await user.type(within(dialogo).getByLabelText('Nome'), 'Tarde de sábado');
+    await user.click(within(dialogo).getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(chamadas(`PUT /grades/${SABADO}`)).toHaveLength(1));
+    const { itens, versao } = chamadas(`PUT /grades/${SABADO}`)[0].corpo as CorpoDoPut;
+    expect(itens.slice(0, 3)).toEqual(DO_MODELO);
+    expect(itens[3]).toMatchObject({ nome: 'Tarde de sábado', inicio: { tipo: 'fixo', horario: '16:00:00' } });
+    expect(versao).toBe(2000);
+    expect(await achar('Tarde de sábado')).toBeInTheDocument();
   });
 });

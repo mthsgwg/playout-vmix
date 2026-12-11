@@ -8,6 +8,7 @@ import {
   diaDaSemana,
   duracaoTexto,
   hmsParaMs,
+  hora,
   horaDe,
   horaSegDe,
   instante,
@@ -26,6 +27,11 @@ describe('tempo (Brasília, -03:00 fixo)', () => {
     expect(horaSegDe(t('2026-12-12T10:05:09-03:00'))).toBe('10:05:09');
     expect(dataDe(t('2026-12-13T02:00:00Z'))).toBe('2026-12-12');
     expect(instante('2026-12-12', '10:00:00')).toBe(t('2026-12-12T10:00:00-03:00'));
+  });
+
+  it('hora como nos textos da API: "16h00", sem os segundos', () => {
+    expect(hora(t('2026-12-12T16:00:59-03:00'))).toBe('16h00');
+    expect(hora(t('2026-12-13T01:30:00Z'))).toBe('22h30');
   });
 
   it('a hora de Brasília não depende do fuso de quem olha, nem da virada do dia em UTC', () => {
