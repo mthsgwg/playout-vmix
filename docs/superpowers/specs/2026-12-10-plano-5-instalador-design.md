@@ -155,7 +155,7 @@ Na sessão do usuário do vMix, por uma das duas tarefas:
 2. `-Modo Abrir` (logon): se o vMix (o processo com o nome do programa) já está rodando, não faz nada.
    `-Modo Reabrir` (o serviço pediu): se está rodando, fecha à força (`taskkill /F`) e espera ele sumir (até 10 s).
 3. Abre o programa com o preset.
-4. Escreve cada passo, com hora e modo, em `logs\reabrir-vmix.log`, e termina. Esperar a API, religar a SDI e retomar é
+4. Escreve cada passo, com hora e modo, em `logs\tarefa\reabrir-vmix.log`, e termina. Esperar a API, religar a SDI e retomar é
    com o serviço (§7).
 
 ### 6.4 `deploy\atualizar.ps1` e `deploy\desinstalar.ps1`

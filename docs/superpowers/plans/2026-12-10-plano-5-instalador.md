@@ -577,7 +577,7 @@ O CLI escreve cada linha como `OK       <texto>` ou `ATENÇÃO  <texto>` e devol
     - `Abrir`: com o vMix rodando, não faz nada;
     - `Reabrir`: com ele rodando, `taskkill /IM <nome.exe> /F` e espera ele sumir, até 10 s;
     - abre com `Start-Process -FilePath $programa -ArgumentList ('"{0}"' -f $preset)` (como o spike S3);
-    - cada passo vai, com hora ISO e modo, para `<PastaDeDados>\logs\reabrir-vmix.log`. Um `Global\` mutex nomeado
+    - cada passo vai, com hora ISO e modo, para `<PastaDeDados>\logs\tarefa\reabrir-vmix.log`. Um `Global\` mutex nomeado
       (`PlayoutAbrirVmix`) impede as duas tarefas de rodarem ao mesmo tempo;
     - no modo `Reabrir`, um vMix aberto há menos de 120 s não é fechado (já está abrindo) e só vai ao log.
   - **`conferir.ps1`** (`#Requires -RunAsAdministrator`): as linhas do desenho §6.5 com `Escrever-Linha`, nesta ordem:

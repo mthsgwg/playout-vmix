@@ -7,8 +7,9 @@ com a API do serviço (`api/`, porta 3200, prefixo `/api`) e, em produção, sã
 
 ## Desenvolver
 
-Precisa do **Node 22.12 ou mais novo**: o Vitest 5 aceita 22.12 em diante na linha 22, a 24 e a 26 em diante (as versões
-23 e 25 não servem). Dentro da pasta `web`:
+Para desenvolver e testar, use o **Node 22.12 ou mais novo**: o Vitest 5 aceita 22.12 em diante na linha 22, a 24 e a 26
+em diante (as versões 23 e 25 não servem). Para só gerar as telas, o Node 20 basta (veja [Gerar o `dist`](#gerar-o-dist)).
+Dentro da pasta `web`:
 
 ```
 npm ci
@@ -38,6 +39,10 @@ no jsdom pelo `src/testes/renderizar.tsx`. A conferência de tipos (`tsc -b`) j�
 npm ci
 npm run build
 ```
+
+Para gerar, o **Node 20 ou mais novo** basta (é o da máquina do vMix, o mesmo do NTV-GC). Num Node mais velho que o
+22.12, o `npm ci` avisa do `engines` do Vitest (`npm warn EBADENGINE`): não é erro, só os testes é que não rodam. Na
+máquina do vMix, quem gera e copia as telas é o instalador (veja [`deploy/README.md`](../deploy/README.md)).
 
 O resultado fica em `web/dist` (`index.html` e a pasta `assets`). Para o serviço mostrar as telas, copie o **conteúdo**
 de `web/dist` para a pasta `web` de onde o serviço roda, ou aponte a variável `WEB_DIST` para o `dist` (de `api`,

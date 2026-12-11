@@ -416,8 +416,9 @@ grade armada, o serviço **corta, grava, dá Play e mexe nos inputs `PO·`** do 
 
 **Antes de começar**
 
-- O serviço instalado e rodando (`npm run servico -- --config ...`, veja [SERVICO.md](SERVICO.md#como-rodar)), com as
-  telas geradas e no lugar ([As telas](SERVICO.md#as-telas)). **Não rode `npm run ensaio` junto.**
+- O serviço instalado e rodando (`npm run servico -- --config ...`, veja [SERVICO.md](SERVICO.md#como-rodar), ou o
+  serviço do Windows, pelo [instalador](../deploy/README.md)), com as telas geradas e no lugar
+  ([As telas](SERVICO.md#as-telas)). **Não rode `npm run ensaio` junto.**
 - Na configuração do serviço: `midia.pastas` com a pasta de vídeos do ensaio (por exemplo `["D:\\Programas"]`),
   `vmix.pastaGravacoes` e um `servico.banco` **só do ensaio**. O `ffprobe` e o `ffmpeg` precisam estar instalados.
 - Uma pasta de programa com **dois vídeos** (por exemplo `ep1.mp4`, o mais velho, e `ep2.mp4`, o mais novo, com
@@ -521,6 +522,27 @@ grade armada, o serviço **corta, grava, dá Play e mexe nos inputs `PO·`** do 
     problema aparece em vermelho no lugar. Aba **Configurações**: as seções vMix, NTV-GC, Avisos, Vídeos, Conferência,
     Tempos e Serviço, **sem o token do Telegram nem o endereço do monitor** (só "configurado" ou não). Em "Vídeos"
     está a lista `midia.pastas`.
+
+**Reabrir o vMix**
+
+Só na máquina instalada pelo [`deploy/README.md`](../deploy/README.md): o instalador cria a tarefa
+`PlayoutReabrirVmix`, que fecha e abre o vMix, e a configuração dele já tem `vmix.reabrir`. Faça com a grade de hoje
+no ar e a automação ligada (por exemplo logo depois do passo 13, com a automação retomada).
+
+1. **Fechar o vMix à mão.** Feche o vMix (no X, ou Finalizar tarefa no Gerenciador de Tarefas). *Deve aparecer:* em
+   segundos, na tela **No ar**, a faixa vermelha "Reabrindo o vMix (tentativa 1)" e, no Telegram (ou no log do
+   serviço), "HHhMM — vMix fechou → reabrindo o vMix". O vMix abre de novo com o preset, a saída SDI volta, o ar é
+   retomado pelo relógio (o vídeo na posição do relógio, como no item 3 de [O que conferir e
+   anotar](#o-que-conferir-e-anotar)), a faixa some e chega "HHhMM — vMix reaberto em ... s, saída SDI religada → no
+   ar: ...". Anote quanto tempo levou e se a saída SDI voltou sozinha. O log da tarefa,
+   `C:\ProgramData\NTV-Playout\logs\tarefa\reabrir-vmix.log`, tem as linhas `[Reabrir]`, com a hora de cada passo.
+2. **No manual, não reabre.** **Assumir manual** e feche o vMix. *Deve aparecer:* o vMix não volta, e chega uma vez
+   "HHhMM — vMix sem resposta desde HHhMM; em manual, o playout não reabre o vMix". Abra o vMix à mão, com o preset, e
+   **Retomar**.
+
+Travar o vMix (ele aberto, mas mudo) não dá para simular à mão: esse caso fica coberto pelos testes automáticos. O
+[roteiro da máquina de teste](../deploy/README.md#roteiro-da-máquina-de-teste) tem o resto (reiniciar a máquina no meio
+de uma grade, atualizar, desinstalar).
 
 Anote também qualquer texto que ficou sem sentido para quem opera, botão que não respondeu, tela que ficou travada em
 "Lendo..." e erro em vermelho que não fazia sentido.

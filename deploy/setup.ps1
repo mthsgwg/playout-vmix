@@ -69,30 +69,19 @@ $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powe
 $ArquivoDeConfig = Join-Path $PastaDeDados 'playout.config.json'
 $PastaDeLogs = Join-Path $PastaDeDados 'logs'
 $PastaDoFfmpeg = Join-Path $PastaDeDados 'ffmpeg\bin'
-$PastaDaWeb = Join-Path $PastaDeDados 'web'
 $PastaAtalhosAntigos = Join-Path $PastaDeDados 'atalhos-antigos'
 $OrigemDosAtalhos = Join-Path $PastaAtalhosAntigos 'origem.txt'
 $ScriptDaTarefa = Join-Path $PastaDeDados 'reabrir-vmix.ps1'
 $ChaveDoServico = 'HKLM:\SYSTEM\CurrentControlSet\Services\{0}\Parameters' -f $NomeDoServico
 $Utf8SemBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
 
-# O que o setup já fez com o serviço, para, se parar no meio, dizer como ele ficou (ou ligá-lo de volta).
+# O que o setup já fez com o serviço, para, se parar no meio, dizer como ele ficou (ou ligá-lo de volta). O
+# Parar-OServico do comum.ps1 marca o ServicoParado.
 $script:ServicoParado = $false
 $script:ServicoRemovido = $false
 $script:ServicoInstalado = $false
 $script:Concluido = $false
 $codigoDeSaida = 0
-
-# O começo de um passo: "==> [n/14] o que faz".
-function Escrever-Passo($numero, $texto) {
-  Write-Host ''
-  Write-Host ('==> [{0}/{1}] {2}' -f $numero, $TotalDePassos, $texto) -ForegroundColor Cyan
-}
-
-# Uma linha do resultado de um passo.
-function Escrever-Resultado($texto) {
-  Write-Host ('    {0}' -f $texto)
-}
 
 # Um ajuste do Windows (lançadores, energia, Windows Update, janela de erro, firewall): se falha, vira ATENÇÃO e a
 # instalação segue; a conferência do fim mostra como ficou.
@@ -126,57 +115,6 @@ function Extrair-Conferido($url, $sha256, $arquivoDado, $pasta) {
   return $destino
 }
 
-# Para o setup se o serviço diz que há uma grade em andamento (preparo ou no ar), a não ser com -Forcar. Um serviço
-# instalado que não responde vira ATENÇÃO, e o setup segue (serviço quebrado: é quando mais se precisa dele); sem o
-# serviço instalado, não há grade nenhuma.
-function Exigir-SemGradeNoAr {
-  if ($null -eq (Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue)) {
-    Escrever-Resultado ('o serviço {0} ainda não está instalado: nenhuma grade no ar' -f $NomeDoServico)
-    return
-  }
-  $grade = Ler-GradeNoAr
-  if (-not $grade.Respondeu) {
-    Escrever-Linha $false ('o serviço não respondeu em {0} ({1}): sigo sem saber se há uma grade no ar' -f $grade.Endereco, $grade.Erro)
-    return
-  }
-  if (-not $grade.EmAndamento) {
-    Escrever-Resultado ('nenhuma grade em andamento (fase {0})' -f $grade.Fase)
-    return
-  }
-  $ate = ''
-  if ($grade.Ate) { $ate = ' até {0}' -f $grade.Ate }
-  if ($Forcar) {
-    Escrever-Linha $false ('há uma grade em andamento{0}; com -Forcar, sigo (o ar pode piscar)' -f $ate)
-    return
-  }
-  throw ('Há uma grade em andamento{0}: rode de novo depois dela, ou com -Forcar (o ar pode piscar).' -f $ate)
-}
-
-# Para o serviço, se ele existe e não está parado. Antes, confere de novo a grade: uma pode ter começado depois do
-# passo 1 (o download e o build levam minutos). O Stop-Service espera ele parar (o NSSM fecha o node antes) e não
-# depende do nssm.exe; o "nssm stop" num serviço já parado sai com erro.
-function Parar-OServico($porque) {
-  $servico = Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue
-  if ($null -eq $servico -or [string]$servico.Status -eq 'Stopped') { return }
-  if (-not $Forcar) { Exigir-SemGradeNoAr }
-  Escrever-Resultado ('parando o serviço {0} ({1})' -f $NomeDoServico, $porque)
-  $script:ServicoParado = $true
-  Stop-Service -Name $NomeDoServico -Force
-  Escrever-Resultado 'serviço parado'
-}
-
-# Os links (junções, links simbólicos) dentro da pasta, sem entrar neles. Ninguém cria um ali: um que aparece serve
-# para desviar o que o serviço (SYSTEM) escreve, e o icacls /T o seguiria até fora da pasta.
-function Links-Em($pasta) {
-  foreach ($item in @(Get-ChildItem -LiteralPath $pasta -Force)) {
-    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-      $item.FullName
-    } elseif ($item.PSIsContainer) {
-      Links-Em $item.FullName
-    }
-  }
-}
-
 # Um icacls, com o código de saída conferido. A saída (traduzida, na página de código do console) não aparece; um
 # erro sai na saída de erro, direto no console.
 function Rodar-Icacls($rotuloDoIcacls, [string[]]$argumentosDoIcacls) {
@@ -205,18 +143,6 @@ function Exigir-SoEstasPermissoes($pasta, [string[]]$sidsEsperados, [bool]$semHe
   }
   if ($sobras.Count -gt 0) {
     throw ('{0} ainda dá permissão a {1}, que não devia ter: tire-a (icacls com /remove) e rode o setup de novo' -f $pasta, ($sobras -join ', '))
-  }
-}
-
-# Depois do "nssm remove", espera o Windows apagar o serviço. Com a janela Serviços aberta, ele fica "marcado para
-# remoção", e o "nssm install" falharia.
-function Esperar-ServicoSumir {
-  $relogio = [System.Diagnostics.Stopwatch]::StartNew()
-  while ($null -ne (Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue)) {
-    if ($relogio.Elapsed.TotalSeconds -ge 15) {
-      throw ('o Windows ainda não apagou o serviço {0} (ficou marcado para remoção): feche a janela Serviços (services.msc) e o Gerenciador de Tarefas e rode o setup de novo' -f $NomeDoServico)
-    }
-    Start-Sleep -Milliseconds 500
   }
 }
 
@@ -314,7 +240,7 @@ try {
     throw ('a configuração {0} ainda não existe, e para criá-la falta o preset do vMix: rode com -Preset "D:\caminho\do\preset.vmix"' -f $ArquivoDeConfig)
   }
   # Por último: com uma grade em andamento (e sem -Forcar), o setup para aqui, antes de mexer em qualquer coisa.
-  Exigir-SemGradeNoAr
+  Exigir-SemGradeNoAr $Forcar.IsPresent
 
   # --- 2. Pastas e permissões ----------------------------------------------------------------------------------------
 
@@ -385,7 +311,7 @@ try {
     Escrever-Resultado ('NSSM 2.24 já está em {0}' -f $Nssm)
   } else {
     # O serviço roda o próprio nssm.exe: trocá-lo com o serviço de pé daria "arquivo em uso".
-    Parar-OServico 'o nssm.exe dele vai ser trocado'
+    Parar-OServico 'o nssm.exe dele vai ser trocado' $Forcar.IsPresent
     $temp = Pasta-Temporaria
     try {
       $extraido = Extrair-Conferido $UrlDoNssm $Sha256DoNssm $ArquivoNssm $temp
@@ -407,7 +333,7 @@ try {
   if ($ffmpegCerto) {
     Escrever-Resultado ('ffmpeg 7.1.1 já está em {0}' -f $PastaDoFfmpeg)
   } else {
-    Parar-OServico 'o ffprobe que ele usa vai ser trocado'
+    Parar-OServico 'o ffprobe que ele usa vai ser trocado' $Forcar.IsPresent
     $temp = Pasta-Temporaria
     try {
       $extraido = Extrair-Conferido $UrlDoFfmpeg $Sha256DoFfmpeg $ArquivoFfmpeg $temp
@@ -429,39 +355,8 @@ try {
   # --- 4. Build ------------------------------------------------------------------------------------------------------
 
   Escrever-Passo 4 'Build das telas e da API (npm ci e npm run build) e cópia das telas'
-  # As telas primeiro, com o serviço ainda de pé: o build delas não mexe em nada que ele usa.
-  Escrever-Resultado 'num Node mais velho que o 22.12, o npm ci da web avisa do "engines" do Vitest: não é erro (os testes da web não rodam aqui)'
-  Push-Location -LiteralPath (Join-Path $Raiz 'web')
-  try {
-    Invocar-Conferido 'npm ci (web)' { & $npm ci }
-    Invocar-Conferido 'npm run build (web)' { & $npm run build }
-  } finally {
-    Pop-Location
-  }
-  $dist = Join-Path $Raiz 'web\dist'
-  if (-not (Test-Path -LiteralPath (Join-Path $dist 'index.html') -PathType Leaf)) {
-    throw ('o build das telas não deixou {0}\index.html' -f $dist)
-  }
-  Escrever-Resultado 'telas prontas'
-
-  # O npm ci apaga o node_modules da API, e o serviço de pé segura o better-sqlite3 dele (o Windows não deixa apagar):
-  # daqui até o passo 6, o serviço fica parado. Parado, ele também não está servindo a pasta web quando ela é trocada.
-  Parar-OServico 'o npm ci da API troca o node_modules que ele usa'
-  Push-Location -LiteralPath (Join-Path $Raiz 'api')
-  try {
-    Invocar-Conferido 'npm ci (API)' { & $npm ci }
-    Invocar-Conferido 'npm run build (API)' { & $npm run build }
-  } finally {
-    Pop-Location
-  }
-  Escrever-Resultado 'API pronta'
-
-  if (Test-Path -LiteralPath $PastaDaWeb) {
-    Remove-Item -LiteralPath $PastaDaWeb -Recurse -Force
-  }
-  New-Item -ItemType Directory -Force -Path $PastaDaWeb | Out-Null
-  Get-ChildItem -LiteralPath $dist -Force | Copy-Item -Destination $PastaDaWeb -Recurse -Force
-  Escrever-Resultado ('telas copiadas de {0} para {1}' -f $dist, $PastaDaWeb)
+  # As telas com o serviço de pé; o serviço para no npm ci da API e fica parado até o passo 6 (o mesmo do atualizar.ps1).
+  Gerar-TelasEApi $npm $Forcar.IsPresent
 
   # --- 5. Configuração -----------------------------------------------------------------------------------------------
 
@@ -490,10 +385,13 @@ try {
 
   Escrever-Passo 6 ('Serviço {0} pelo NSSM' -f $NomeDoServico)
   if ($null -ne (Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue)) {
-    Parar-OServico 'reinstalação'
+    Parar-OServico 'reinstalação' $Forcar.IsPresent
     Invocar-Conferido 'nssm remove' { & $Nssm remove $NomeDoServico confirm | Out-Null }
     $script:ServicoRemovido = $true
-    Esperar-ServicoSumir
+    # Com a janela Serviços aberta, ele fica "marcado para remoção", e o "nssm install" falharia.
+    if (-not (Servico-Sumiu 15)) {
+      throw ('o Windows ainda não apagou o serviço {0} (ficou marcado para remoção): feche a janela Serviços (services.msc) e o Gerenciador de Tarefas e rode o setup de novo' -f $NomeDoServico)
+    }
     Escrever-Resultado 'o serviço anterior foi removido'
   }
   $parametros = '"{0}" --config "{1}"' -f (Join-Path $Raiz 'api\dist\main.js'), $ArquivoDeConfig
@@ -535,9 +433,7 @@ try {
   # --- 7. Cópia do script da tarefa ----------------------------------------------------------------------------------
 
   Escrever-Passo 7 ('Cópia do reabrir-vmix.ps1 e do comum.ps1 para {0}' -f $PastaDeDados)
-  foreach ($nomeDoScript in @('reabrir-vmix.ps1', 'comum.ps1')) {
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $nomeDoScript) -Destination (Join-Path $PastaDeDados $nomeDoScript) -Force
-  }
+  Copiar-ScriptsDaTarefa
   Escrever-Resultado 'as tarefas rodam esta cópia, sem depender da pasta do código'
 
   # --- 8. As duas tarefas --------------------------------------------------------------------------------------------

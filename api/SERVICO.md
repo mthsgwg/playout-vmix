@@ -9,6 +9,10 @@ serviço roda.
 
 ## Como rodar
 
+**Para instalar na máquina do vMix**, como serviço do Windows (sobe sozinho com a máquina, reinicia se cair e reabre o
+vMix), use o instalador: veja [`deploy/README.md`](../deploy/README.md). O que vem abaixo é rodar o serviço à mão, numa
+janela de comando (para desenvolver, ou num teste rápido).
+
 Na pasta `api`:
 
 ```
@@ -69,7 +73,7 @@ tela também tem o seu: `/no-ar`, `/modelo`, `/fim-de-semana`, `/registro`, `/co
 > interna, quem barra são os dois cuidados acima. O `curl` e os scripts não passam pelo navegador, mas nas rotas de
 > arquivos precisam mandar o cabeçalho: `curl -H "X-Playout: 1" "http://localhost:3200/api/arquivos"`.
 
-**Gerar as telas** (uma vez, e de novo a cada versão nova do código; use o Node 22.12 ou mais novo, veja
+**Gerar as telas** (uma vez, e de novo a cada versão nova do código; o Node 20 ou mais novo basta, veja
 [`web/README.md`](../web/README.md)):
 
 ```
@@ -80,9 +84,9 @@ npm run build
 
 O resultado fica em `web/dist`. O serviço procura as telas na pasta `web` **da pasta de onde ele roda**
 (`<pasta de onde roda>\web`, com o `index.html` dentro dela), ou na pasta que a variável de ambiente `WEB_DIST` indicar.
-Copie o **conteúdo** de `web/dist` para lá (o instalador do Plano 5 faz isso), de modo que `index.html` e a pasta
-`assets` fiquem direto dentro de `web`. Depois de trocar as telas por uma versão nova, recarregue a página no navegador
-(Ctrl+F5).
+Copie o **conteúdo** de `web/dist` para lá (o [instalador](../deploy/README.md) faz isso), de modo que `index.html` e a
+pasta `assets` fiquem direto dentro de `web`. Depois de trocar as telas por uma versão nova, recarregue a página no
+navegador (Ctrl+F5).
 
 `WEB_DIST`:
 

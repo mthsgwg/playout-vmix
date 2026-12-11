@@ -135,6 +135,131 @@ function Ler-GradeNoAr([int]$timeoutS = 5) {
   return $grade
 }
 
+# Para se o serviço diz que há uma grade em andamento (preparo ou no ar), a não ser com $forcar. Um serviço instalado que
+# não responde vira ATENÇÃO, e segue (serviço quebrado: é quando mais se precisa instalar ou atualizar); sem o serviço
+# instalado, não há grade nenhuma.
+function Exigir-SemGradeNoAr([bool]$forcar) {
+  if ($null -eq (Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue)) {
+    Escrever-Resultado ('o serviço {0} ainda não está instalado: nenhuma grade no ar' -f $NomeDoServico)
+    return
+  }
+  $grade = Ler-GradeNoAr
+  if (-not $grade.Respondeu) {
+    Escrever-Linha $false ('o serviço não respondeu em {0} ({1}): sigo sem saber se há uma grade no ar' -f $grade.Endereco, $grade.Erro)
+    return
+  }
+  if (-not $grade.EmAndamento) {
+    Escrever-Resultado ('nenhuma grade em andamento (fase {0})' -f $grade.Fase)
+    return
+  }
+  $ate = ''
+  if ($grade.Ate) { $ate = ' até {0}' -f $grade.Ate }
+  if ($forcar) {
+    Escrever-Linha $false ('há uma grade em andamento{0}; com -Forcar, sigo (o ar pode piscar)' -f $ate)
+    return
+  }
+  throw ('Há uma grade em andamento{0}: rode de novo depois dela, ou com -Forcar (o ar pode piscar).' -f $ate)
+}
+
+# --- Instalar, atualizar e desinstalar (setup.ps1, atualizar.ps1 e desinstalar.ps1) ----------------------------------
+
+# O começo de um passo: "==> [n/total] o que faz". O total é o $TotalDePassos do script que chama.
+function Escrever-Passo($numero, $texto) {
+  Write-Host ''
+  Write-Host ('==> [{0}/{1}] {2}' -f $numero, $TotalDePassos, $texto) -ForegroundColor Cyan
+}
+
+# Uma linha do resultado de um passo.
+function Escrever-Resultado($texto) {
+  Write-Host ('    {0}' -f $texto)
+}
+
+# Para o serviço, se ele existe e não está parado. Antes, sem $forcar, confere de novo a grade: uma pode ter começado
+# depois da primeira conferência (o download e o build levam minutos). O Stop-Service espera ele parar (o NSSM fecha o
+# node antes) e não depende do nssm.exe; o "nssm stop" num serviço já parado sai com erro.
+# Marca $script:ServicoParado no script que chama, antes de parar: se ele para no meio (erro ou Ctrl+C), o finally dele
+# liga o serviço de volta.
+function Parar-OServico($porque, [bool]$forcar) {
+  $servico = Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue
+  if ($null -eq $servico -or [string]$servico.Status -eq 'Stopped') { return }
+  if (-not $forcar) { Exigir-SemGradeNoAr $false }
+  Escrever-Resultado ('parando o serviço {0} ({1})' -f $NomeDoServico, $porque)
+  $script:ServicoParado = $true
+  Stop-Service -Name $NomeDoServico -Force
+  Escrever-Resultado 'serviço parado'
+}
+
+# O build das telas e da API (npm ci e npm run build) e a troca da pasta web de $PastaDeDados. As telas primeiro, com o
+# serviço ainda de pé: o build delas não mexe em nada que ele usa. O npm ci apaga o node_modules da API, e o serviço de
+# pé segura o better-sqlite3 dele (o Windows não deixa apagar): daí em diante o serviço fica parado (Parar-OServico), até
+# quem chama ligá-lo de novo. Parado, ele também não está servindo a pasta web quando ela é trocada.
+function Gerar-TelasEApi($npm, [bool]$forcar) {
+  Escrever-Resultado 'num Node mais velho que o 22.12, o npm ci da web avisa do "engines" do Vitest: não é erro (os testes da web não rodam aqui)'
+  Push-Location -LiteralPath (Join-Path $Raiz 'web')
+  try {
+    Invocar-Conferido 'npm ci (web)' { & $npm ci }
+    Invocar-Conferido 'npm run build (web)' { & $npm run build }
+  } finally {
+    Pop-Location
+  }
+  $dist = Join-Path $Raiz 'web\dist'
+  if (-not (Test-Path -LiteralPath (Join-Path $dist 'index.html') -PathType Leaf)) {
+    throw ('o build das telas não deixou {0}\index.html' -f $dist)
+  }
+  Escrever-Resultado 'telas prontas'
+
+  Parar-OServico 'o npm ci da API troca o node_modules que ele usa' $forcar
+  Push-Location -LiteralPath (Join-Path $Raiz 'api')
+  try {
+    Invocar-Conferido 'npm ci (API)' { & $npm ci }
+    Invocar-Conferido 'npm run build (API)' { & $npm run build }
+  } finally {
+    Pop-Location
+  }
+  Escrever-Resultado 'API pronta'
+
+  # Só os administradores escrevem em web (o setup tranca a pasta de dados): ali não há link para o -Recurse seguir.
+  $pastaDaWeb = Join-Path $PastaDeDados 'web'
+  if (Test-Path -LiteralPath $pastaDaWeb) {
+    Remove-Item -LiteralPath $pastaDaWeb -Recurse -Force
+  }
+  New-Item -ItemType Directory -Force -Path $pastaDaWeb | Out-Null
+  Get-ChildItem -LiteralPath $dist -Force | Copy-Item -Destination $pastaDaWeb -Recurse -Force
+  Escrever-Resultado ('telas copiadas de {0} para {1}' -f $dist, $pastaDaWeb)
+}
+
+# Copia o reabrir-vmix.ps1 e este comum.ps1 de deploy\ para $PastaDeDados: as tarefas rodam a cópia, sem depender da
+# pasta do código.
+function Copiar-ScriptsDaTarefa {
+  foreach ($nomeDoScript in @('reabrir-vmix.ps1', 'comum.ps1')) {
+    Copy-Item -LiteralPath (Join-Path (Join-Path $Raiz 'deploy') $nomeDoScript) -Destination (Join-Path $PastaDeDados $nomeDoScript) -Force
+  }
+}
+
+# Depois do "nssm remove", espera o Windows apagar o serviço, por até $prazoS segundos. $false se ele ainda existe: com a
+# janela Serviços aberta, ele fica "marcado para remoção".
+function Servico-Sumiu([int]$prazoS) {
+  $relogio = [System.Diagnostics.Stopwatch]::StartNew()
+  while ($null -ne (Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue)) {
+    if ($relogio.Elapsed.TotalSeconds -ge $prazoS) { return $false }
+    Start-Sleep -Milliseconds 500
+  }
+  return $true
+}
+
+# Os links (junções, links simbólicos) dentro da pasta, sem entrar neles. Ninguém cria um na pasta de dados: um que
+# aparece serve para desviar o que o serviço (SYSTEM) escreve, e um icacls /T (ou um Remove-Item -Recurse do 5.1) o
+# seguiria até fora da pasta.
+function Links-Em($pasta) {
+  foreach ($item in @(Get-ChildItem -LiteralPath $pasta -Force)) {
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+      $item.FullName
+    } elseif ($item.PSIsContainer) {
+      Links-Em $item.FullName
+    }
+  }
+}
+
 # --- Os outros lançadores do vMix no logon (o setup.ps1 move os atalhos; o conferir.ps1 aponta) -----------------------
 
 # As chaves Run da máquina, nas duas vistas do registro (64 e 32 bits).
