@@ -1,0 +1,3 @@
+# Os .bat do Windows sempre com CRLF no disco, qualquer que seja o core.autocrlf de quem clona: o arquivo nao muda de
+# um checkout para outro so pelo fim de linha, e o cmd.exe le do jeito que espera. No Git ficam com LF.
+*.bat text eol=crlf
