@@ -19,7 +19,7 @@ export const SEM_RESPOSTA_MS = 30_000;
 export const ESPERA_API_MS = 120_000;
 /** Espera pela saída externa (SDI) depois de cada pedido; são dois pedidos. */
 export const ESPERA_SAIDA_MS = 10_000;
-/** Depois de duas tentativas falhas, uma nova a cada 2 min. */
+/** Depois de duas tentativas falhas, uma nova a cada 2 min, contados do disparo da anterior (Ruling R14). */
 export const INTERVALO_TENTATIVAS_MS = 120_000;
 
 export type SituacaoDoVmix = 'ok' | 'semResposta' | 'esperandoLogin' | 'abrindo' | 'reabrindo' | 'naoReabriu';
@@ -87,7 +87,7 @@ interface Falta {
   primeiroDisparoEm: Instante | null;
   /** Depois de uma tentativa falha: quando sai a próxima (`null`: no passo seguinte). */
   proximaTentativaEm: Instante | null;
-  /** O disparo da tentativa cuja API o vigia espera. */
+  /** O disparo da última tentativa (a cuja API o vigia espera, ou a que falhou). */
   disparoEm: Instante;
   /** Os pedidos de ligar a saída externa, na fase `ligandoSaida` (`null`: nenhum ainda). */
   saida: { pedidos: number; em: Instante } | null;
@@ -326,9 +326,10 @@ export class VigiaDoVmix {
     falta.primeiroDisparoEm ??= agora;
     this.situacao = n > 2 ? 'naoReabriu' : 'reabrindo';
     escreverNoLog(this.log, 'info', `Vigia do vMix: disparando a tarefa que reabre o vMix (tentativa ${n})`);
+    // Antes do disparo: a tarefa que falha também conta o intervalo até a próxima daqui.
+    falta.disparoEm = agora;
     const disparo = await this.chamar(() => this.windows.dispararTarefa());
     if (!disparo.ok) return this.falhou(agora, ctx, falta, motivoDe(disparo.erro));
-    falta.disparoEm = agora;
     this.fase = 'esperandoApi';
   }
 
@@ -341,6 +342,10 @@ export class VigiaDoVmix {
     }
   }
 
+  /**
+   * Uma tentativa falhou: a segunda sai no passo seguinte; da terceira em diante, `INTERVALO_TENTATIVAS_MS` depois do
+   * disparo da que falhou (Ruling R14). Contar da falha somaria a espera da API (120 s) e daria 4 min de uma para outra.
+   */
   private falhou(agora: Instante, ctx: ContextoDoVigia, falta: Falta, motivo: string): void {
     const n = this.tentativas;
     escreverNoLog(this.log, 'erro', `Vigia do vMix: a tentativa ${n} de reabrir o vMix falhou (${motivo})`);
@@ -356,7 +361,7 @@ export class VigiaDoVmix {
       'naoReabriu',
       `${hora(agora)} — o vMix não reabriu depois de 2 tentativas (${motivo}); continuo tentando a cada 2 min; sem vMix, nada vai ao ar`,
     );
-    falta.proximaTentativaEm = agora + INTERVALO_TENTATIVAS_MS;
+    falta.proximaTentativaEm = falta.disparoEm + INTERVALO_TENTATIVAS_MS;
     this.situacao = 'naoReabriu';
   }
 

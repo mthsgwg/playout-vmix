@@ -412,7 +412,7 @@ describe('VigiaDoVmix', () => {
     expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(30), tentativas: 0 });
   });
 
-  it('API que não volta: segunda tentativa logo depois de 120 s; duas falhas → aviso naoReabriu uma vez; depois a cada 2 min sem aviso; volta → "(4 tentativas)"', async () => {
+  it('API que não volta: segunda tentativa logo depois de 120 s; duas falhas → aviso naoReabriu uma vez; depois a cada 2 min, de disparo a disparo, sem aviso; volta → "(6 tentativas)"', async () => {
     const c = vmixQueFecha((t) => comUsuario(t < seg(605) ? null : { pid: 200, inicio: seg(605) }));
     c.vmix.responde = (t) => t <= seg(0) || t >= seg(610);
     c.vmix.externo = true;
@@ -426,15 +426,19 @@ describe('VigiaDoVmix', () => {
     expect(c.vigia.estado()).toEqual({ situacao: 'reabrindo', desde: seg(0), tentativas: 2 });
     expect(c.avisos).toHaveLength(1);
 
-    await c.rodar(seg(242.5), seg(362));
+    // A segunda falha (a API não voltou em 120 s) avisa. A terceira conta 2 min do disparo da segunda, não da falha: sai
+    // no passo seguinte ao fim da espera (R14), e não 2 min depois dele.
+    await c.rodar(seg(242.5), seg(242.5));
     expect(c.windows.disparos).toEqual([seg(2), seg(122.5)]);
     expect(c.vigia.estado()).toEqual({ situacao: 'naoReabriu', desde: seg(0), tentativas: 2 });
 
-    await c.rodar(seg(362.5), seg(400));
+    await c.rodar(seg(243), seg(243));
+    expect(c.windows.disparos).toEqual([seg(2), seg(122.5), seg(243)]);
     expect(c.vigia.estado()).toEqual({ situacao: 'naoReabriu', desde: seg(0), tentativas: 3 });
 
-    await c.rodar(seg(400.5), seg(620));
-    expect(c.windows.disparos).toEqual([seg(2), seg(122.5), seg(362.5), seg(602.5)]);
+    // E assim por diante: 120 s de espera da API e o disparo no passo seguinte (120,5 s de disparo a disparo).
+    await c.rodar(seg(243.5), seg(620));
+    expect(c.windows.disparos).toEqual([seg(2), seg(122.5), seg(243), seg(363.5), seg(484), seg(604.5)]);
     expect(c.avisos).toEqual([
       { chave: `vmix:inicio:${seg(0)}`, texto: FECHOU, em: seg(2) },
       {
@@ -445,7 +449,7 @@ describe('VigiaDoVmix', () => {
       },
       {
         chave: `vmix:voltou:${seg(0)}`,
-        texto: `10h58 — vMix reaberto em 608 s (4 tentativas), saída SDI religada → no ar: ${NO_AR}`,
+        texto: `10h58 — vMix reaberto em 608 s (6 tentativas), saída SDI religada → no ar: ${NO_AR}`,
         em: seg(610),
       },
     ]);
@@ -458,16 +462,17 @@ describe('VigiaDoVmix', () => {
     const c = vmixQueFecha();
     c.windows.falhaDoDisparo = new Error(motivo);
 
-    await c.rodar(seg(-5), seg(130));
+    await c.rodar(seg(-5), seg(250));
 
-    expect(c.windows.disparos).toEqual([seg(2), seg(2.5), seg(122.5)]);
+    // A tarefa que falha na hora: a terceira e a quarta, 120 s depois do disparo de cada uma (sem esperar a API).
+    expect(c.windows.disparos).toEqual([seg(2), seg(2.5), seg(122.5), seg(242.5)]);
     expect(c.vmix.leituras).toEqual([]);
     expect(c.textos()).toEqual([
       FECHOU,
       `10h47 — o vMix não reabriu depois de 2 tentativas (${motivo}); continuo tentando a cada 2 min; sem vMix, nada vai ao ar`,
     ]);
-    expect(c.vigia.estado()).toEqual({ situacao: 'naoReabriu', desde: seg(0), tentativas: 3 });
-    expect(c.log.erro).toHaveLength(3);
+    expect(c.vigia.estado()).toEqual({ situacao: 'naoReabriu', desde: seg(0), tentativas: 4 });
+    expect(c.log.erro).toHaveLength(4);
     expect(c.log.erro.every((l) => l.includes(motivo))).toBe(true);
   });
 

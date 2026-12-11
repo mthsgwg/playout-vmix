@@ -579,7 +579,8 @@ O CLI escreve cada linha como `OK       <texto>` ou `ATENÇÃO  <texto>` e devol
     - abre com `Start-Process -FilePath $programa -ArgumentList ('"{0}"' -f $preset)` (como o spike S3);
     - cada passo vai, com hora ISO e modo, para `<PastaDeDados>\logs\tarefa\reabrir-vmix.log`. Um `Global\` mutex nomeado
       (`PlayoutAbrirVmix`) impede as duas tarefas de rodarem ao mesmo tempo;
-    - no modo `Reabrir`, um vMix aberto há menos de 120 s não é fechado (já está abrindo) e só vai ao log.
+    - no modo `Reabrir`, um vMix aberto há menos de 90 s não é fechado (já está abrindo) e só vai ao log (eram 120 s; a
+      revisão final, Ruling R14, baixou para 90 s, para a tentativa logo depois de uma falha fechar o vMix dela).
   - **`conferir.ps1`** (`#Requires -RunAsAdministrator`): as linhas do desenho §6.5 com `Escrever-Linha`, nesta ordem:
     - serviço rodando; `GET http://localhost:3200/api/saude` responde; `GET /` devolve HTML;
     - a saída de `node <Raiz>\api\dist\instalacao\conferir-config.js --config <PastaDeDados>\playout.config.json`,
@@ -750,7 +751,7 @@ Os passos são os do desenho §6.2, nesta ordem. Cada um escreve `==> <o que faz
   antes de reabrir.
 - **Sem aviso na segunda tentativa.** São três avisos no máximo: o começo, "não reabriu" (depois de duas falhas) e a
   volta. Se errado: um aviso a mais.
-- **Um mutex e "não fecha vMix com menos de 120 s"** no `reabrir-vmix.ps1`. Isso cobre a corrida entre a tarefa de
+- **Um mutex e "não fecha vMix com menos de 90 s"** no `reabrir-vmix.ps1` (eram 120 s até a Ruling R14). Isso cobre a corrida entre a tarefa de
   logon e uma reabertura pedida ao mesmo tempo. Se errado: nada; é uma proteção a mais.
 - **A conferência da configuração em Node** (Jest), e o resto da conferência em PowerShell. Se errado: só onde o código
   mora.

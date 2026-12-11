@@ -236,8 +236,10 @@ depois de uma reabertura sua: religa a saída SDI e retoma pelo relógio, e avis
 ### As tentativas
 
 Se uma tentativa falha (a tarefa não rodou, ou a API não voltou em 120 s), a **segunda** vem logo em seguida. Depois de
-**duas** falhas, avisa uma vez que não reabriu e passa a tentar **a cada 2 min**, até o vMix voltar ou a grade encerrar.
-Quando ele volta, o aviso diz quantas tentativas levou.
+**duas** falhas, avisa uma vez que não reabriu e passa a tentar **a cada 2 min**, contados de um disparo ao seguinte,
+até o vMix voltar ou a grade encerrar. Quando ele volta, o aviso diz quantas tentativas levou. A tarefa não fecha um
+vMix aberto há menos de 90 s (ele ainda está abrindo); o que uma tentativa falha deixou aberto já passou disso quando
+vem a seguinte, e é fechado.
 
 ### Os avisos
 

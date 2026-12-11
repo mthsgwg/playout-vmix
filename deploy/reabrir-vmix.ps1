@@ -13,7 +13,9 @@
   serviço.
 
   As duas tarefas nunca mexem no vMix ao mesmo tempo (um mutex com nome). No modo Reabrir, um vMix aberto há menos de
-  120 s não é fechado: ele ainda está abrindo (a tarefa do logon, ou uma reabertura anterior).
+  90 s não é fechado: ele ainda está abrindo (a tarefa do logon, ou uma reabertura anterior). São 90 s, menos que os
+  120 s que o serviço espera um vMix que ele vê abrindo: a tentativa que falha (a API não voltou em 120 s) deixa um vMix
+  aberto há uns 110 s, e a tentativa seguinte, logo depois, tem de fechá-lo.
 #>
 param(
   [string]$Config,
@@ -27,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 $NomeDoMutex = 'Global\PlayoutAbrirVmix'
 $EsperaPelaOutraTarefaS = 60
 $EsperaParaFecharS = 10
-$AindaAbrindoS = 120
+$AindaAbrindoS = 90
 $ArquivoDoLog = Join-Path $PastaDeDados 'logs\tarefa\reabrir-vmix.log'
 
 # Uma linha no log, com a hora (ISO 8601, com o fuso) e o modo. Um log que não dá para escrever não impede de abrir o vMix

@@ -338,6 +338,11 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
      fechar em até 10 s depois da linha do `taskkill`; se o log diz que ele não fechou, anote;
    - **a prioridade do vMix:** no Gerenciador de Tarefas, Detalhes, botão direito no `vMix64.exe` > Definir prioridade:
      "Normal";
+   - **as tentativas, a cada 2 min:** desligue a API do vMix (Settings > Web Controller, desmarque "Enable Web
+     Controller") e feche o vMix no meio da grade. Cronometre as tentativas pelo log da tarefa (as linhas `[Reabrir]`
+     "começo"). *Deve acontecer:* 2 min de uma para outra (a segunda logo depois de a primeira esperar a API 2 min);
+     da segunda em diante, a tarefa fecha o vMix da anterior ("fechando o vMix"), nunca "ainda está abrindo; não fecho
+     nem abro outro". Depois, ligue a API de novo no vMix aberto e veja-o voltar;
    - **no manual:** com **Assumir manual**, feche o vMix. Ele não volta, e chega o aviso "vMix sem resposta desde ...;
      em manual, o playout não reabre o vMix". Abra-o à mão e **Retomar**.
 5. **Reiniciar a máquina no meio de uma grade.** Com a grade em andamento, reinicie o Windows (Iniciar > Reiniciar).
