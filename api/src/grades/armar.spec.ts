@@ -297,7 +297,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       // O texto dos cortes, e não o genérico do `validarGrade` ("a duração do arquivo precisa ser maior que zero").
       expect(res.body).toEqual({
         statusCode: 400,
-        message: ['os cortes somam 35:00 e o vídeo "ep-1.mp4" tem 30:00: não sobra nada para o ar'],
+        message: ['"Jornal": os cortes somam 35:00 e o vídeo "ep-1.mp4" tem 30:00: não sobra nada para o ar'],
       });
       expect(await guardada(servico)).toEqual(antes);
       expect(await textosDosEventos(servico)).toEqual([]);
@@ -657,7 +657,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       });
       expect(res.status).toBe(400);
       expect(res.body.message).toEqual([
-        'os cortes somam 30:00 e o vídeo "jornal-1.mp4" tem 30:00: não sobra nada para o ar',
+        '"Jornal": os cortes somam 30:00 e o vídeo "jornal-1.mp4" tem 30:00: não sobra nada para o ar',
       ]);
       expect(await guardada(servico)).toEqual(antes);
       expect(servico.playout.runtime.motor?.grade.itens[1]).toMatchObject({
@@ -1264,7 +1264,7 @@ describe('armar, desarmar e editar a grade armada', () => {
       const res = await servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`).send({});
       expect(res.status).toBe(400);
       expect(res.body.message).toEqual([
-        'os cortes somam 25:00 e o vídeo "ep-2.mp4" tem 20:00: não sobra nada para o ar',
+        '"Jornal": os cortes somam 25:00 e o vídeo "ep-2.mp4" tem 20:00: não sobra nada para o ar',
       ]);
       expect(await guardada(servico)).toEqual(antes);
     });

@@ -557,13 +557,15 @@ export class ArmadaService {
 
   /**
    * A grade do motor, se ele a aceita; senão 400. Antes do `validarGrade`, os cortes que não deixam nada do episódio
-   * congelado (`problemaDosCortes`): o operador lê esse texto, e não o genérico da duração zero que o motor daria.
-   * Depois, o que o `validarGrade` achou. Serve ao armar, à edição da armada (o PUT e o reescolher) e à continuação.
+   * congelado, uma linha `"<nome>": <problemaDosCortes>` por item (como as outras recusas do armar): o operador lê
+   * esse texto, e não o genérico da duração zero que o motor daria. Depois, o que o `validarGrade` achou. Serve ao
+   * armar, à edição da armada (o PUT e o reescolher) e à continuação.
    */
   private gradeValida(grade: GradeSalva): GradeDoDia {
     const dosCortes = grade.itens.flatMap((item) => {
       if (item.tipo !== 'gravado' || item.congelado?.tipo !== 'gravado') return [];
-      return problemaDosCortes(item.cortes, item.congelado.arquivo) ?? [];
+      const problema = problemaDosCortes(item.cortes, item.congelado.arquivo);
+      return problema === null ? [] : [`"${item.nome}": ${problema}`];
     });
     if (dosCortes.length > 0) falhar(400, [...new Set(dosCortes)]);
     const doMotor = paraGradeDoMotor(grade);

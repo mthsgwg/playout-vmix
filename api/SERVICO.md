@@ -378,8 +378,9 @@ campo `cortes`, em milissegundos inteiros, maiores ou iguais a zero:
 - **Cortes que não deixam nada do vídeo** (`inicioMs + fimMs` maior ou igual à duração do arquivo): o plano mostra no
   item `os cortes somam 30:00 e o vídeo "ep-1.mp4" tem 30:00: não sobra nada para o ar` (as durações em `mm:ss`, ou
   `h:mm:ss` de 1 h em diante), e o item não ocupa tempo no plano. Armar a grade, ou mudar a grade armada para isso
-  (`PUT`, reescolher um episódio mais curto), responde **400** com o mesmo texto, e nada muda. Sem a duração (o
-  `ffprobe` não leu o vídeo), o plano só diz isso, como sem cortes.
+  (`PUT`, reescolher um episódio mais curto), responde **400** com uma linha por item, o nome dele antes do mesmo
+  texto (como as outras recusas do armar): `"Jornal": os cortes somam 30:00 e o vídeo "ep-1.mp4" tem 30:00: não sobra
+  nada para o ar`; e nada muda. Sem a duração (o `ffprobe` não leu o vídeo), o plano só diz isso, como sem cortes.
 - Na grade armada, mudar os cortes de um item que **ainda não começou** fica com o episódio congelado (sem disco nem
   `ffprobe`) e vale no ar. Mudar os cortes do item que **já começou** é recusado (409), como qualquer mudança nele.
 

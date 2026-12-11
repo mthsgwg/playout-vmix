@@ -14,7 +14,7 @@ import type {
 import { Button } from '@/componentes/ui/button';
 import { Confirmar } from '@/componentes/ui/confirmar';
 import { Selo } from '@/componentes/ui/selo';
-import { duracaoTexto, horaDe, msParaHms, quando } from '@/lib/tempo';
+import { duracaoTexto, horaDe, msParaHms, quando, restante } from '@/lib/tempo';
 import { descreverTransicao, nomeDoCaminho } from '@/lib/texto';
 import { cn } from '@/lib/utils';
 import { selosDoItem } from './selos';
@@ -83,13 +83,14 @@ function textoDoGc(gc: AcaoGc, gcs: readonly GcPadrao[]): string {
 }
 
 /**
- * A duração do arquivo gravado; com cortes que deixam algo no ar, `29 min no ar (arquivo 30 min)`. Cortes que não deixam
- * nada ficam de fora: o plano já mostra esse problema no item, e aqui vale a duração do arquivo.
+ * A duração do arquivo gravado (`duracaoTexto`, ao minuto); com cortes que deixam algo no ar, as duas em `mm:ss` (como
+ * na janela do item, `restante`), `29:45 no ar (arquivo 30:00)`: ao minuto, um corte de segundos não apareceria. Cortes
+ * que não deixam nada ficam de fora: o plano já mostra esse problema no item, e aqui vale a duração do arquivo.
  */
 function duracaoDoGravado(duracaoMs: number, cortes: Cortes | undefined): string {
   const tirado = (cortes?.inicioMs ?? 0) + (cortes?.fimMs ?? 0);
   if (tirado <= 0 || tirado >= duracaoMs) return duracaoTexto(duracaoMs);
-  return `${duracaoTexto(duracaoMs - tirado)} no ar (arquivo ${duracaoTexto(duracaoMs)})`;
+  return `${restante(duracaoMs - tirado)} no ar (arquivo ${restante(duracaoMs)})`;
 }
 
 /** A coluna da esquerda: no modelo, FIXO e o horário ou EM SEGUIDA e "≈" o previsto; na data, o previsto inteiro. */
@@ -163,9 +164,8 @@ function Fonte({
     );
   }
   const arquivo = previsto?.arquivo ?? null;
-  const detalhes = [arquivo?.duracaoMs == null ? null : duracaoDoGravado(arquivo.duracaoMs, item.cortes), arquivo && quando(arquivo.modificadoEm)]
-    .filter((d) => d !== null)
-    .join(' · ');
+  const duracao = arquivo?.duracaoMs == null ? null : duracaoDoGravado(arquivo.duracaoMs, item.cortes);
+  const detalhes = [duracao, arquivo && quando(arquivo.modificadoEm)].filter((d) => d !== null).join(' · ');
   return (
     <div className="text-sm">
       <div className="font-mono text-xs">
