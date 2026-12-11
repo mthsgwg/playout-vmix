@@ -8,7 +8,6 @@ import { dataBr, hora } from '@/lib/tempo';
 import { DialogoItem } from '@/telas/itens/DialogoItem';
 import { incluir, tirar, trocar } from '@/telas/itens/editar-lista';
 import { GravacoesSoltas } from '@/telas/itens/GravacoesSoltas';
-import { horarioCurto } from '@/telas/itens/ListaDeItens';
 import { CaixaDoArmar } from './CaixaDoArmar';
 
 /** O que a continuação manda, além da versão: só os itens e as gravações novos. */
@@ -130,11 +129,11 @@ export function ContinuarGrade({
         <ul aria-label="Itens novos" className="divide-y divide-border">
           {itens.map((item, i) => (
             <li key={item.id} aria-label={item.nome} className="flex items-center gap-4 px-1 py-2">
-              <div className="w-28 shrink-0 text-sm tabular-nums">
+              <div className="w-36 shrink-0 text-sm tabular-nums">
                 {item.inicio.tipo === 'fixo' ? (
                   <>
                     <Selo cor="azul">FIXO</Selo>{' '}
-                    <span className="font-semibold">{horarioCurto(item.inicio.horario)}</span>
+                    <span className="font-semibold">{item.inicio.horario}</span>
                   </>
                 ) : (
                   <Selo>EM SEGUIDA</Selo>

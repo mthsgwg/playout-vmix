@@ -242,10 +242,10 @@ describe('Tela Grade modelo — dias', () => {
 });
 
 describe('Tela Grade modelo — a lista', () => {
-  it('em seguida mostra ≈ do plano; contingência entre itens com a duração', async () => {
+  it('em seguida mostra o horário do plano com os segundos; contingência entre itens com a duração', async () => {
     abrir({ modelos: { 6: doSabado([MISSA, NOVELA, JORNAL]) }, planos: { 6: PLANO_COM_JORNAL } });
     const novela = await achar('Novela');
-    expect(await within(novela).findByText('≈ 10:30')).toBeInTheDocument();
+    expect(await within(novela).findByText('10:30:00')).toBeInTheDocument();
     expect(within(novela).getByText('EM SEGUIDA')).toBeInTheDocument();
     expect(screen.getByText('contingência · 10 min')).toBeInTheDocument();
     // A contingência fica entre a Novela e o Jornal.
@@ -253,7 +253,7 @@ describe('Tela Grade modelo — a lista', () => {
     expect(linhas.map((li) => li.getAttribute('aria-label') ?? li.textContent)).toEqual([
       'Missa',
       'Novela',
-      '10:50–11:00contingência · 10 min',
+      '10:50:00–11:00:00contingência · 10 min',
       'Jornal',
     ]);
   });
@@ -271,7 +271,7 @@ describe('Tela Grade modelo — a lista', () => {
     });
     const missa = await achar('Missa');
     expect(within(missa).getByText('FIXO')).toBeInTheDocument();
-    expect(within(missa).getByText('10:00')).toBeInTheDocument();
+    expect(within(missa).getByText('10:00:00')).toBeInTheDocument();
     expect(within(missa).getByText('· Gravado · corte')).toBeInTheDocument();
     expect(within(missa).getByText('📁 D:\\P\\Missa')).toBeInTheDocument();
     expect(await within(missa).findByText('hoje seria')).toBeInTheDocument();
@@ -292,11 +292,11 @@ describe('Tela Grade modelo — a lista', () => {
     expect(within(jornal).getByText('✕ não achei o input "SRT-1" no vMix')).toBeInTheDocument();
   });
 
-  it('sem o plano ainda: "≈ …" no em seguida', async () => {
+  it('sem o plano ainda: "…" no em seguida', async () => {
     abrir({ rotas: { 'GET /modelos/6/plano': () => new Promise(() => {}) } });
     const novela = await achar('Novela');
-    expect(within(novela).getByText('≈ …')).toBeInTheDocument();
-    expect(within(linha('Missa')).getByText('10:00')).toBeInTheDocument();
+    expect(within(novela).getByText('…')).toBeInTheDocument();
+    expect(within(linha('Missa')).getByText('10:00:00')).toBeInTheDocument();
   });
 
   it('o plano falhou: a tela avisa e a lista fica sem os horários previstos', async () => {
@@ -304,7 +304,7 @@ describe('Tela Grade modelo — a lista', () => {
     expect(
       await screen.findByText('Não deu para calcular os horários e os avisos: o disco não respondeu'),
     ).toBeInTheDocument();
-    expect(within(linha('Novela')).getByText('≈ …')).toBeInTheDocument();
+    expect(within(linha('Novela')).getByText('…')).toBeInTheDocument();
   });
 });
 
@@ -513,7 +513,7 @@ describe('Tela Grade modelo — o diálogo do item', () => {
     // Com o diálogo aberto o resto da tela fica fora da árvore acessível: fecha para olhar a lista.
     await user.click(within(dialogo).getByRole('button', { name: 'Cancelar' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(within(linha('Missa')).getByText('10:00')).toBeInTheDocument();
+    expect(within(linha('Missa')).getByText('10:00:00')).toBeInTheDocument();
   });
 
   it('+ Item: o item novo vai para o fim do dia', async () => {

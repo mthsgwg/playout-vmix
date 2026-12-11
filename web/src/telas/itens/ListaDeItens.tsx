@@ -14,7 +14,7 @@ import type {
 import { Button } from '@/componentes/ui/button';
 import { Confirmar } from '@/componentes/ui/confirmar';
 import { Selo } from '@/componentes/ui/selo';
-import { duracaoTexto, horaDe, msParaHms, quando, restante } from '@/lib/tempo';
+import { duracaoTexto, horaSegDe, msParaHms, quando, restante } from '@/lib/tempo';
 import { descreverTransicao, nomeDoCaminho } from '@/lib/texto';
 import { cn } from '@/lib/utils';
 import { selosDoItem } from './selos';
@@ -93,14 +93,17 @@ function duracaoDoGravado(duracaoMs: number, cortes: Cortes | undefined): string
   return `${restante(duracaoMs - tirado)} no ar (arquivo ${restante(duracaoMs)})`;
 }
 
-/** A coluna da esquerda: no modelo, FIXO e o horário ou EM SEGUIDA e "≈" o previsto; na data, o previsto inteiro. */
+/**
+ * A coluna da esquerda, sempre com os segundos: no modelo, FIXO e o horário ou EM SEGUIDA e o início previsto; na data,
+ * o previsto inteiro. O em seguida mostra o segundo que o plano calculou, mesmo que ele não entre exatamente nele.
+ */
 function Horario({ item, previsto, modo }: { item: ItemModelo; previsto: ItemPrevisto | undefined; modo: Modo }) {
   const fixo = item.inicio.tipo === 'fixo';
   if (modo === 'data') {
     return (
       <>
         <div className="font-semibold">
-          {previsto === undefined ? '…' : `${horaDe(previsto.inicio)}–${horaDe(previsto.fim)}`}
+          {previsto === undefined ? '…' : `${horaSegDe(previsto.inicio)}–${horaSegDe(previsto.fim)}`}
         </div>
         <div className="mt-0.5">{fixo ? <Selo cor="azul">FIXO</Selo> : <Selo>EM SEGUIDA</Selo>}</div>
       </>
@@ -109,14 +112,14 @@ function Horario({ item, previsto, modo }: { item: ItemModelo; previsto: ItemPre
   if (item.inicio.tipo === 'fixo') {
     return (
       <>
-        <Selo cor="azul">FIXO</Selo> <span className="font-semibold">{horarioCurto(item.inicio.horario)}</span>
+        <Selo cor="azul">FIXO</Selo> <span className="font-semibold">{item.inicio.horario}</span>
       </>
     );
   }
   return (
     <>
       <Selo>EM SEGUIDA</Selo>
-      <div className="mt-0.5 text-xs text-muted-foreground">≈ {previsto === undefined ? '…' : horaDe(previsto.inicio)}</div>
+      <div className="mt-0.5 text-xs text-muted-foreground">{previsto === undefined ? '…' : horaSegDe(previsto.inicio)}</div>
     </>
   );
 }
@@ -261,7 +264,7 @@ export function ListaDeItens({
                 key={`contingencia-${linha.inicio}`}
                 className="flex gap-4 bg-muted/60 px-1 py-1.5 text-xs italic text-muted-foreground"
               >
-                <span className="w-28 shrink-0 tabular-nums">{`${horaDe(linha.inicio)}–${horaDe(linha.fim)}`}</span>
+                <span className="w-36 shrink-0 tabular-nums">{`${horaSegDe(linha.inicio)}–${horaSegDe(linha.fim)}`}</span>
                 <span>contingência · {duracaoTexto(linha.fim - linha.inicio)}</span>
               </li>
             );
@@ -279,7 +282,7 @@ export function ListaDeItens({
           });
           return (
             <li key={item.id} aria-label={item.nome} className={cn('flex gap-4 px-1 py-2', semAcao && 'opacity-50')}>
-              <div className="w-28 shrink-0 text-sm tabular-nums">
+              <div className="w-36 shrink-0 text-sm tabular-nums">
                 <Horario item={item} previsto={previsto} modo={modo} />
               </div>
               <div className="min-w-0 flex-1">

@@ -720,7 +720,7 @@ describe('Tela Fim de semana — os itens', () => {
     expect(within(linha('Extra')).getByText('incluído só nesta data')).toBeInTheDocument();
     expect(within(linha('Jornal')).queryByText(/só nesta data/)).toBeNull();
     expect(screen.getByText('Tirados só nesta data: Novela')).toBeInTheDocument();
-    expect(await within(linha('Missa solene')).findByText('10:00–10:30')).toBeInTheDocument();
+    expect(await within(linha('Missa solene')).findByText('10:00:00–10:30:00')).toBeInTheDocument();
     expect(screen.getByText('Mudanças aqui são exceções só de 12/12/2026: o modelo não muda.')).toBeInTheDocument();
   });
 
@@ -1099,6 +1099,9 @@ describe('Tela Fim de semana — continuar a grade', () => {
     expect(itensNovos()).toEqual(['Jornal da tarde']);
     expect(within(painel().getByRole('list', { name: 'Itens novos' })).getByRole('listitem')).toHaveTextContent(
       'Jornal da tarde (novo) · Ao vivo',
+    );
+    expect(within(painel().getByRole('list', { name: 'Itens novos' })).getByRole('listitem')).toHaveTextContent(
+      'FIXO 16:00:00',
     );
   });
 

@@ -80,6 +80,17 @@ const PLANO: PlanoPrevisto = {
   problemas: [],
 };
 
+/** O vídeo da Missa tem 30 min e 23 s: a Novela, em seguida, começa no segundo em que ela termina. */
+const PLANO_COM_SEGUNDOS: PlanoPrevisto = {
+  ...PLANO,
+  itens: [
+    { ...PLANO.itens[0], fim: t('10:30:23') },
+    { ...PLANO.itens[1], inicio: t('10:30:23'), fim: t('10:50:23') },
+    PLANO.itens[2],
+  ],
+  contingencias: [{ inicio: t('10:50:23'), fim: t('11:00') }],
+};
+
 /** O episódio da Missa congelado ao armar (o mesmo do plano). */
 const EP2_CONGELADO = { caminho: 'D:\\P\\Missa\\ep2.mp4', modificadoEm: t('08:00', '2026-12-11'), tamanho: 1000 };
 
@@ -111,11 +122,11 @@ function desenhar(props: Partial<Props> = {}) {
 const linha = (nome: string) => screen.getByRole('listitem', { name: nome });
 
 describe('ListaDeItens — modo data', () => {
-  it('horário previsto HH:MM–HH:MM, "vai entrar", a reserva da live e a contingência entre itens', () => {
+  it('horário previsto HH:MM:SS–HH:MM:SS, "vai entrar", a reserva da live e a contingência entre itens', () => {
     desenhar();
-    expect(within(linha('Missa')).getByText('10:00–10:30')).toBeInTheDocument();
+    expect(within(linha('Missa')).getByText('10:00:00–10:30:00')).toBeInTheDocument();
     expect(within(linha('Missa')).getByText('FIXO')).toBeInTheDocument();
-    expect(within(linha('Novela')).getByText('10:30–10:50')).toBeInTheDocument();
+    expect(within(linha('Novela')).getByText('10:30:00–10:50:00')).toBeInTheDocument();
     expect(within(linha('Novela')).getByText('EM SEGUIDA')).toBeInTheDocument();
     expect(within(linha('Missa')).getByText('vai entrar')).toBeInTheDocument();
     expect(within(linha('Missa')).getByText('ep2.mp4')).toBeInTheDocument();
@@ -167,6 +178,13 @@ describe('ListaDeItens — modo data', () => {
       desenhar({ itens: [cortado(30_000, 30_000), NOVELA, CULTO], plano });
       expect(within(linha('Missa')).getByText('· 11/12 08:00')).toBeInTheDocument();
     });
+  });
+
+  it('o segundo de cada item e da contingência, como o plano previu', () => {
+    desenhar({ plano: PLANO_COM_SEGUNDOS });
+    expect(within(linha('Missa')).getByText('10:00:00–10:30:23')).toBeInTheDocument();
+    expect(within(linha('Novela')).getByText('10:30:23–10:50:23')).toBeInTheDocument();
+    expect(screen.getByText('10:50:23–11:00:00')).toBeInTheDocument();
   });
 
   it('as exceções da data: selo no item e "Tirados só nesta data"', () => {
@@ -291,6 +309,30 @@ describe('ListaDeItens — modo data', () => {
   it('grade vazia', () => {
     desenhar({ itens: [], plano: { ...PLANO, itens: [], contingencias: [] } });
     expect(screen.getByText('Grade vazia.')).toBeInTheDocument();
+  });
+});
+
+describe('ListaDeItens — modo modelo', () => {
+  it('o fixo com o horário dele e o em seguida com o segundo previsto, sem "≈"', () => {
+    desenhar({ modo: 'modelo', dia: 'sábado', plano: PLANO_COM_SEGUNDOS });
+    expect(within(linha('Missa')).getByText('FIXO')).toBeInTheDocument();
+    expect(within(linha('Missa')).getByText('10:00:00')).toBeInTheDocument();
+    expect(within(linha('Novela')).getByText('EM SEGUIDA')).toBeInTheDocument();
+    expect(within(linha('Novela')).getByText('10:30:23')).toBeInTheDocument();
+    expect(screen.getByText('10:50:23–11:00:00')).toBeInTheDocument();
+    expect(screen.queryByText(/≈/)).toBeNull();
+  });
+
+  it('o fixo com segundos', () => {
+    desenhar({ modo: 'modelo', dia: 'sábado', itens: [{ ...MISSA, inicio: { tipo: 'fixo', horario: '10:00:15' } }] });
+    expect(within(linha('Missa')).getByText('10:00:15')).toBeInTheDocument();
+  });
+
+  it('sem plano: "…" no em seguida, sem "≈"; o fixo continua com o horário', () => {
+    desenhar({ modo: 'modelo', dia: 'sábado', plano: undefined });
+    expect(within(linha('Novela')).getByText('…')).toBeInTheDocument();
+    expect(within(linha('Missa')).getByText('10:00:00')).toBeInTheDocument();
+    expect(screen.queryByText(/≈/)).toBeNull();
   });
 });
 
