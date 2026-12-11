@@ -1,5 +1,5 @@
 import { hmsParaMs, lerHorario } from '@/lib/tempo';
-import { segundosParaMs, type ItemFormulario } from './formulario';
+import { lerCorte, segundosParaMs, type ItemFormulario } from './formulario';
 
 /**
  * O primeiro problema de preenchimento do item, no texto que o diálogo mostra; `null` se dá para mandar à API. Só olha
@@ -10,8 +10,11 @@ export function validarItem(f: ItemFormulario): string | null {
   if (!f.nome.trim()) return 'Dê um nome ao item.';
   const inicio = f.inicio === 'fixo' ? lerHorario(f.horario) : null;
   if (f.inicio === 'fixo' && inicio === null) return 'Horário de início inválido (use HH:MM ou HH:MM:SS).';
-  if (f.tipo === 'gravado' && !f.origem.caminho.trim()) {
-    return f.origem.tipo === 'pasta' ? 'Escolha a pasta do programa.' : 'Escolha o arquivo.';
+  if (f.tipo === 'gravado') {
+    if (!f.origem.caminho.trim()) return f.origem.tipo === 'pasta' ? 'Escolha a pasta do programa.' : 'Escolha o arquivo.';
+    if (lerCorte(f.pularInicio) === null || lerCorte(f.cortarFim) === null) {
+      return 'Corte inválido (use mm:ss ou hh:mm:ss).';
+    }
   }
   if (f.tipo === 'live') {
     if (!f.input.trim()) return 'Escolha a entrada do vMix.';

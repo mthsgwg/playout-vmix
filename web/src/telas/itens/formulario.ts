@@ -1,5 +1,5 @@
 import type { AcaoGc, ItemModelo, Origem, Transicao } from '@/api/tipos';
-import { hmsParaMs, lerHorario, msParaHms } from '@/lib/tempo';
+import { hmsParaMs, lerHorario, msParaHms, restante } from '@/lib/tempo';
 import { novoId } from '@/lib/texto';
 
 /** Um GC do item como o diálogo o edita: deslocamento e duração em texto, como o operador digita. */
@@ -34,6 +34,10 @@ export interface ItemFormulario {
   stinger: 1 | 2 | 3 | 4;
   /** De onde vem o vídeo do gravado. */
   origem: Origem;
+  /** O gravado: quanto pular no começo do arquivo, como digitado ('mm:ss' ou 'hh:mm:ss'); '' sem corte. */
+  pularInicio: string;
+  /** O gravado: quanto cortar no fim do arquivo, como `pularInicio`. */
+  cortarFim: string;
   /** A live: o input do vMix (pelo título). */
   input: string;
   /** A live: o horário limite como digitado. */
@@ -53,6 +57,24 @@ export function segundosParaMs(texto: string): number | null {
   const ms = Math.round(segundos * 1000);
   return ms > 0 ? ms : null;
 }
+
+/**
+ * Um corte digitado, em ms: 'mm:ss', 'h:mm:ss' ou 'hh:mm:ss' (minutos e segundos de 0 a 59, as horas até 99); vazio é 0 (sem
+ * corte); `null` se não é nada disso.
+ */
+export function lerCorte(texto: string): number | null {
+  const limpo = texto.trim();
+  if (limpo === '') return 0;
+  const m = /^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/.exec(limpo);
+  if (m === null) return null;
+  const [horas, min, seg] = [Number(m[1] ?? 0), Number(m[2]), Number(m[3])];
+  // Também sem horas os minutos vão só até 59: "61:00" não vale 1 h 01.
+  if (min > 59 || seg > 59) return null;
+  return ((horas * 60 + min) * 60 + seg) * 1000;
+}
+
+/** O corte do item para o campo: '' sem corte; senão 'mm:ss', ou 'hh:mm:ss' a partir de 1 h. */
+const cortePara = (ms: number): string => (ms > 0 ? restante(ms) : '');
 
 /** ms em segundos para o campo: 1500 → '1.5'. */
 const msParaSegundos = (ms: number): string => String(ms / 1000);
@@ -82,6 +104,8 @@ export function doItem(item: ItemModelo | null, inicioPadrao: ItemFormulario['in
     fade: '1',
     stinger: 1,
     origem: { tipo: 'pasta', caminho: '' },
+    pularInicio: '',
+    cortarFim: '',
     input: '',
     limite: '',
     reserva: null,
@@ -102,7 +126,11 @@ export function doItem(item: ItemModelo | null, inicioPadrao: ItemFormulario['in
     fade: t.tipo === 'fade' ? msParaSegundos(t.duracaoMs) : novo.fade,
     stinger: t.tipo === 'stinger' ? t.numero : novo.stinger,
     ...(item.tipo === 'gravado'
-      ? { origem: { ...item.origem } }
+      ? {
+          origem: { ...item.origem },
+          pularInicio: cortePara(item.cortes?.inicioMs ?? 0),
+          cortarFim: cortePara(item.cortes?.fimMs ?? 0),
+        }
       : { input: item.input, limite: item.limite, reserva: item.reserva && { ...item.reserva } }),
     gravar: item.gravar,
     gcs: item.gcs.map((gc) => ({
@@ -143,7 +171,13 @@ export function paraItem(f: ItemFormulario): ItemModelo {
       }),
     ),
   };
-  if (f.tipo === 'gravado') return { ...base, tipo: 'gravado', origem: limparOrigem(f.origem) };
+  if (f.tipo === 'gravado') {
+    const inicioMs = lerCorte(f.pularInicio) ?? 0;
+    const fimMs = lerCorte(f.cortarFim) ?? 0;
+    // Sem corte, o item não tem a chave (como a API devolve).
+    const cortes = inicioMs > 0 || fimMs > 0 ? { cortes: { inicioMs, fimMs } } : {};
+    return { ...base, tipo: 'gravado', origem: limparOrigem(f.origem), ...cortes };
+  }
   return {
     ...base,
     tipo: 'live',
