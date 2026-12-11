@@ -491,8 +491,11 @@ describe('Tela No ar — faixa do vMix', () => {
     ['null (sem vigia, fora da grade ou em manual)', null],
     ['ok', { situacao: 'ok' as const, desde: 0, tentativas: 0 }],
     ['ok depois de uma falta que fechou', { situacao: 'ok' as const, desde: t('10:47'), tentativas: 2 }],
+    // Um serviço de uma versão diferente da das telas (o Ctrl+F5 que ninguém apertou depois de atualizar).
+    ['ausente (serviço sem o campo)', undefined],
+    ['com uma situação que as telas não conhecem', { situacao: 'outra', desde: t('10:47'), tentativas: 0 }],
   ])('sem faixa com vmix %s', async (_nome, vmix) => {
-    abrir({ 'GET /no-ar': () => noAr({ vmix }) });
+    abrir({ 'GET /no-ar': () => noAr({ vmix: vmix as SituacaoNoAr['vmix'] }) });
     await cartaoNoAr();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText(/vMix sem resposta|Esperando o usuário|vMix está abrindo|Reabrindo|não reabriu/)).toBeNull();
