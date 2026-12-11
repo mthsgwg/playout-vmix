@@ -647,4 +647,268 @@ describe('continuar a grade armada de hoje depois que ela terminou', () => {
       });
     });
   });
+
+  describe('editar, desfazer e ler a grade continuada', () => {
+    /** A grade de A continuada às 15h20 com `itens` (B às 16h00, se nada for dito); o relógio às 15h20. */
+    async function continuada(
+      itens: object[] = [B()],
+      banco?: string,
+    ): Promise<{ servico: Servico; grade: GradeSalva }> {
+      const { servico, grade } = await terminada(banco);
+      const res = await continuar(servico, { itens, gravacoes: [], versao: grade.versao });
+      expect(res.status).toBe(200);
+      return { servico, grade: res.body as GradeSalva };
+    }
+
+    const editar = (servico: Servico, itens: object[], versao: number, gravacoes: object[] = []) =>
+      servico.teste.http.put(`/api/grades/${SABADO}`).send({ itens, gravacoes, versao });
+    const idsNoMotor = (servico: Servico) => servico.playout.runtime.motor?.grade.itens.map((item) => item.id);
+    const fase = async (servico: Servico) => (await servico.teste.http.get('/api/no-ar').expect(200)).body.fase;
+    const C = (horario: string | null = '17:00:00') => gravado('c', 'C', horario);
+
+    it('editar a continuação antes de começar troca o item novo', async () => {
+      const { servico, grade } = await continuada();
+      servico.teste.relogio.agora = t('15:30');
+      const antes = await editar(servico, [A, B('16:10:00')], grade.versao);
+      expect(antes.status).toBe(200);
+      expect(antes.body.itens).toMatchObject([{ id: 'a' }, { id: 'b', inicio: { tipo: 'fixo', horario: '16:10:00' } }]);
+      expect(antes.body.trechos).toEqual(grade.trechos);
+      expect(doBanco(await guardada(servico))).toEqual(antes.body);
+      await servico.ciclo(t('15:50'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+
+      // O motor do trecho já nasceu, no preparo: ele recebe a troca.
+      await servico.ciclo(t('16:00'));
+      expect(idsNoMotor(servico)).toEqual(['b']);
+      servico.teste.relogio.agora = t('16:02');
+      const noPreparo = await editar(servico, [A, B('16:10:00'), C(null)], antes.body.versao);
+      expect(noPreparo.status).toBe(200);
+      expect(idsNoMotor(servico)).toEqual(['b', 'c']);
+      await servico.ciclo(t('16:10'));
+      expect(noAr(servico.rt.vmix.chamadas).at(-1)).toBe('16:10:00 noAr carregado:b:item corte pos:0');
+    });
+
+    it('mudar um item que já foi ao ar é 409', async () => {
+      const { servico, grade } = await continuada();
+      const antes = await guardada(servico);
+      for (const itens of [[{ ...A, nome: 'A de novo' }, B()], [{ ...A, inicio: inicioEm('14:05:00') }, B()], [B()]]) {
+        const res = await editar(servico, itens, grade.versao);
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual(recusa(409, 'o item "A" é de uma parte da grade que já terminou'));
+      }
+      expect(await guardada(servico)).toEqual(antes);
+      expect(await tiposDosEventos(servico)).not.toContain('edicao');
+    });
+
+    it('mudar uma gravação da manhã é 409', async () => {
+      const servico = await subir(noSabado('13:45:00'));
+      const manha = [
+        { horario: '13:58:00', comando: 'iniciar' },
+        { horario: '14:20:00', comando: 'parar' },
+      ];
+      const armadaDeManha = await armada(servico, [A], manha);
+      await rodarAManha(servico, ['14:20', '14:30']);
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      servico.teste.relogio.agora = t('15:20');
+      const continuada = await continuar(servico, { itens: [B()], gravacoes: [], versao: armadaDeManha.versao });
+      expect(continuada.status).toBe(200);
+      const antes = await guardada(servico);
+
+      const casos: Array<[object[], string]> = [
+        // A que parou a gravação da manhã sumiu.
+        [[manha[0]], '14h20'],
+        // Uma nova, antes de o trecho de B abrir (15h20).
+        [[...manha, { horario: '15:00:00', comando: 'iniciar' }], '15h00'],
+      ];
+      for (const [gravacoes, horario] of casos) {
+        const res = await editar(servico, [A, B()], continuada.body.versao, gravacoes);
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual(recusa(409, `a gravação das ${horario} é de uma parte da grade que já terminou`));
+      }
+      expect(await guardada(servico)).toEqual(antes);
+
+      // As da manhã iguais, e novas no trecho de B: vale.
+      const novas = [
+        { horario: '15:58:00', comando: 'iniciar' },
+        { horario: '16:40:00', comando: 'parar' },
+      ];
+      const ok = await editar(servico, [A, B()], continuada.body.versao, [...manha, ...novas]);
+      expect(ok.status).toBe(200);
+      expect(ok.body.gravacoes).toEqual([...manha, ...novas]);
+    });
+
+    it('tirar o primeiro item novo faz o seguinte ser o primeiro', async () => {
+      const { servico, grade } = await continuada([B(), C()]);
+      servico.teste.relogio.agora = t('15:30');
+      const res = await editar(servico, [A, C()], grade.versao);
+      expect(res.status).toBe(200);
+      expect(res.body.itens.map((item: { id: string }) => item.id)).toEqual(['a', 'c']);
+      expect(res.body.trechos).toEqual([{ primeiroItemId: 'c', abertoEm: t('15:20') }]);
+      expect(doBanco(await guardada(servico))).toEqual(res.body);
+
+      await servico.ciclo(t('15:50'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      await servico.ciclo(t('16:50'));
+      expect(idsNoMotor(servico)).toEqual(['c']);
+      await servico.ciclo(t('17:00'));
+      expect(noAr(servico.rt.vmix.chamadas)).toEqual([
+        '14:00:00 noAr carregado:a:item corte pos:0',
+        '14:30:00 noAr fixo:redeMinas corte pos:0',
+        '17:00:00 noAr carregado:c:item corte pos:0',
+      ]);
+    });
+
+    it('tirar o primeiro item novo com o motor no preparo: ele passa a esperar o seguinte', async () => {
+      const { servico, grade } = await continuada([B(), C()]);
+      await servico.ciclo(t('15:50'));
+      expect(idsNoMotor(servico)).toEqual(['b', 'c']);
+      servico.teste.relogio.agora = t('15:52');
+      const res = await editar(servico, [A, C()], grade.versao);
+      expect(res.status).toBe(200);
+      expect(res.body.trechos).toEqual([{ primeiroItemId: 'c', abertoEm: t('15:20') }]);
+      expect(idsNoMotor(servico)).toEqual(['c']);
+
+      for (const hora of ['16:00', '17:00', '17:30']) await servico.ciclo(t(hora));
+      expect(noAr(servico.rt.vmix.chamadas).slice(2)).toEqual([
+        '17:00:00 noAr carregado:c:item corte pos:0',
+        '17:30:00 noAr fixo:redeMinas corte pos:0',
+      ]);
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      expect(servico.playout.encerrou(SABADO)).toBe(true);
+    });
+
+    it('tirar o primeiro item novo quando o seguinte não tem horário fixo: 400', async () => {
+      const { servico, grade } = await continuada([B(), C(null)]);
+      const antes = await guardada(servico);
+      const res = await editar(servico, [A, C(null)], grade.versao);
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual(
+        recusa(400, 'item "c": o primeiro item da grade precisa ter horário fixo (não pode ser "emSeguida")'),
+      );
+      expect(await guardada(servico)).toEqual(antes);
+    });
+
+    it('tirar todos os itens novos antes do preparo desfaz a continuação', async () => {
+      const { servico, grade } = await continuada();
+      servico.teste.relogio.agora = t('15:30');
+      expect(await fase(servico)).toBe('antes');
+
+      const res = await editar(servico, [A], grade.versao);
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        data: SABADO,
+        armada: true,
+        itens: [{ id: 'a', congelado: { tipo: 'gravado' } }],
+        gravacoes: [],
+        trechos: [],
+      });
+      expect(res.body.versao).toBeGreaterThan(grade.versao);
+      expect(doBanco(await guardada(servico))).toEqual(res.body);
+      expect(servico.playout.encerrou(SABADO)).toBe(true);
+      expect(await fase(servico)).toBe('encerrada');
+      expect((await textosDosEventos(servico)).filter((e) => e.startsWith('continuar'))).toEqual([
+        'continuar: 15h20 — grade de 12/12 continuada: 1 item a partir das 16h00',
+        'continuar: 15h30 — continuação da grade de 12/12 desfeita',
+      ]);
+
+      // Nenhum motor nasce no preparo do item tirado.
+      for (const hora of ['15:50', '16:00']) await servico.ciclo(t(hora));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      expect(noAr(servico.rt.vmix.chamadas)).toEqual([
+        '14:00:00 noAr carregado:a:item corte pos:0',
+        '14:30:00 noAr fixo:redeMinas corte pos:0',
+      ]);
+
+      // Desfeita, a grade pode ser continuada de novo.
+      servico.teste.relogio.agora = t('16:05');
+      const outra = await continuar(servico, { itens: [C()], gravacoes: [], versao: res.body.versao });
+      expect(outra.status).toBe(200);
+      expect(outra.body.trechos).toEqual([{ primeiroItemId: 'c', abertoEm: t('16:05') }]);
+      await servico.ciclo(t('16:50'));
+      expect(idsNoMotor(servico)).toEqual(['c']);
+    });
+
+    it('tirar todos no preparo é 409', async () => {
+      const { servico, grade } = await continuada();
+      await servico.ciclo(t('15:50'));
+      expect(idsNoMotor(servico)).toEqual(['b']);
+      servico.teste.relogio.agora = t('15:52');
+      const antes = await guardada(servico);
+
+      const res = await editar(servico, [A], grade.versao);
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual(
+        recusa(409, 'a continuação já está no preparo; para ela não ir ao ar, use Assumir manual'),
+      );
+      expect(await guardada(servico)).toEqual(antes);
+      expect(idsNoMotor(servico)).toEqual(['b']);
+      expect((await tiposDosEventos(servico)).filter((tipo) => tipo === 'continuar')).toHaveLength(1);
+    });
+
+    it('tirar todos depois que o item novo começou, ou terminou: 409, e ele fica na grade', async () => {
+      const { servico, grade } = await continuada();
+      for (const hora of ['15:50', '16:00']) await servico.ciclo(t(hora));
+      servico.teste.relogio.agora = t('16:05');
+      const noAr = await editar(servico, [A], grade.versao);
+      expect(noAr.status).toBe(409);
+      expect(noAr.body).toEqual(recusa(409, '"B" já começou e não pode mudar'));
+
+      await servico.ciclo(t('16:30'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      servico.teste.relogio.agora = t('16:40');
+      const terminou = await editar(servico, [A], grade.versao);
+      expect(terminou.status).toBe(409);
+      expect(terminou.body).toEqual(recusa(409, 'a grade de sábado 12/12 já terminou e não pode mais ser editada'));
+      expect((await guardada(servico)).itens.map((item) => item.id)).toEqual(['a', 'b']);
+    });
+
+    it('reescolher um item do trecho encerrado é 409', async () => {
+      const { servico } = await continuada();
+      const antes = await guardada(servico);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/itens/a/reescolher`).send({});
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual(recusa(409, 'o item "A" é de uma parte da grade que já terminou'));
+      expect(await guardada(servico)).toEqual(antes);
+    });
+
+    it('GET /api/grades/:data traz se a grade pode ser continuada', async () => {
+      const continuacao = async (servico: Servico) =>
+        (await servico.teste.http.get(`/api/grades/${SABADO}`).expect(200)).body.continuacao;
+
+      const cedo = await subir(noSabado('13:00:00'));
+      await armada(cedo, [A]);
+      expect(await continuacao(cedo)).toEqual({
+        pode: false,
+        motivo: 'a grade de sábado 12/12 ainda não terminou; edite os itens que não começaram',
+      });
+      const { servico: noManual } = await noManualFechando();
+      expect(await continuacao(noManual)).toEqual({ pode: true, fechaOManual: true, minimo: t('14:40') });
+      const { servico: terminou } = await terminada();
+      expect(await continuacao(terminou)).toEqual({ pode: true, fechaOManual: false, minimo: t('15:20') });
+    });
+
+    it('a prévia da grade continuada é só a do trecho atual', async () => {
+      const { servico } = await continuada();
+      const res = await servico.teste.http.get(`/api/grades/${SABADO}`);
+      expect(res.status).toBe(200);
+      expect(res.body.grade.itens.map((item: { id: string }) => item.id)).toEqual(['a', 'b']);
+      expect(res.body.previa.map((previa: { itemId: string }) => previa.itemId)).toEqual(['b']);
+    });
+
+    it('o plano da grade continuada não tem contingência entre o fim de A e as 16h00', async () => {
+      const { servico } = await continuada();
+      const res = await servico.teste.http.get(`/api/grades/${SABADO}/plano`);
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        data: SABADO,
+        itens: [
+          { itemId: 'a', inicio: t('14:00'), fim: t('14:30') },
+          { itemId: 'b', inicio: t('16:00'), fim: t('16:30') },
+        ],
+        contingencias: [],
+        conflitos: [],
+        problemas: [],
+      });
+    });
+  });
 });

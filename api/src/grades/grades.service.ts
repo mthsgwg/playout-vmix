@@ -11,6 +11,7 @@ import { GradeEntidade } from './grade.entity';
 import { ModelosService } from './modelos.service';
 import {
   Congelado,
+  EstadoDaContinuacao,
   gerarGrade,
   GradeSalva,
   GravacaoModelo,
@@ -19,6 +20,7 @@ import {
   Previa,
   PreviaDoArquivo,
 } from './tipos';
+import { trechoAtual } from './trechos';
 import { gradeMudou, proximaVersao } from './versao';
 
 /** Uma linha da lista de grades. */
@@ -31,11 +33,15 @@ export interface ResumoDaGrade {
   primeiro: Horario | null;
 }
 
-/** A grade como a tela a abre: a grade, o arquivo de cada item e o que mudou só nesta data. */
+/**
+ * A grade como a tela a abre: a grade, o arquivo de cada item do trecho atual (os de trechos encerrados já foram ao
+ * ar), o que mudou só nesta data e se ela pode ser continuada agora (`ArmadaService.estadoDaContinuacao`).
+ */
 export interface GradeDaTela {
   grade: GradeSalva;
   previa: Previa[];
   excecoes: Excecoes;
+  continuacao: EstadoDaContinuacao;
 }
 
 /** O que o PUT e o gerar trocam numa grade que não está armada. */
@@ -109,13 +115,15 @@ export class GradesService {
   }
 
   /**
-   * A grade da data com a prévia e as exceções, que vêm do modelo guardado quando ela foi gerada (o modelo de agora
-   * pode já ser outro); 404 se não há.
+   * A grade da data com a prévia (só a do trecho atual: um arquivo que já foi ao ar e saiu da pasta não é aviso) e as
+   * exceções, que vêm do modelo guardado quando ela foi gerada (o modelo de agora pode já ser outro); 404 se não há. A
+   * `continuacao` é o controller que junta.
    */
-  async daTela(data: string): Promise<GradeDaTela> {
+  async daTela(data: string): Promise<Omit<GradeDaTela, 'continuacao'>> {
     const linha = await this.linhaDaData(data);
     const grade = doBanco(linha);
-    return { grade, previa: await this.previa(grade), excecoes: excecoesDaData(grade.itens, linha.modelo) };
+    const previa = await this.previa(trechoAtual(grade));
+    return { grade, previa, excecoes: excecoesDaData(grade.itens, linha.modelo) };
   }
 
   /**

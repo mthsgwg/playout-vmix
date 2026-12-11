@@ -1,5 +1,5 @@
 import { instante } from './horarios';
-import { inicioDoTrechoAtual, itensDeTrechosEncerrados, trechoAtual } from './trechos';
+import { inicioDoTrechoAtual, itensDeTrechosEncerrados, trechoAtual, trechosDaGrade } from './trechos';
 import { GravacaoModelo, ItemDia, Trecho } from './tipos';
 
 const DATA = '2026-12-12';
@@ -119,5 +119,47 @@ describe('itensDeTrechosEncerrados', () => {
 
   it('sem trechos, nenhum', () => {
     expect(itensDeTrechosEncerrados(grade([]))).toEqual([]);
+  });
+});
+
+describe('trechosDaGrade', () => {
+  // Marcadas antes do trecho de B abrir (11h00), entre ele e o de C (15h20), e depois.
+  const iniciarDeA: GravacaoModelo = { horario: '07:58:00', comando: 'iniciar' };
+  const iniciarDeB: GravacaoModelo = { horario: '11:58:00', comando: 'iniciar' };
+  const pararDeB: GravacaoModelo = { horario: '12:30:00', comando: 'parar' };
+  const iniciarDeC: GravacaoModelo = { horario: '15:58:00', comando: 'iniciar' };
+  const gravacoes = [iniciarDeA, iniciarDeB, pararDeB, iniciarDeC];
+  const doisTrechos = (): Trecho[] => [
+    { primeiroItemId: 'b', abertoEm: instante(DATA, '11:00:00') },
+    { primeiroItemId: 'c', abertoEm: ABERTO_EM },
+  ];
+
+  it('sem trechos, um só: a grade inteira', () => {
+    expect(trechosDaGrade(grade([], gravacoes))).toEqual([grade([], gravacoes)]);
+    expect(trechosDaGrade(grade(null, gravacoes))).toEqual([grade(null, gravacoes)]);
+  });
+
+  it('cada trecho com os itens até o primeiro do seguinte, e as gravações marcadas enquanto ele era o atual', () => {
+    const g = grade(doisTrechos(), gravacoes);
+    expect(trechosDaGrade(g)).toEqual([
+      { ...g, itens: [A], gravacoes: [iniciarDeA] },
+      { ...g, itens: [B], gravacoes: [iniciarDeB, pararDeB] },
+      { ...g, itens: [C], gravacoes: [iniciarDeC] },
+    ]);
+  });
+
+  it('o último é o trecho atual', () => {
+    const casos = [
+      grade([], gravacoes),
+      grade(null, gravacoes),
+      grade([{ primeiroItemId: 'b', abertoEm: ABERTO_EM }], gravacoes),
+      grade(doisTrechos(), gravacoes),
+    ];
+    for (const g of casos) expect(trechosDaGrade(g).at(-1)).toEqual(trechoAtual(g));
+  });
+
+  it('um trecho que começa num item que não está na grade lança', () => {
+    const g = grade([{ primeiroItemId: 'sumiu', abertoEm: instante(DATA, '11:00:00') }, doisTrechos()[1]]);
+    expect(() => trechosDaGrade(g)).toThrow(/sumiu/);
   });
 });

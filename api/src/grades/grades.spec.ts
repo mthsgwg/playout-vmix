@@ -279,7 +279,8 @@ describe('grades (a grade de cada data)', () => {
 
       const res = await teste.http.get(`/api/grades/${SABADO}`);
       expect(res.status).toBe(200);
-      expect(Object.keys(res.body).sort()).toEqual(['excecoes', 'grade', 'previa']);
+      expect(Object.keys(res.body).sort()).toEqual(['continuacao', 'excecoes', 'grade', 'previa']);
+      expect(res.body.continuacao).toEqual({ pode: false, motivo: 'a grade de sábado 12/12 não está armada' });
       expect(Object.keys(res.body.grade).sort()).toEqual([
         'armada',
         'armadaEm',

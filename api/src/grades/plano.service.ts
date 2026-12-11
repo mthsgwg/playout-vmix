@@ -11,8 +11,9 @@ import { GradesService } from './grades.service';
 import { dataDe, nomeDoDiaDaSemana, proximaDataDoDia } from './horarios';
 import { ModelosService } from './modelos.service';
 import { Escolhido, gradeDoMotorPrevista, paraGradeDoMotor } from './para-o-motor';
-import { ArquivoPrevisto, arquivoPrevisto, ArquivosDoItem, montarPlano, PlanoPrevisto } from './plano';
+import { ArquivoPrevisto, arquivoPrevisto, ArquivosDoItem, juntarPlanos, montarPlano, PlanoPrevisto } from './plano';
 import { gerarGrade, GradeSalva, GravacaoModelo, ItemModelo } from './tipos';
+import { trechosDaGrade } from './trechos';
 
 /** O que se achou de uma origem: o vídeo (com a duração, se o ffprobe leu) e, se algo falhou, o motivo. */
 interface Achado {
@@ -54,7 +55,10 @@ export class PlanoService {
     return this.doDisco(data, grade.itens, grade.gravacoes);
   }
 
-  /** A grade armada: o que o armar congelou, que é o que vai ao ar. Sem problemas: já foi conferido ao armar. */
+  /**
+   * A grade armada: o que o armar congelou, que é o que vai ao ar. Sem problemas: já foi conferido ao armar. Um plano
+   * por trecho (`trechosDaGrade`), como o motor de cada um o vê, juntos na ordem da grade (`juntarPlanos`).
+   */
   private doCongelado(grade: GradeSalva): PlanoPrevisto {
     const arquivos = new Map<string, ArquivosDoItem>();
     for (const item of grade.itens) {
@@ -67,7 +71,10 @@ export class PlanoService {
         arquivos.set(item.id, { arquivo: null, reserva: arquivoPrevisto(reserva, reserva.duracaoMs, grade.data) });
       }
     }
-    return montarPlano(paraGradeDoMotor(grade), this.config.tempos, { arquivos, problemas: [] });
+    const planos = trechosDaGrade(grade).map((trecho) =>
+      montarPlano(paraGradeDoMotor(trecho), this.config.tempos, { arquivos, problemas: [] }),
+    );
+    return juntarPlanos(grade.data, planos);
   }
 
   /**

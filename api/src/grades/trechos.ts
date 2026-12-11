@@ -13,17 +13,21 @@ export interface ComTrechos {
 const ultimoTrecho = (grade: ComTrechos): Trecho | undefined => grade.trechos?.at(-1);
 
 /**
- * O índice, em `itens`, do primeiro item do trecho atual; 0 sem trechos. Lança se o item não está na grade: um trecho
- * só nasce de um item da grade, então isso é dado corrompido.
+ * O índice, em `itens`, do primeiro item do trecho. Lança se o item não está na grade: um trecho só nasce de um item da
+ * grade, então isso é dado corrompido.
  */
-export function inicioDoTrechoAtual(grade: ComTrechos): number {
-  const trecho = ultimoTrecho(grade);
-  if (trecho === undefined) return 0;
+function inicioDo(grade: ComTrechos, trecho: Trecho): number {
   const indice = grade.itens.findIndex((item) => item.id === trecho.primeiroItemId);
   if (indice === -1) {
     throw new Error(`o trecho da grade de ${grade.data} começa no item "${trecho.primeiroItemId}", que não está nela`);
   }
   return indice;
+}
+
+/** O índice, em `itens`, do primeiro item do trecho atual; 0 sem trechos. Lança como `inicioDo`. */
+export function inicioDoTrechoAtual(grade: ComTrechos): number {
+  const trecho = ultimoTrecho(grade);
+  return trecho === undefined ? 0 : inicioDo(grade, trecho);
 }
 
 /**
@@ -36,6 +40,27 @@ export function trechoAtual<T extends ComTrechos>(grade: T): T {
   if (trecho === undefined) return { ...grade, itens };
   const gravacoes = grade.gravacoes.filter((g) => instante(grade.data, g.horario) >= trecho.abertoEm);
   return { ...grade, itens, gravacoes };
+}
+
+/**
+ * A grade partida nos trechos, do primeiro (o que foi armado) ao atual. Cada um tem os itens dele, do primeiro até o
+ * primeiro do trecho seguinte, e as gravações marcadas enquanto ele era o atual: de quando ele abriu até o seguinte
+ * abrir (o primeiro fica com as de antes, o atual com as de depois). O último é o `trechoAtual`. A grade sem trechos é
+ * um trecho só. O resto da grade fica como está. Lança como `inicioDo`.
+ */
+export function trechosDaGrade<T extends ComTrechos>(grade: T): T[] {
+  const trechos = grade.trechos ?? [];
+  const inicios = [0, ...trechos.map((trecho) => inicioDo(grade, trecho))];
+  const aberturas = [-Infinity, ...trechos.map((trecho) => trecho.abertoEm)];
+  return inicios.map((inicio, k) => {
+    const abertoEm = aberturas[k];
+    const seguinteEm = aberturas[k + 1] ?? Infinity;
+    const gravacoes = grade.gravacoes.filter((g) => {
+      const horario = instante(grade.data, g.horario);
+      return horario >= abertoEm && horario < seguinteEm;
+    });
+    return { ...grade, itens: grade.itens.slice(inicio, inicios[k + 1]), gravacoes };
+  });
 }
 
 /** Os itens dos trechos que já foram encerrados por uma continuação: os que vêm antes do trecho atual. */

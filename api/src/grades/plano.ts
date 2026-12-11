@@ -103,3 +103,16 @@ export function montarPlano(
     problemas: extras.problemas,
   };
 }
+
+/**
+ * Os planos dos trechos de uma grade (`trechosDaGrade`), um depois do outro: os itens, as contingências, os conflitos e
+ * os problemas de cada um, na ordem. O buraco entre dois trechos não é contingência: o motor de cada trecho tem a Rede
+ * Minas antes do primeiro item dele.
+ */
+export const juntarPlanos = (data: string, planos: readonly PlanoPrevisto[]): PlanoPrevisto => ({
+  data,
+  itens: planos.flatMap((plano) => plano.itens),
+  contingencias: planos.flatMap((plano) => plano.contingencias),
+  conflitos: planos.flatMap((plano) => plano.conflitos),
+  problemas: planos.flatMap((plano) => plano.problemas),
+});

@@ -24,14 +24,21 @@ import { CONFIG, DEPENDENCIAS, DependenciasServico } from '../servico/dependenci
 import { falhar, motivoDe } from '../servico/erros';
 import { TipoEvento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
-import { conferirNovos, estadoDoTrecho, SO_A_DE_HOJE, TrechoNoRuntime } from './continuacao';
+import {
+  conferirNovos,
+  conferirTrechosEncerrados,
+  daParteQueTerminou,
+  estadoDoTrecho,
+  SO_A_DE_HOJE,
+  TrechoNoRuntime,
+} from './continuacao';
 import { GradeEntidade } from './grade.entity';
 import { doBanco, semGrade } from './grades.service';
 import { dataDe, instante, textoDaData } from './horarios';
 import { paraGradeDoMotor } from './para-o-motor';
 import { congelar, ContextoDeResolucao, reescolherPastas, vemDePasta } from './resolucao';
 import { textoDoConflito, textoDoProblemaDeEdicao } from './textos';
-import { trechoAtual } from './trechos';
+import { itensDeTrechosEncerrados, trechoAtual } from './trechos';
 import { Congelado, EstadoDaContinuacao, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
 import { gradeMudou, proximaVersao } from './versao';
 
@@ -133,7 +140,9 @@ export class ArmadaService {
    * (a live: o mesmo input e a mesma reserva) do guardado fica com o congelado dele, mesmo com outro nome, início ou
    * limite, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora. Com `versao` (a que a tela leu),
    * outra versão na vez desta edição é 409, antes de congelar e de mexer no runtime. Desarmada antes da vez desta
-   * edição: 409.
+   * edição: 409. Na grade continuada, só o trecho atual muda: o que é dos trechos encerrados vem igual (409,
+   * `conferirTrechosEncerrados`), o trecho atual passa a começar no primeiro item depois deles, e a lista sem nenhum
+   * item do trecho atual desfaz a continuação (`desfazerContinuacao`).
    */
   editar(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[], versao?: number): Promise<GradeSalva> {
     return this.umaPorVez(data, () => this.editarJa(data, itens, gravacoes, versao));
@@ -141,7 +150,7 @@ export class ArmadaService {
 
   /**
    * Escolhe de novo o episódio das origens `pasta` do item (a do gravado, a reserva da live) e segue o caminho da
-   * edição. Não armada 409; item que não existe 404; item sem pasta 400.
+   * edição. Não armada 409; item que não existe 404; item de um trecho encerrado 409; item sem pasta 400.
    */
   reescolher(data: string, itemId: string): Promise<GradeSalva> {
     return this.umaPorVez(data, () => this.reescolherJa(data, itemId));
@@ -241,15 +250,25 @@ export class ArmadaService {
     // desarmou também a mudou.
     if (versao !== undefined && atual.versao !== versao) falhar(409, gradeMudou(data));
     if (!atual.armada) falhar(409, naoArmada(data));
+    // Os itens dos trechos encerrados ficam como estão guardados; os do trecho atual vêm depois deles.
+    const encerrados = conferirTrechosEncerrados(atual, itens, gravacoes);
+    const doTrecho = itens.slice(encerrados.length);
+    if (atual.trechos.length > 0 && doTrecho.length === 0) {
+      return this.desfazerContinuacao(atual, encerrados, gravacoes);
+    }
     const guardados = new Map(atual.itens.map((item) => [item.id, item]));
-    const servem = new Map(itens.map((item) => [item, congeladoQueServe(item, guardados)]));
-    const lerOVmix = itens.some((item) => item.tipo === 'live' && servem.get(item) === null);
+    const servem = new Map(doTrecho.map((item) => [item, congeladoQueServe(item, guardados)]));
+    const lerOVmix = doTrecho.some((item) => item.tipo === 'live' && servem.get(item) === null);
     const estado = lerOVmix ? await this.lerVmix() : null;
     const novos = await this.congelarItens(
-      itens,
+      doTrecho,
       async (item) => servem.get(item) ?? congelar(item, this.contexto(estado)),
     );
-    return this.aplicarEdicao(atual, { ...atual, itens: novos, gravacoes });
+    // Tirado o primeiro item novo, o trecho atual começa no seguinte (e o `validarGrade` dele quer que seja fixo).
+    const trechos = atual.trechos.map((trecho, i, todos) =>
+      i < todos.length - 1 ? trecho : { ...trecho, primeiroItemId: novos[0].id },
+    );
+    return this.aplicarEdicao(atual, { ...atual, itens: [...encerrados, ...novos], gravacoes, trechos });
   }
 
   private async reescolherJa(data: string, itemId: string): Promise<GradeSalva> {
@@ -257,6 +276,7 @@ export class ArmadaService {
     if (!atual.armada) falhar(409, naoArmada(data));
     const alvo = atual.itens.find((item) => item.id === itemId);
     if (alvo === undefined) falhar(404, `a grade de ${textoDaData(data)} não tem o item "${itemId}"`);
+    if (itensDeTrechosEncerrados(atual).includes(alvo)) falhar(409, daParteQueTerminou(alvo.nome));
     if (!vemDePasta(alvo)) falhar(400, 'o item não vem de uma pasta');
 
     const [novo] = await this.congelarItens([alvo], (item) => reescolherPastas(item, this.contexto(null)));
@@ -264,21 +284,22 @@ export class ArmadaService {
   }
 
   /**
-   * O caminho comum da edição da grade armada, com tudo congelado: a grade que já terminou (409); `validarGrade` (400);
-   * `conferirEdicao` com os fatos mais novos da data (409); a troca no runtime (`aplicar`: no motor em andamento, ou na
-   * memória; `EdicaoRecusada` 409, outro erro 500, e nada é salvo); e então grava (com a versão seguinte à de `atual`),
-   * recarrega o runtime do banco e registra o evento `edicao`.
+   * O caminho comum da edição da grade armada, com tudo congelado, no trecho atual das duas (`trechoAtual`: é o que o
+   * runtime tem): o trecho que já terminou (409); `validarGrade` (400); `conferirEdicao` com os fatos mais novos da
+   * data (409); a troca no runtime (`aplicar`: no motor em andamento, ou na memória; `EdicaoRecusada` 409, outro erro
+   * 500, e nada é salvo); e então grava a grade inteira (com a versão seguinte à de `atual`), recarrega o runtime do
+   * banco e registra o evento `edicao`.
    */
   private async aplicarEdicao(atual: GradeSalva, nova: GradeSalva): Promise<GradeSalva> {
     const { data } = nova;
     // As duas pelo mesmo `paraGradeDoMotor`: o motor compara itens com `isDeepStrictEqual`.
-    const gradeAntiga = paraGradeDoMotor(atual);
+    const gradeAntiga = paraGradeDoMotor(trechoAtual(atual));
 
     // Das conferências à troca, sem `await`: todas veem o mesmo relógio, os mesmos fatos e o mesmo motor.
     const agora = this.agora();
     const fatos = this.playout.fatosDe(data);
     this.recusarSeTerminou(gradeAntiga, fatos, agora);
-    const gradeNova = this.gradeValida(nova);
+    const gradeNova = this.gradeValida(trechoAtual(nova));
     const recusar = (problemas: ProblemaEdicao[]): never =>
       falhar(409, problemas.map((p) => textoDoProblemaDeEdicao(p, gradeAntiga, gradeNova)));
     const problemas = conferirEdicao(gradeAntiga, gradeNova, fatos, this.config.tempos, agora);
@@ -294,11 +315,53 @@ export class ArmadaService {
     await this.gravarDepoisDeAplicar(data, () =>
       this.repositorio.update(
         { data, armada: true },
-        { itens: nova.itens, gravacoes: nova.gravacoes, atualizadoEm: versao },
+        { itens: nova.itens, gravacoes: nova.gravacoes, trechos: nova.trechos, atualizadoEm: versao },
       ),
     );
     await this.playout.recarregar(data);
     await this.registrar(data, agora, 'edicao', `grade de ${diaMes(data)} editada`);
+    return { ...nova, versao };
+  }
+
+  /**
+   * Desfaz a última continuação: a edição da grade continuada sem nenhum item do trecho atual. O trecho sai da lista e
+   * a grade volta a terminar no anterior, que o runtime já encerrou (nenhum motor nasce dele), com os `encerrados` e as
+   * `gravacoes` que vieram. Só antes de o primeiro item novo começar: o trecho que já terminou é 409, como na edição; o
+   * primeiro item que já começou também; e com o motor do trecho já nascido (no preparo), 409, porque o caminho é
+   * "Assumir manual". Não passa pelo `conferirEdicao`, que recusaria o trecho anterior (ele está no passado). O evento
+   * é um `continuar`, que para as sementes (`sementesDoBanco`) vale o mesmo que o da continuação desfeita. Sem
+   * `recarregar`: o `aplicar` já pôs na memória a grade gravada, com as sementes que ela tinha, que são as do banco.
+   */
+  private async desfazerContinuacao(
+    atual: GradeSalva,
+    encerrados: ItemDia[],
+    gravacoes: GravacaoModelo[],
+  ): Promise<GradeSalva> {
+    const { data } = atual;
+    const trecho = paraGradeDoMotor(trechoAtual(atual));
+    // Das conferências à troca, sem `await`: todas veem o mesmo relógio e o mesmo motor.
+    const agora = this.agora();
+    this.recusarSeTerminou(trecho, this.playout.fatosDe(data), agora);
+    const [primeiro] = trecho.itens;
+    // O primeiro item do trecho é sempre fixo (`validarGrade`): ele começa no horário dele.
+    if (primeiro.inicio.tipo === 'fixo' && primeiro.inicio.horario <= agora) {
+      const comecou: ProblemaEdicao = { tipo: 'mudaOQueJaComecou', itemId: primeiro.id };
+      falhar(409, textoDoProblemaDeEdicao(comecou, trecho, trecho));
+    }
+    if (this.playout.dataEmAndamento === data) {
+      falhar(409, 'a continuação já está no preparo; para ela não ir ao ar, use Assumir manual');
+    }
+    const nova: GradeSalva = { ...atual, itens: encerrados, gravacoes, trechos: atual.trechos.slice(0, -1) };
+    this.playout.aplicar(data, paraGradeDoMotor(trechoAtual(nova)), agora);
+
+    const versao = proximaVersao(atual.versao, agora);
+    await this.gravarDepoisDeAplicar(data, () =>
+      this.repositorio.update(
+        { data, armada: true },
+        { itens: nova.itens, gravacoes, trechos: nova.trechos, atualizadoEm: versao },
+      ),
+    );
+    await this.registrar(data, agora, 'continuar', `continuação da grade de ${diaMes(data)} desfeita`);
     return { ...nova, versao };
   }
 

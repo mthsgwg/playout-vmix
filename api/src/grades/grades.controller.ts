@@ -29,10 +29,15 @@ export class GradesController {
     return this.grades.listar(inicio, fim);
   }
 
-  /** A grade, a prévia de cada item (na armada, com o episódio mais novo de cada pasta) e as exceções da data. */
+  /**
+   * A grade, a prévia de cada item do trecho atual (na armada, com o episódio mais novo de cada pasta), as exceções da
+   * data e se ela pode ser continuada agora.
+   */
   @Get(':data')
-  daData(@Param('data') texto: string): Promise<GradeDaTela> {
-    return this.grades.daTela(lerDataDaRota(texto));
+  async daData(@Param('data') texto: string): Promise<GradeDaTela> {
+    const data = lerDataDaRota(texto);
+    const tela = await this.grades.daTela(data);
+    return { ...tela, continuacao: await this.armada.estadoDaContinuacao(data) };
   }
 
   /** O horário previsto de cada item, as contingências, os conflitos e os problemas da grade; sem grade, 404. */

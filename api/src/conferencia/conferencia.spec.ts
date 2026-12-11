@@ -517,6 +517,29 @@ describe('conferência da grade', () => {
       expect((await conferir(servico)).observacoes).toEqual([]);
     });
 
+    it('arquivo do trecho encerrado que sumiu da pasta não é problema', async () => {
+      const servico = await subir();
+      const ep1 = episodio('D:\\Jornal\\ep-1.mp4', 30);
+      await servico.armar([
+        gravadoArmado('jornal', 'Jornal', '09:00:00', ep1, pasta('D:\\Jornal')),
+        gravadoArmado('tarde', 'Tarde', '16:00:00', episodio('D:\\tarde.mp4', 30)),
+      ]);
+      // O Jornal foi ao ar de manhã, e a grade foi continuada às 15h20 com a Tarde.
+      await servico.grades.update(
+        { data: SABADO },
+        { trechos: [{ primeiroItemId: 'tarde', abertoEm: Date.parse('2026-12-12T15:20:00-03:00') }] },
+      );
+      // O episódio dele saiu da pasta, e outro chegou.
+      infos.delete(ep1.caminho);
+      pastas.set('D:\\Jornal', [info('D:\\Jornal\\ep-2.mp4', Date.parse('2026-12-12T10:00:00-03:00'))]);
+
+      const resultado = await conferir(servico);
+
+      expect(resultado.problemas).toEqual([]);
+      expect(resultado.observacoes).toEqual([]);
+      expect(midia.duracaoMs.mock.calls.map(([caminho]) => caminho)).toEqual(['D:\\tarde.mp4']);
+    });
+
     it('pasta que não dá mais para olhar não é problema: a grade usa o congelado', async () => {
       const servico = await subir();
       await servico.armar([

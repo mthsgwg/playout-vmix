@@ -6,6 +6,7 @@ import { escreverNoLog } from '../adaptadores/registrador';
 import { GradeEntidade } from '../grades/grade.entity';
 import { doBanco, GradesService } from '../grades/grades.service';
 import { GradeSalva } from '../grades/tipos';
+import { trechoAtual } from '../grades/trechos';
 import { Episodio } from '../midia/episodio';
 import { ConfigPlayout } from '../runtime/config';
 import { CONFIG, DEPENDENCIAS, DependenciasServico } from '../servico/dependencias';
@@ -130,12 +131,16 @@ export class ConferenciaService {
     }
   }
 
-  /** Os sete passos, na ordem, cada um com o seu resultado. Sem grade, só o primeiro. */
+  /**
+   * Os sete passos, na ordem, cada um com o seu resultado. Sem grade, só o primeiro. Da grade continuada, só o trecho
+   * atual (`trechoAtual`): os itens de trechos encerrados já foram ao ar, e o arquivo de um deles que saiu da pasta não
+   * é problema nem aviso.
+   */
   private async passos(data: string): Promise<Achados> {
     let grade: GradeSalva | null;
     try {
       const linha = await this.grades.findOneBy({ data });
-      grade = linha === null ? null : doBanco(linha);
+      grade = linha === null ? null : trechoAtual(doBanco(linha));
     } catch (erro) {
       return { problemas: [`conferência de grade falhou: ${motivoDe(erro)}`], observacoes: [] };
     }
