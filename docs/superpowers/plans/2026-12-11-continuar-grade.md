@@ -165,7 +165,7 @@ Regras do `continuar`, nesta ordem (as recusas com o texto exato):
 2. Trecho atual não terminou (há janela com `fim > agora` na linha do tempo do trecho com os fatos, e
    `!playout.encerrou(data)`): 409 `` `a grade de ${textoDaData(data)} ainda não terminou; edite os itens que não começaram` ``.
 3. Trecho terminou pelo relógio, mas `playout.dataEmAndamento === data` (motor ainda fechando): se o motor está em
-   manual, `playout.encerrarNoManual(data)` e segue; senão 409
+   manual, segue (o `encerrarNoManual` é no passo 7, não aqui); senão 409
    `` `a grade de ${textoDaData(data)} ainda está fechando (a Rede Minas no ar, os GCs fora e a gravação parada); tente de novo até ${hora(fim + PRAZO_PARA_FECHAR_A_GRADE_MS)}, ou assuma o manual para fechar agora` ``.
 4. `itens` vazio: 400 `mande pelo menos um item novo para continuar a grade`. Id repetido com um item da grade: 400
    `` `o item "${nome}" tem um id que a grade já usa` ``. Primeiro item sem horário fixo: 400
@@ -175,9 +175,16 @@ Regras do `continuar`, nesta ordem (as recusas com o texto exato):
 5. Congela os itens novos (`congelarItens` + `congelar`, com `lerVmix` se há live) — 422 como no armar.
 6. Monta a nova `GradeSalva` (itens e gravações acrescentados no fim; `trechos` com
    `{ primeiroItemId: itens[0].id, abertoEm: agora }`) e valida o trecho: `gradeValida(trechoAtual(nova))` (400).
-7. `playout.abrirTrecho(data, paraGradeDoMotor(trechoAtual(nova)))`; grava condicionado a `{ data, armada: true,
-   atualizadoEm: versao }` com `gravarDepoisDeAplicar`; `recarregar`; evento `continuar`:
-   `` `grade de ${diaMes(data)} continuada: ${quantosItens(n)} a partir das ${hora(inicio)}` ``.
+7. Depois do `congelar` (que espera o disco e o vMix), refaz as conferências dos passos 1 a 4 com o `agora` novo e,
+   no mesmo bloco síncrono (sem `await` entre a conferência e a troca): se o motor antigo ainda está fechando em
+   manual, `playout.encerrarNoManual(data)`; então `playout.abrirTrecho(data, paraGradeDoMotor(trechoAtual(nova)))`.
+   Uma continuação recusada nunca fecha o motor antigo.
+8. Grava condicionado a `{ data, armada: true, atualizadoEm: versao }` com `gravarDepoisDeAplicar`. **Sem
+   `recarregar` depois** (o `abrirTrecho` já pôs na memória a grade gravada, no automático e sem o resumo; o
+   `recarregar` leria do banco o manual e o resumo de antes, porque o evento ainda não existe). Então o evento
+   `continuar`: `` `grade de ${diaMes(data)} continuada: ${quantosItens(n)} a partir das ${hora(inicio)}` ``. Se o
+   evento não grava, 500 `a grade foi continuada, mas isso não foi gravado: se o serviço reiniciar antes do primeiro
+   item novo, ela pode voltar ao manual` (o padrão do manual e do retomar).
 
 - [ ] **Passo 1: testes que falham** (`continuar.spec.ts`), com uma grade armada de hoje `[A 14h00, 30 min]` que já foi
   ao ar e encerrou:
