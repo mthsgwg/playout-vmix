@@ -8,7 +8,7 @@ import { ModeloEntidade } from '../grades/modelo.entity';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
 import { ItemDia } from '../grades/tipos';
 import { Episodio } from '../midia/episodio';
-import { AcaoGc, Instante } from '../motor';
+import { AcaoGc, Fato, Instante, planoNominal } from '../motor';
 import { esvaziar } from '../motor/testes/portas-falsas';
 import { h } from '../motor/testes/tempo';
 import { ConfigPlayout, lerConfig } from '../runtime/config';
@@ -16,7 +16,7 @@ import { DependenciasRuntime } from '../runtime/runtime';
 import { EstadoDoVigia } from '../runtime/vigia-do-vmix';
 import { criarApp } from '../servico/app';
 import { DependenciasServico } from '../servico/dependencias';
-import { Evento } from '../servico/evento.entity';
+import { Evento, TipoEvento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
 import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
 import { criarRuntimeDeTeste, RuntimeDeTeste } from '../servico/testes/runtime-de-teste';
@@ -496,6 +496,134 @@ describe('no ar (o runtime dentro do serviço)', () => {
     const terceiro = await subir(iso(SABADO, '10:10:00'));
     await terceiro.ciclo(t('10:10'));
     expect(terceiro.playout.runtime.motor?.manual).toBe(true);
+  });
+
+  describe('trechos: a grade continuada depois que terminou', () => {
+    const show = () => gravadoArmado('show', 'Show', 30, '16:00:00');
+    /** A grade do sábado com a Missa da manhã e o Show das 16h00, aberto por uma continuação às 15h20. */
+    async function continuada(servico: Servico): Promise<void> {
+      await servico.grades.save({
+        data: SABADO,
+        armada: true,
+        armadaEm: 1,
+        itens: [missa(), show()],
+        gravacoes: [],
+        trechos: [{ primeiroItemId: 'show', abertoEm: t('15:20') }],
+        atualizadoEm: 1,
+      });
+      await servico.playout.recarregar(SABADO);
+    }
+    const sementesNaMemoria = (servico: Servico) => servico.playout['gradesNoAr'].sementes(SABADO);
+
+    it('sementes do banco depois de continuar: automático, e o resumo de antes da continuação não conta', async () => {
+      const servico = await subir(iso(SABADO, '15:30:00'));
+      const resumo = `resumo:${SABADO}`;
+      const evento = (tipo: TipoEvento, em: Instante, chave: string | null = null) => ({
+        data: SABADO,
+        em,
+        tipo,
+        chave,
+        texto: tipo,
+      });
+      await servico.eventos.insert([
+        evento('manual', t('10:05')),
+        evento('aviso', t('10:00'), `gravacao:${t('10:00')}`),
+        evento('aviso', t('11:00'), resumo),
+        evento('continuar', t('15:20')),
+      ]);
+      await continuada(servico);
+      expect(sementesNaMemoria(servico)).toEqual({
+        fatos: [],
+        avisosEmitidos: [`gravacao:${t('10:00')}`],
+        manual: false,
+      });
+
+      // O resumo do trecho novo, gravado depois da continuação, conta; e um manual depois dela também.
+      await servico.eventos.insert([evento('aviso', t('16:30'), resumo), evento('manual', t('16:31'))]);
+      await servico.playout.recarregar(SABADO);
+      expect(sementesNaMemoria(servico)).toEqual({
+        fatos: [],
+        avisosEmitidos: [`gravacao:${t('10:00')}`, resumo],
+        manual: true,
+      });
+    });
+
+    it('abrirTrecho começa no automático e sem o resumo emitido', async () => {
+      const servico = await subir(iso(SABADO, '09:55:00'));
+      await armar(servico, SABADO, [gravadoArmado('abertura', 'Abertura', 30, '10:00:00')]);
+      await servico.ciclo(t('09:55'));
+      await servico.ciclo(t('10:00'));
+      servico.teste.relogio.agora = t('10:05');
+      await servico.teste.http.post('/api/no-ar/assumir-manual').send({}).expect(200);
+      // O fim da grade em manual: o resumo sai, e o motor segue vivo (no manual ele não fecha o ar).
+      await servico.ciclo(t('10:30'));
+      expect(servico.rt.avisos.avisos.map((a) => a.chave)).toEqual([`resumo:${SABADO}`]);
+      expect(servico.playout.encerrou(SABADO)).toBe(false);
+      expect(servico.playout.encerrarNoManual(SABADO)).toBe(true);
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      expect(servico.playout.encerrou(SABADO)).toBe(true);
+      expect(servico.playout.manualDesde(SABADO)).toBe(t('10:05'));
+
+      const trecho = paraGradeDoMotor({ data: SABADO, armada: true, armadaEm: 1, itens: [show()], gravacoes: [] });
+      servico.playout.abrirTrecho(SABADO, trecho);
+      expect(servico.playout.encerrou(SABADO)).toBe(false);
+      expect(servico.playout.manualDesde(SABADO)).toBeNull();
+      expect(sementesNaMemoria(servico)).toEqual({ fatos: [], avisosEmitidos: [], manual: false });
+
+      // A data volta para antes, e depois para o preparo do trecho novo.
+      const fase = async () => (await servico.teste.http.get('/api/no-ar').expect(200)).body.fase;
+      servico.teste.relogio.agora = t('15:20');
+      expect(await fase()).toBe('antes');
+      servico.teste.relogio.agora = t('15:55');
+      expect(await fase()).toBe('preparo');
+
+      await servico.ciclo(t('15:55'));
+      expect(servico.playout.runtime.motor?.grade).toEqual(trecho);
+      expect(servico.playout.runtime.motor?.manual).toBe(false);
+      await servico.ciclo(t('16:00'));
+      expect(noAr(servico.rt.vmix.chamadas).at(-1)).toBe('16:00:00 noAr carregado:show:item corte pos:0');
+      // O trecho novo manda o seu resumo e encerra.
+      await servico.ciclo(t('16:30'));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      expect(servico.playout.encerrou(SABADO)).toBe(true);
+      expect(servico.rt.avisos.avisos.map((a) => a.chave)).toEqual([`resumo:${SABADO}`, `resumo:${SABADO}`]);
+      expect(servico.rt.avisos.avisos[1].texto).toBe('16h30 — fim da grade de 12/12: 1 item, 1 ok, 0 com ocorrência');
+    });
+
+    it('encerrarNoManual fora do manual não fecha nada', async () => {
+      const servico = await subir(iso(SABADO, '09:55:00'));
+      await armar(servico, SABADO, [gravadoArmado('abertura', 'Abertura', 30, '10:00:00')]);
+      expect(servico.playout.encerrarNoManual(SABADO)).toBe(false);
+      await servico.ciclo(t('09:55'));
+      expect(servico.playout.encerrarNoManual(SABADO)).toBe(false);
+      expect(servico.playout.dataEmAndamento).toBe(SABADO);
+      expect(servico.playout.encerrou(SABADO)).toBe(false);
+    });
+
+    it('os fatos do trecho encerrado vão ao motor novo e não mudam o plano dele', async () => {
+      const servico = await subir(iso(SABADO, '15:40:00'));
+      // Da manhã: o sinal da Missa (o input só dela) e a reserva dela, que falhou.
+      const daManha: Fato[] = [
+        { tipo: 'sinal', input: 'KEY-SRT', presente: true, em: t('10:00') },
+        { tipo: 'arquivoFalhou', itemId: 'missa', alvo: 'reserva', caminho: 'D:\\reserva.mp4', em: t('10:01') },
+      ];
+      await servico.fatos.insert(daManha.map((fato) => ({ data: SABADO, fato })));
+      await continuada(servico);
+
+      await servico.ciclo(t('15:50'));
+      const motor = servico.playout.runtime.motor!;
+      expect(motor.grade.itens.map((item) => item.id)).toEqual(['show']);
+      expect(motor.fatos()).toEqual(daManha);
+      const nominal = planoNominal(motor.grade, servico.playout.runtime.tempos);
+      expect(motor.linha()).toEqual(nominal);
+      expect(motor.sinais()).toEqual([]);
+      await servico.ciclo(t('16:00'));
+      expect(noAr(servico.rt.vmix.chamadas)).toEqual(['16:00:00 noAr carregado:show:item corte pos:0']);
+      expect(motor.linha()).toEqual(nominal);
+      expect(servico.rt.avisos.avisos).toEqual([]);
+      // O registro do dia lê os fatos do motor em andamento: os da manhã estão lá.
+      expect(servico.playout.fatosDe(SABADO)).toEqual(daManha);
+    });
   });
 
   it('sem grade: GET /api/no-ar com data null; assumir-manual 409', async () => {

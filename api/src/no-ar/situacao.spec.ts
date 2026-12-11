@@ -62,6 +62,7 @@ describe('situacaoNoAr sem motor', () => {
   const g = grade([gravado('A', 30, '10:00'), gravado('B', 60, '11:00')]);
   const plano: PlanoArmado = { grade: g, linha: planoNominal(g, T) };
 
+  /** `encerrou`: o trecho atual da data (o do plano) já encerrou. */
   function fontes(armado: PlanoArmado | null, encerrou = false): FontesDaSituacao {
     return {
       runtime: {
@@ -69,12 +70,12 @@ describe('situacaoNoAr sem motor', () => {
         dataEmAndamento: null,
         preparoMs: 600_000,
         tempos: T,
-        encerrou: (data) => encerrou && data === g.data,
         gravandoEm: () => null,
         estadoDoVigia: () => null,
       },
       planoArmadoDe: (data) => (armado !== null && data === armado.grade.data ? armado : null),
       manualDesde: () => null,
+      encerrou: (data) => encerrou && data === g.data,
     };
   }
 
@@ -92,6 +93,19 @@ describe('situacaoNoAr sem motor', () => {
     expect(situacaoNoAr(fontes(plano), h('08:00')).fase).toBe('antes');
     expect(situacaoNoAr(fontes(plano, true), h('08:00')).fase).toBe('encerrada');
     expect(situacaoNoAr(fontes(plano, true), h('00:00')).fase).toBe('encerrada');
+  });
+
+  it('a data com um trecho novo à frente volta para antes', () => {
+    // O trecho [A, B] encerrou, e a continuação trocou o plano para [C] às 16h00: o trecho atual não encerrou.
+    const c = grade([gravado('C', 30, '16:00')]);
+    const continuada = fontes({ grade: c, linha: planoNominal(c, T) });
+    expect(situacaoNoAr(continuada, h('15:20'))).toMatchObject({
+      fase: 'antes',
+      data: g.data,
+      inicioDaGrade: h('16:00'),
+      fimDaGrade: h('16:30'),
+    });
+    expect(situacaoNoAr(continuada, h('15:55')).fase).toBe('preparo');
   });
 
   it('os conflitos de uma grade são calculados uma vez, não a cada consulta', () => {

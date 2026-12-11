@@ -1,6 +1,15 @@
 import { Column, Entity, PrimaryGeneratedColumn } from 'typeorm';
 
-export type TipoEvento = 'aviso' | 'manual' | 'retomar' | 'armar' | 'desarmar' | 'edicao' | 'conferencia' | 'agenda';
+export type TipoEvento =
+  | 'aviso'
+  | 'manual'
+  | 'retomar'
+  | 'armar'
+  | 'desarmar'
+  | 'edicao'
+  | 'conferencia'
+  | 'agenda'
+  | 'continuar';
 
 /** Uma linha do registro do que aconteceu: avisos do motor, ações do operador, edições, conferências. */
 @Entity('eventos')

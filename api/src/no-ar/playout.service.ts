@@ -5,18 +5,22 @@ import { escreverNoLog } from '../adaptadores/registrador';
 import { GradeEntidade } from '../grades/grade.entity';
 import { dataDe, horarioDe, somarDias } from '../grades/horarios';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
+import { trechoAtual } from '../grades/trechos';
 import { Fato, GradeDoDia, Instante, Motor, SementesMotor } from '../motor';
 import { ConfigPlayout } from '../runtime/config';
 import { GanchosRuntime } from '../runtime/montagem';
-import { Runtime } from '../runtime/runtime';
+import { chaveDoTrecho, Runtime } from '../runtime/runtime';
 import { CONFIG, DEPENDENCIAS, DependenciasServico, LACOS } from '../servico/dependencias';
 import { falhar, motivoDe } from '../servico/erros';
-import { TipoEvento } from '../servico/evento.entity';
+import { Evento, TipoEvento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
 import { FatoSalvo } from './fato.entity';
 import { GradesNoAr, PlanoArmado } from './grades-no-ar';
 
 const VAZIAS: SementesMotor = { fatos: [], avisosEmitidos: [], manual: false };
+
+/** A chave do aviso do resumo do fim da grade (`Avisador`): sai um por trecho, e a continuação o deixa sair de novo. */
+const chaveDoResumo = (data: string): string => `resumo:${data}`;
 
 /** '10h05': a hora de Brasília com que os textos dos eventos começam. */
 function horaDoEvento(agora: Instante): string {
@@ -93,9 +97,38 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
     return this.runtime.dataEmAndamento;
   }
 
-  /** O runtime já encerrou a grade da data neste processo: o que mudar nela não vai mais ao ar. */
+  /**
+   * O runtime já encerrou neste processo o trecho atual da data (o que está na memória dele): o que mudar nele não vai
+   * mais ao ar. Data sem grade armada na memória: encerrou se algum trecho dela encerrou. Um trecho novo, aberto por
+   * uma continuação, ainda não encerrou.
+   */
   encerrou(data: string): boolean {
-    return this.runtime.encerrou(data);
+    const encerrado = this.runtime.trechoEncerrado(data);
+    if (encerrado === null) return false;
+    const plano = this.gradesNoAr.planoDe(data);
+    return plano === null || encerrado === chaveDoTrecho(plano.grade);
+  }
+
+  /** Fecha na hora o motor da data se ele está em manual (`Runtime.encerrarNoManual`): `true` se fechou. */
+  encerrarNoManual(data: string): boolean {
+    return this.runtime.encerrarNoManual(data);
+  }
+
+  /**
+   * Abre na memória do runtime o trecho novo da data (`grade`, só o trecho), aberto por uma continuação: o motor dele
+   * nasce no preparo do primeiro item. As sementes da data seguem (os fatos e os avisos já emitidos), menos o resumo do
+   * fim da grade, para o trecho novo mandar o seu; e ele começa no automático, mesmo que o anterior tenha terminado em
+   * manual. Quem chama já fechou o motor do trecho anterior.
+   */
+  abrirTrecho(data: string, grade: GradeDoDia): void {
+    const sementes = this.gradesNoAr.sementes(data) ?? VAZIAS;
+    const resumo = chaveDoResumo(data);
+    this.gradesNoAr.definir(data, grade, {
+      fatos: sementes.fatos,
+      avisosEmitidos: sementes.avisosEmitidos.filter((chave) => chave !== resumo),
+      manual: false,
+    });
+    this.manuais.delete(data);
   }
 
   /** A grade armada da data na memória do runtime e o plano nominal dela; `null` se a data não tem grade armada. */
@@ -235,12 +268,13 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   }
 
   /**
-   * A grade armada na memória do runtime. Uma que o motor não consegue ler (sem congelado, sem plano) fica de fora, com
-   * o motivo no log: as outras datas seguem, e o serviço sobe.
+   * A grade armada na memória do runtime, só o trecho atual (`trechoAtual`): os itens de trechos encerrados não voltam
+   * ao ar. Uma que o motor não consegue ler (sem congelado, sem plano) fica de fora, com o motivo no log: as outras
+   * datas seguem, e o serviço sobe.
    */
   private carregar(grade: GradeEntidade, sementes: SementesMotor): void {
     try {
-      this.gradesNoAr.definir(grade.data, paraGradeDoMotor(grade), sementes);
+      this.gradesNoAr.definir(grade.data, paraGradeDoMotor(trechoAtual(grade)), sementes);
     } catch (erro) {
       this.gradesNoAr.definir(grade.data, null, sementes);
       escreverNoLog(
@@ -253,21 +287,28 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
 
   /**
    * O que foi guardado da data: os fatos, na ordem; as chaves dos avisos já emitidos; e o manual, se o último evento
-   * `manual`/`retomar` gravado (pelo `id`: o `em` vem do relógio da máquina, que pode voltar) é `manual`. Espera
-   * antes a fila de gravações, para ler tudo o que já está na memória.
+   * `manual`/`retomar`/`continuar` gravado (pelo `id`: o `em` vem do relógio da máquina, que pode voltar) é `manual` (o
+   * trecho aberto por uma continuação começa no automático). O resumo do fim da grade emitido antes da última
+   * continuação é de um trecho encerrado: não conta, para o trecho atual mandar o seu. Espera antes a fila de
+   * gravações, para ler tudo o que já está na memória.
    */
   private async sementesDoBanco(data: string): Promise<SementesMotor> {
     await this.esperarGravacoes();
     const fatos = await this.fatos.find({ where: { data }, order: { id: 'ASC' } });
     const eventos = await this.eventos.daData(data);
-    const ultimo = eventos
-      .filter((e) => e.tipo === 'manual' || e.tipo === 'retomar')
-      .sort((a, b) => a.id - b.id)
-      .at(-1);
+    const ultimoDos = (...tipos: TipoEvento[]) =>
+      eventos
+        .filter((e) => tipos.includes(e.tipo))
+        .sort((a, b) => a.id - b.id)
+        .at(-1);
+    const modo = ultimoDos('manual', 'retomar', 'continuar');
+    const continuadaEm = ultimoDos('continuar')?.id ?? -Infinity;
+    const resumo = chaveDoResumo(data);
+    const emitido = (e: Evento): boolean => e.chave !== resumo || e.id > continuadaEm;
     return {
       fatos: fatos.map((linha) => linha.fato),
-      avisosEmitidos: eventos.flatMap((e) => (e.tipo === 'aviso' && e.chave !== null ? [e.chave] : [])),
-      manual: ultimo?.tipo === 'manual',
+      avisosEmitidos: eventos.flatMap((e) => (e.tipo === 'aviso' && e.chave !== null && emitido(e) ? [e.chave] : [])),
+      manual: modo?.tipo === 'manual',
     };
   }
 

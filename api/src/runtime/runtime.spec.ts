@@ -6,7 +6,7 @@ import { Aviso, EdicaoRecusada, Fato, GradeDoDia, Instante } from '../motor';
 import { grade, gravado, live, programaG, reserva, sinal } from '../motor/testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso, esvaziar, terminou } from '../motor/testes/portas-falsas';
 import { h, hms } from '../motor/testes/tempo';
-import { DependenciasRuntime, Runtime } from './runtime';
+import { chaveDoTrecho, DependenciasRuntime, Runtime } from './runtime';
 import { ContextoDoVigia, EstadoDoVigia, OLHAR_APOS_MS, VigiaDoVmix } from './vigia-do-vmix';
 
 // Jest falha o teste em qualquer rejeição sem dono: todos os testes daqui também conferem que ciclo, leitura,
@@ -432,6 +432,128 @@ describe('Runtime — vida do motor', () => {
     await ciclo(h('10:00'));
     expect(runtime.motor).toBeNull();
     expect(vmix.chamadas).toEqual([]);
+  });
+});
+
+describe('Runtime — trechos da mesma data', () => {
+  const DATA = '2026-11-29';
+  const trechoA = () => grade([gravado('a', 30, '14:00')]);
+  const trechoB = () => grade([gravado('b', 30, '16:00')]);
+
+  it('chaveDoTrecho: a data e o primeiro item', () => {
+    expect(chaveDoTrecho(trechoA())).toBe('2026-11-29#a');
+    expect(chaveDoTrecho(grade([gravado('b', 30, '16:00'), gravado('c', 30)]))).toBe('2026-11-29#b');
+    expect(chaveDoTrecho(grade([]))).toBe('2026-11-29#');
+  });
+
+  it('um trecho novo da mesma data ganha motor; o encerrado não volta', async () => {
+    const { runtime, vmix, fonte, linhas, ciclo } = montar(trechoA());
+    expect(runtime.trechoEncerrado(DATA)).toBeNull();
+    await ciclo(h('13:50'));
+    await ciclo(h('14:00'));
+    await ciclo(h('14:30'));
+    expect(runtime.motor).toBeNull();
+    expect(runtime.trechoEncerrado(DATA)).toBe('2026-11-29#a');
+
+    // A continuação: a fonte passa a dar o trecho [b], da mesma data. O motor dele nasce no preparo das 16h00.
+    fonte.grade = trechoB();
+    await ciclo(h('15:50') - 250);
+    expect(runtime.motor).toBeNull();
+    // Desfeita antes do preparo, a fonte volta a [a]: o trecho encerrado não ganha motor de novo.
+    fonte.grade = trechoA();
+    await ciclo(h('15:50'));
+    expect(runtime.motor).toBeNull();
+
+    fonte.grade = trechoB();
+    await ciclo(h('15:50') + 250);
+    expect(runtime.dataEmAndamento).toBe(DATA);
+    expect(runtime.motor!.grade).toEqual(trechoB());
+    expect(linhas).toContain('info: Grade de 2026-11-29: motor criado (primeiro item às 16h00)');
+    // Até o b, a Rede Minas (o tick antes do primeiro item não mexe no ar); às 16h00, o b.
+    await ciclo(h('16:00'));
+    expect(noAr(vmix.chamadas).slice(-1)).toEqual(['16:00:00 noAr carregado:b:item corte pos:0']);
+    await ciclo(h('16:30'));
+    expect(runtime.motor).toBeNull();
+    expect(runtime.trechoEncerrado(DATA)).toBe('2026-11-29#b');
+    expect(linhas.filter((l) => l.endsWith('encerrada'))).toEqual([
+      'info: Grade de 2026-11-29 encerrada',
+      'info: Grade de 2026-11-29 encerrada',
+    ]);
+  });
+
+  it('o trecho encerrado é o da grade que o motor tinha no fim, depois das edições', async () => {
+    const b = gravado('b', 30, '16:00');
+    const c = gravado('c', 30, '16:30');
+    const { runtime, fonte, ciclo } = montar(grade([b, c]));
+    await ciclo(h('15:50'));
+    // No preparo, o operador tira o b: o c passa a ser o primeiro do trecho, no motor e na memória.
+    const soC = grade([c]);
+    runtime.trocarGrade(soC, h('15:55'));
+    fonte.grade = soC;
+    await ciclo(h('16:30'));
+    await ciclo(h('17:00'));
+    expect(runtime.motor).toBeNull();
+    expect(runtime.trechoEncerrado(DATA)).toBe('2026-11-29#c');
+    // A fonte segue dando [c]: ele não vai ao ar duas vezes.
+    await ciclo(h('17:00') + 250);
+    expect(runtime.motor).toBeNull();
+  });
+
+  it('a grade recusada pelo motor encerra o trecho dela, não a data', async () => {
+    const { runtime, fonte, ciclo } = montar(grade([gravado('a', 30)]));
+    await ciclo(h('09:00'));
+    expect(runtime.motor).toBeNull();
+    expect(runtime.trechoEncerrado(DATA)).toBe('2026-11-29#a');
+    fonte.grade = trechoB();
+    await ciclo(h('15:50'));
+    expect(runtime.motor!.grade).toEqual(trechoB());
+  });
+
+  it('encerrarNoManual fecha a corrente em manual e não mexe na automática', async () => {
+    const vigia = new VigiaFalso();
+    const { runtime, linhas, ciclo } = montar(trechoA(), { vigia });
+    // Sem motor: nada a fechar.
+    expect(runtime.encerrarNoManual(DATA)).toBe(false);
+
+    await ciclo(h('14:00'));
+    const motor = runtime.motor;
+    expect(runtime.encerrarNoManual(DATA)).toBe(false);
+    expect(runtime.motor).toBe(motor);
+
+    motor!.assumirManual();
+    // Em manual, mas de outra data: nada.
+    expect(runtime.encerrarNoManual('2026-11-30')).toBe(false);
+    expect(runtime.motor).toBe(motor);
+    expect(vigia.fins).toBe(0);
+
+    expect(runtime.encerrarNoManual(DATA)).toBe(true);
+    expect(runtime.motor).toBeNull();
+    expect(runtime.dataEmAndamento).toBeNull();
+    expect(runtime.trechoEncerrado(DATA)).toBe('2026-11-29#a');
+    expect(linhas).toContain('info: Grade de 2026-11-29 encerrada');
+    expect(vigia.fins).toBe(1);
+    // O trecho fechado não volta.
+    await ciclo(h('14:05'));
+    expect(runtime.motor).toBeNull();
+  });
+
+  it('encerrarNoManual com um tick em andamento: o motor fecha uma vez só', async () => {
+    const vigia = new VigiaFalso();
+    const { runtime, vmix, linhas, ciclo } = montar(trechoA(), { vigia });
+    await ciclo(h('13:50'));
+    await ciclo(h('14:00'));
+    vmix.segurar('noAr fixo:redeMinas');
+    const fim = ciclo(h('14:30'));
+    await esvaziar();
+    // O operador assume o manual e fecha a grade enquanto o tick do fim espera o vMix.
+    runtime.motor!.assumirManual();
+    expect(runtime.encerrarNoManual(DATA)).toBe(true);
+    vmix.retida('noAr fixo:redeMinas').resolver();
+    await fim;
+
+    expect(runtime.motor).toBeNull();
+    expect(linhas.filter((l) => l.endsWith('encerrada'))).toEqual(['info: Grade de 2026-11-29 encerrada']);
+    expect(vigia.fins).toBe(1);
   });
 });
 

@@ -19,8 +19,8 @@ import { PlanoArmado } from './grades-no-ar';
 
 /**
  * Onde está o dia: `antes` do preparo; `preparo` (do preparo, 10 min antes do primeiro item, até ele); `noAr` (do
- * primeiro item ao fim do último); `encerrada` (depois do fim, ou quando o runtime já encerrou a data); `semGrade`
- * (nem motor, nem grade armada hoje).
+ * primeiro item ao fim do último); `encerrada` (depois do fim, ou quando o runtime já encerrou o trecho atual da data);
+ * `semGrade` (nem motor, nem grade armada hoje). Uma continuação abre um trecho novo: a data volta para `antes`.
  */
 export type FaseDoDia = 'semGrade' | 'antes' | 'preparo' | 'noAr' | 'encerrada';
 
@@ -83,10 +83,12 @@ export interface SituacaoNoAr {
 export interface FontesDaSituacao {
   readonly runtime: Pick<
     Runtime,
-    'motor' | 'dataEmAndamento' | 'preparoMs' | 'tempos' | 'encerrou' | 'gravandoEm' | 'estadoDoVigia'
+    'motor' | 'dataEmAndamento' | 'preparoMs' | 'tempos' | 'gravandoEm' | 'estadoDoVigia'
   >;
   planoArmadoDe(data: string): PlanoArmado | null;
   manualDesde(data: string): Instante | null;
+  /** O runtime já encerrou o trecho atual da data (o do plano armado); o trecho novo de uma continuação, não. */
+  encerrou(data: string): boolean;
 }
 
 /** O JSON não tem infinito: a ponta aberta da linha do tempo sai como `null`. */
@@ -226,9 +228,9 @@ export function situacaoNoAr(fontes: FontesDaSituacao, agora: Instante): Situaca
   }
   const inicio = plano.linha.janelas[0].inicio;
   const fim = fimDe(plano.linha);
-  // O encerramento primeiro: a data que o runtime já encerrou é `encerrada` a qualquer hora, nunca `antes`.
+  // O encerramento primeiro: o trecho que o runtime já encerrou é `encerrada` a qualquer hora, nunca `antes`.
   let fase: FaseDoDia = 'preparo';
-  if (runtime.encerrou(hoje) || agora >= fim) fase = 'encerrada';
+  if (fontes.encerrou(hoje) || agora >= fim) fase = 'encerrada';
   else if (agora < inicio - runtime.preparoMs) fase = 'antes';
   return {
     ...semMotor,

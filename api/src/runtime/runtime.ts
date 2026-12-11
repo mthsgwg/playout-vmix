@@ -147,6 +147,14 @@ function inicioDaGrade(grade: GradeDoDia): Instante {
   return primeiro?.inicio.tipo === 'fixo' ? primeiro.inicio.horario : -Infinity;
 }
 
+/**
+ * O trecho da grade que o motor recebe: a data e o primeiro item. A fonte entrega só o trecho atual de cada data (uma
+ * continuação abre outro, com outro primeiro item), então a chave muda quando um trecho novo começa.
+ */
+export function chaveDoTrecho(grade: GradeDoDia): string {
+  return `${grade.data}#${grade.itens[0]?.id ?? ''}`;
+}
+
 function inputsDasLives(grade: GradeDoDia): string[] {
   return [...new Set(grade.itens.flatMap((item) => (item.tipo === 'live' ? [item.inputSrt] : [])))];
 }
@@ -183,8 +191,11 @@ export class Runtime {
   private readonly aoAvisar: DependenciasRuntime['aoAvisar'];
 
   private corrente: Corrente | null = null;
-  /** Datas cuja grade encerrou (ou não pôde ser usada): a fonte pode seguir devolvendo a grade, que não volta. */
-  private readonly datasEncerradas = new Set<string>();
+  /**
+   * Data → a chave (`chaveDoTrecho`) do último trecho dela que encerrou (ou não pôde ser usado): a fonte pode seguir
+   * devolvendo esse trecho, que não volta; um trecho novo da data (outra chave) ganha motor.
+   */
+  private readonly trechosEncerrados = new Map<string, string>();
   /** `marcarEstadoDesconhecido` pediu; o próximo ciclo avisa o motor antes do tick. */
   private estadoDesconhecidoPedido = false;
   /** Varrer os órfãos depois do próximo tick concluído (fora do manual, sem outra varredura em andamento). */
@@ -295,11 +306,24 @@ export class Runtime {
   }
 
   /**
-   * A data já encerrou neste processo: o motor dela fechou, ou a grade dela não pôde ser usada. Nenhum motor nasce
-   * dela de novo até o serviço reiniciar, nem com a grade editada.
+   * A chave (`chaveDoTrecho`) do último trecho da data que encerrou neste processo (o motor dele fechou, ou a grade
+   * dele não pôde ser usada); `null` se nenhum encerrou. Nenhum motor nasce desse trecho de novo até o serviço
+   * reiniciar, nem com ele editado; um trecho novo da data, sim.
    */
-  encerrou(data: string): boolean {
-    return this.datasEncerradas.has(data);
+  trechoEncerrado(data: string): string | null {
+    return this.trechosEncerrados.get(data) ?? null;
+  }
+
+  /**
+   * Fecha na hora o motor da data, se ele está em manual (no manual ele não comanda nada, e quem cuida do ar é o
+   * operador): o mesmo encerramento do fim da grade, e `true`. Sem motor da data, ou com ele no automático, nada muda e
+   * devolve `false`.
+   */
+  encerrarNoManual(data: string): boolean {
+    const corrente = this.corrente;
+    if (!corrente || corrente.data !== data || !corrente.motor.manual) return false;
+    this.encerrar(corrente);
+    return true;
   }
 
   /**
@@ -465,10 +489,12 @@ export class Runtime {
     this.timers = [];
   }
 
-  /** Motor da grade armada, se chegou o preparo e a data não encerrou; grade que o motor recusa encerra a data. */
+  /**
+   * Motor da grade armada, se chegou o preparo e o trecho dela não encerrou; grade que o motor recusa encerra o trecho.
+   */
   private criarMotor(agora: Instante): Corrente | null {
     const grade = this.fonte.gradeEm(agora);
-    if (!grade || this.datasEncerradas.has(grade.data)) return null;
+    if (!grade || this.trechosEncerrados.get(grade.data) === chaveDoTrecho(grade)) return null;
     const inicio = inicioDaGrade(grade);
     if (agora < inicio - this._preparoMs) return null;
 
@@ -479,7 +505,7 @@ export class Runtime {
         aoAcrescentarFatos: (fatos) => this.entregarFatos(grade.data, fatos),
       });
     } catch (erro) {
-      this.datasEncerradas.add(grade.data);
+      this.trechosEncerrados.set(grade.data, chaveDoTrecho(grade));
       const motivo = motivoDe(erro);
       escreverNoLog(this.log, 'erro', `Grade de ${grade.data} não pôde ser usada (${motivo}); a data fica encerrada`);
       return null;
@@ -693,9 +719,16 @@ export class Runtime {
     })();
   }
 
+  /**
+   * Fecha o motor corrente. O trecho encerrado é o da grade que o motor tem agora (depois de cada `trocarGrade`), não o
+   * de quando nasceu: tirado o primeiro item no preparo, a fonte passa a dar o trecho começando no seguinte, e ele não
+   * pode ganhar outro motor. Um motor que já não é o corrente (fechado por `encerrarNoManual` durante o tick) não fecha
+   * de novo.
+   */
   private encerrar(corrente: Corrente): void {
+    if (this.corrente !== corrente) return;
     escreverNoLog(this.log, 'info', `Grade de ${corrente.data} encerrada`);
-    this.datasEncerradas.add(corrente.data);
+    this.trechosEncerrados.set(corrente.data, chaveDoTrecho(corrente.motor.grade));
     this.corrente = null;
     this.estadoDesconhecidoPedido = false;
     this.varreduraPedida = false;

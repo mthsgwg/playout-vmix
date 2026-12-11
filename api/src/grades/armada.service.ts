@@ -280,10 +280,10 @@ export class ArmadaService {
   }
 
   /**
-   * A grade cujas janelas já fecharam todas (pela linha do tempo com os fatos de agora), ou que o runtime já encerrou
-   * neste processo, não se edita mais (409): o item novo não iria ao ar (o runtime não volta a uma data encerrada) e,
-   * depois de um reinício, o motor nasceria no meio dela, com a contingência no ar até o item novo. Pelo relógio, a
-   * recusa vale também depois de um reinício.
+   * A grade cujas janelas já fecharam todas (pela linha do tempo com os fatos de agora), ou cujo trecho atual o runtime
+   * já encerrou neste processo, não se edita mais (409): o item novo não iria ao ar (o runtime não volta a um trecho
+   * encerrado) e, depois de um reinício, o motor nasceria no meio dela, com a contingência no ar até o item novo. Pelo
+   * relógio, a recusa vale também depois de um reinício.
    */
   private recusarSeTerminou(grade: GradeDoDia, fatos: readonly Fato[], agora: Instante): void {
     const { janelas } = linhaDoTempo(grade, fatos, this.config.tempos);
