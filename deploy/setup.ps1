@@ -183,6 +183,31 @@ function Rodar-Icacls($rotuloDoIcacls, [string[]]$argumentosDoIcacls) {
   Invocar-Conferido ('icacls ({0})' -f $rotuloDoIcacls) { & icacls.exe @argumentosDoIcacls | Out-Null }
 }
 
+# Lê de volta as permissões dadas à pasta (as explícitas, não as herdadas): só as contas de $sidsEsperados podem ter
+# uma. Uma a mais (dada à mão num teste, ou por quem criou a pasta antes do setup) para o setup, com o nome da conta:
+# as pastas de dentro a herdariam, e o SYSTEM roda e escreve ali. Com $semHeranca, a pasta não pode herdar nada.
+function Exigir-SoEstasPermissoes($pasta, [string[]]$sidsEsperados, [bool]$semHeranca) {
+  $acl = Get-Acl -LiteralPath $pasta
+  if ($semHeranca -and -not $acl.AreAccessRulesProtected) {
+    throw ('{0} ainda herda as permissões da pasta de cima: rode o setup de novo (e, se continuar, veja com icacls)' -f $pasta)
+  }
+  $sobras = @()
+  foreach ($regra in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) {
+    $sid = [string]$regra.IdentityReference.Value
+    if ($sidsEsperados -contains $sid) { continue }
+    try {
+      $conta = '{0} ({1})' -f $regra.IdentityReference.Translate([System.Security.Principal.NTAccount]).Value, $sid
+    } catch {
+      # Uma conta apagada ou de outro domínio: fica o SID.
+      $conta = $sid
+    }
+    if ($sobras -notcontains $conta) { $sobras += $conta }
+  }
+  if ($sobras.Count -gt 0) {
+    throw ('{0} ainda dá permissão a {1}, que não devia ter: tire-a (icacls com /remove) e rode o setup de novo' -f $pasta, ($sobras -join ', '))
+  }
+}
+
 # Depois do "nssm remove", espera o Windows apagar o serviço. Com a janela Serviços aberta, ele fica "marcado para
 # remoção", e o "nssm install" falharia.
 function Esperar-ServicoSumir {
@@ -312,7 +337,10 @@ try {
   }
   # Dono: Administradores, em tudo (quem criou algo ali antes do setup perde o controle sobre isso).
   Rodar-Icacls 'dono da pasta de dados' @($PastaDeDados, '/setowner', '*S-1-5-32-544', '/T')
-  # Sem herança: SYSTEM e Administradores com controle total; Usuários só leem e executam.
+  # Sem herança: SYSTEM e Administradores com controle total; Usuários só leem e executam. Antes, o /reset (sem /T)
+  # tira as permissões explícitas que a pasta já tinha (o /grant:r só troca as das três contas): quem criou a pasta
+  # antes do setup, ou uma dada à mão, ficaria, e as pastas de dentro a herdariam.
+  Rodar-Icacls 'pasta de dados, /reset' @($PastaDeDados, '/reset')
   Rodar-Icacls 'pasta de dados' @($PastaDeDados, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)(F)', '*S-1-5-32-544:(OI)(CI)(F)', '*S-1-5-32-545:(OI)(CI)(RX)')
   # O que está dentro volta a só herdar isso (tira as permissões a mais); a configuração tem as dela (passo 5).
   foreach ($item in @(Get-ChildItem -LiteralPath $PastaDeDados -Force)) {
@@ -328,6 +356,14 @@ try {
   foreach ($nomeDaPasta in @('logs\tarefa', 'snapshots')) {
     Rodar-Icacls $nomeDaPasta @((Join-Path $PastaDeDados $nomeDaPasta), '/grant:r', ('*{0}:(OI)(CI)(M)' -f $SidDoVmix))
   }
+  # Conferido de volta: na raiz, só as três contas e nenhuma herança; em logs, nenhuma permissão explícita a mais; em
+  # logs\tarefa e snapshots, também o usuário do vMix.
+  $tresContas = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-32-545')
+  Exigir-SoEstasPermissoes $PastaDeDados $tresContas $true
+  Exigir-SoEstasPermissoes $PastaDeLogs $tresContas $false
+  foreach ($nomeDaPasta in @('logs\tarefa', 'snapshots')) {
+    Exigir-SoEstasPermissoes (Join-Path $PastaDeDados $nomeDaPasta) ($tresContas + $SidDoVmix) $false
+  }
   Escrever-Resultado ('{0}: dono Administradores; SYSTEM e Administradores com controle total; Usuários só leem; {1} escreve em logs\tarefa e snapshots' -f $PastaDeDados, $UsuarioVmix)
 
   # O código: o serviço roda <Raiz>\api\dist\main.js como SYSTEM, e o C:\ dá "Modificar" a todo usuário autenticado
@@ -335,7 +371,11 @@ try {
   if ($Raiz.TrimEnd('\') -eq ([System.IO.Path]::GetPathRoot($Raiz)).TrimEnd('\')) {
     throw ('o repositório está na raiz do disco ({0}): clone-o numa pasta, por exemplo C:\ntv\playout-vmix' -f $Raiz)
   }
+  # Como na pasta de dados: o /reset (sem /T, e sem mudar o dono) tira as permissões explícitas que já havia; o Windows
+  # repassa a herança às pastas de dentro duas vezes (o node_modules leva alguns segundos).
+  Rodar-Icacls 'pasta do código, /reset' @($Raiz, '/reset')
   Rodar-Icacls 'pasta do código' @($Raiz, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)(F)', '*S-1-5-32-544:(OI)(CI)(F)', '*S-1-5-32-545:(OI)(CI)(RX)')
+  Exigir-SoEstasPermissoes $Raiz $tresContas $true
   Escrever-Resultado ('{0}: SYSTEM e Administradores com controle total; Usuários só leem (o dono fica)' -f $Raiz)
 
   # --- 3. NSSM e ffmpeg ----------------------------------------------------------------------------------------------
