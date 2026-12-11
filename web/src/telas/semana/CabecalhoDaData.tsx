@@ -1,15 +1,16 @@
 import type { GradeSalva } from '@/api/tipos';
 import { Button } from '@/componentes/ui/button';
 import { Selo } from '@/componentes/ui/selo';
-import { DIAS, dataBr, diaDaSemana, quando } from '@/lib/tempo';
+import { DIAS, dataBr, diaDaSemana, hora, quando } from '@/lib/tempo';
 
 /** Por que o Desarmar fica desligado: o runtime já tem a grade (preparo ou no ar) e a API recusaria. */
 const DESARMAR_BLOQUEADO = 'A grade já começou ou começa em menos de 10 min: use Assumir manual';
 
 /**
- * O título da data, o estado da grade e as ações dela. Sem grade (ou lendo), só o título. **Conferir** sempre que há
- * grade; **Armar** e **Gerar de novo do modelo** na não armada; **Desarmar** na armada, desligado (com a dica) quando
- * `desarmarBloqueado`. `ocupado` (uma mudança a caminho) desliga as ações que mudam a grade; `conferindo`, o Conferir.
+ * O título da data, o estado da grade e as ações dela. Sem grade (ou lendo), só o título. Na armada de hoje que
+ * terminou, quando (`terminouEm`, da API; `null` fora disso). **Conferir** sempre que há grade; **Armar** e **Gerar de
+ * novo do modelo** na não armada; **Desarmar** na armada, desligado (com a dica) quando `desarmarBloqueado`. `ocupado`
+ * (uma mudança a caminho) desliga as ações que mudam a grade; `conferindo`, o Conferir.
  */
 export function CabecalhoDaData({
   data,
@@ -17,6 +18,7 @@ export function CabecalhoDaData({
   ocupado,
   conferindo,
   armando,
+  terminouEm,
   desarmarBloqueado,
   onConferir,
   onArmar,
@@ -28,6 +30,7 @@ export function CabecalhoDaData({
   ocupado: boolean;
   conferindo: boolean;
   armando: boolean;
+  terminouEm: number | null;
   desarmarBloqueado: boolean;
   onConferir: () => void;
   onArmar: () => void;
@@ -40,6 +43,7 @@ export function CabecalhoDaData({
         {DIAS[diaDaSemana(data)]}, {dataBr(data)}
       </h3>
       {grade?.armada && <Selo cor="verde">armada em {grade.armadaEm === null ? '—' : quando(grade.armadaEm)}</Selo>}
+      {grade?.armada && terminouEm !== null && <Selo>terminou às {hora(terminouEm)}</Selo>}
       {grade && !grade.armada && <Selo cor="ambar">não armada: o playout não vai agir neste dia</Selo>}
       {grade && (
         <div className="ml-auto flex gap-2">

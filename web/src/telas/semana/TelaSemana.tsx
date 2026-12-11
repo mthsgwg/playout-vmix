@@ -34,7 +34,7 @@ import { ListaDeItens } from '@/telas/itens/ListaDeItens';
 import { CabecalhoDaData } from './CabecalhoDaData';
 import { CaixaDoArmar, type AvisoDoArmar } from './CaixaDoArmar';
 import { guardarConferencia, lerConferencia, type ConferenciaGuardada } from './conferencias';
-import { BotaoDeContinuar, ContinuarGrade, fechando } from './ContinuarGrade';
+import { BotaoDeContinuar, ContinuarGrade, fechando, naoTerminou } from './ContinuarGrade';
 import { DIAS_A_FRENTE, proximasDatas } from './datas';
 import { ListaDeDatas } from './ListaDeDatas';
 import { ResultadoDaConferencia } from './ResultadoDaConferencia';
@@ -53,6 +53,19 @@ const PREPARO_MS = 10 * 60_000;
  * quando ela fechar.
  */
 const FECHANDO_MS = 10_000;
+
+/**
+ * Enquanto a grade armada de hoje ainda não terminou, a tela pergunta de novo a cada 30 s: o Continuar a grade aparece
+ * quando ela terminar, mesmo com a tela aberta desde antes.
+ */
+const NAO_TERMINOU_MS = 30_000;
+
+/** De quanto em quanto a tela relê a grade da data, pelo que a API disse da continuação; `false`: não relê. */
+function repetirAGrade(lida: GradeDaTela | null | undefined): number | false {
+  if (!lida) return false;
+  if (fechando(lida.continuacao) !== null) return FECHANDO_MS;
+  return naoTerminou(lida.continuacao) ? NAO_TERMINOU_MS : false;
+}
 
 /** Depois de um 404 ou 409, a grade da data não é mais a que a tela tem: relê. */
 const RELER = new Set([404, 409]);
@@ -124,7 +137,7 @@ function textoDaTroca(item: ItemModelo, salva: GradeSalva): string {
  */
 function DataEscolhida({ data, agora }: { data: string; agora: number }) {
   const queryClient = useQueryClient();
-  const consulta = useGrade(data, (lida) => (lida && fechando(lida.continuacao) !== null ? FECHANDO_MS : false));
+  const consulta = useGrade(data, repetirAGrade);
   const tela = consulta.data;
   const grade = tela?.grade ?? null;
   const plano = usePlanoDaGrade(data, grade?.versao ?? null);
@@ -314,6 +327,9 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
     );
   } else {
     const { grade: g, continuacao } = tela;
+    // A de hoje que terminou (ou que fecha) não recebe mais nada pela lista nem pelas gravações (o PUT seria 409): o
+    // caminho é o painel de continuar.
+    const terminou = continuacao.pode || fechando(continuacao) !== null;
     conteudo = (
       <>
         {conferencia.data && <ResultadoDaConferencia conferencia={conferencia.data} />}
@@ -329,9 +345,11 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
               {!continuando && (
                 <BotaoDeContinuar estado={continuacao} ocupado={ocupado} onAbrir={() => setContinuando(true)} />
               )}
-              <Button variant="outline" size="sm" disabled={ocupado} onClick={() => setEditando({ item: null })}>
-                + Incluir item nesta data
-              </Button>
+              {!terminou && (
+                <Button variant="outline" size="sm" disabled={ocupado} onClick={() => setEditando({ item: null })}>
+                  + Incluir item nesta data
+                </Button>
+              )}
             </>
           }
         >
@@ -367,12 +385,14 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
             onCancelar={() => setContinuando(false)}
           />
         )}
-        <GravacoesSoltas
-          gravacoes={g.gravacoes}
-          conflitos={plano.data?.conflitos.filter((c) => c.itemId === null).map((c) => c.texto)}
-          ocupado={ocupado}
-          onMudar={(gravacoes) => avisar({ gravacoes })}
-        />
+        {!terminou && (
+          <GravacoesSoltas
+            gravacoes={g.gravacoes}
+            conflitos={plano.data?.conflitos.filter((c) => c.itemId === null).map((c) => c.texto)}
+            ocupado={ocupado}
+            onMudar={(gravacoes) => avisar({ gravacoes })}
+          />
+        )}
       </>
     );
   }
@@ -385,6 +405,7 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
         ocupado={ocupado}
         conferindo={conferir.isPending}
         armando={armar.isPending}
+        terminouEm={tela?.continuacao.pode ? tela.continuacao.terminouEm : null}
         desarmarBloqueado={desarmarBloqueado}
         onConferir={() => conferir.mutate()}
         onArmar={() => armar.mutate()}

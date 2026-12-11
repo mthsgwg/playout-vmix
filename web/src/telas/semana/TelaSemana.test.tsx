@@ -1018,7 +1018,9 @@ describe('Tela Fim de semana — os itens', () => {
 describe('Tela Fim de semana — continuar a grade', () => {
   // Sábado, 15:20: a grade de hoje (Missa, Novela e Jornal) terminou às 12:00.
   const AGORA = t('15:20:00');
-  const TERMINOU: EstadoDaContinuacao = { pode: true, fechaOManual: false, minimo: AGORA };
+  const TERMINOU: EstadoDaContinuacao = { pode: true, fechaOManual: false, minimo: AGORA, terminouEm: t('12:00:00') };
+  /** O cartão das gravações soltas (`GravacoesSoltas`): o da grade e o do painel têm o mesmo título. */
+  const GRAVACOES = 'Gravações soltas (iniciar/parar num horário, fora de um item)';
   /** `estadoDoTrecho` (`api/src/grades/continuacao.ts`): terminou, mas o motor ainda não fechou, fora do manual. */
   const FECHANDO =
     'a grade de sábado 12/12 ainda está fechando (a Rede Minas no ar, os GCs fora e a gravação parada); ' +
@@ -1097,6 +1099,76 @@ describe('Tela Fim de semana — continuar a grade', () => {
     abrir({ grades: [armada(SABADO)] });
     expect(await achar('Missa')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Continuar a grade' })).toBeNull();
+    expect(screen.queryByText(/^terminou às/)).toBeNull();
+  });
+
+  it('terminada: o cabeçalho diz quando ela terminou', async () => {
+    abrir({ grades: [terminada()] });
+    expect(await screen.findByText('terminou às 12h00')).toBeInTheDocument();
+    expect(screen.getByText('armada em 09/12 11:20')).toBeInTheDocument();
+  });
+
+  it('terminada ou fechando: nem + Incluir item nesta data nem as gravações da grade; o painel é o caminho', async () => {
+    // A de hoje que não terminou: os dois, como sempre.
+    const noAr = abrir({ grades: [armada(SABADO)] });
+    expect(await achar('Missa')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ Incluir item nesta data' })).toBeInTheDocument();
+    expect(screen.getByText(GRAVACOES)).toBeInTheDocument();
+    noAr.tela.unmount();
+
+    const gravacoes: GravacaoModelo[] = [{ horario: '06:00:00', comando: 'iniciar' }];
+    const { user, tela } = abrir({ grades: [terminada(TERMINOU, { gravacoes })] });
+    const botao = await botaoContinuar();
+    expect(screen.queryByRole('button', { name: '+ Incluir item nesta data' })).toBeNull();
+    expect(screen.queryByText(GRAVACOES)).toBeNull();
+    // As do painel, sim: só elas.
+    await user.click(botao);
+    expect(screen.getAllByText(GRAVACOES)).toHaveLength(1);
+    expect(painel().getByText(GRAVACOES)).toBeInTheDocument();
+    expect(painel().getByRole('button', { name: '+ Incluir item' })).toBeInTheDocument();
+    tela.unmount();
+
+    abrir({ grades: [terminada({ pode: false, motivo: FECHANDO })] });
+    expect(await botaoContinuar()).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '+ Incluir item nesta data' })).toBeNull();
+    expect(screen.queryByText(GRAVACOES)).toBeNull();
+  });
+
+  it('ainda não terminou: a tela pergunta de novo a cada 30 s, e para quando ela termina', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(AGORA);
+    const grade = armada(SABADO);
+    const { chamadas } = abrir({ grades: [grade] });
+    expect(await achar('Missa')).toBeInTheDocument();
+    const lidas = () => chamadas(`GET /grades/${SABADO}`).length;
+    const antes = lidas();
+
+    // Não a cada 10 s, como enquanto fecha: a cada 30 s.
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(lidas()).toBe(antes);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await waitFor(() => expect(lidas()).toBe(antes + 1));
+
+    // A grade terminou: o botão aparece, e a tela para de perguntar.
+    grade.continuacao = TERMINOU;
+    await vi.advanceTimersByTimeAsync(30_000);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continuar a grade' })).toBeEnabled());
+    expect(screen.getByText('terminou às 12h00')).toBeInTheDocument();
+    const depois = lidas();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(lidas()).toBe(depois);
+  });
+
+  it('ainda não terminou: fora da tela, ela não pergunta mais', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(AGORA);
+    const { chamadas, tela } = abrir({ grades: [armada(SABADO)] });
+    expect(await achar('Missa')).toBeInTheDocument();
+    const lidas = () => chamadas(`GET /grades/${SABADO}`).length;
+    tela.unmount();
+    const antes = lidas();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(lidas()).toBe(antes);
   });
 
   it('fechando: o botão aparece desligado com o motivo', async () => {
@@ -1244,7 +1316,9 @@ describe('Tela Fim de semana — continuar a grade', () => {
   });
 
   it('em manual, o painel avisa que continuar fecha a grade agora', async () => {
-    const { user } = abrir({ grades: [terminada({ pode: true, fechaOManual: true, minimo: t('12:00:00') })] });
+    const { user } = abrir({
+      grades: [terminada({ pode: true, fechaOManual: true, minimo: t('12:00:00'), terminouEm: t('12:00:00') })],
+    });
     await user.click(await botaoContinuar());
     expect(
       painel().getByText(

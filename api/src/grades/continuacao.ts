@@ -36,6 +36,8 @@ export interface TrechoNoRuntime {
  */
 export function estadoDoTrecho(data: string, trecho: TrechoNoRuntime, agora: Instante): EstadoDaContinuacao {
   if (trecho.fim > agora && !trecho.encerrou) {
+    // A tela (`naoTerminou`, `web/src/telas/semana/ContinuarGrade.tsx`) reconhece este estado por "ainda não terminou"
+    // e relê a grade a cada 30 s, para o Continuar a grade aparecer quando ela terminar.
     const motivo = `a grade de ${textoDaData(data)} ainda não terminou; edite os itens que não começaram`;
     return { pode: false, motivo };
   }

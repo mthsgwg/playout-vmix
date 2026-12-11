@@ -27,6 +27,13 @@ export function fechando(estado: EstadoDaContinuacao): string | null {
 }
 
 /**
+ * A grade de hoje, armada, ainda não terminou (está por começar ou no ar): o texto de `estadoDoTrecho`
+ * (`api/src/grades/continuacao.ts`) diz "ainda não terminou". As outras datas e o rascunho têm outro motivo.
+ */
+export const naoTerminou = (estado: EstadoDaContinuacao): boolean =>
+  !estado.pode && estado.motivo.includes('ainda não terminou');
+
+/**
  * **Continuar a grade**, na armada de hoje que terminou; desligado, com o motivo como dica, enquanto ela ainda fecha.
  * Fora disso (a grade que não terminou, o rascunho, outra data), nada.
  */

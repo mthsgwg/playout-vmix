@@ -154,7 +154,7 @@ export interface Excecoes {
  * motivo, com o texto que `POST /api/grades/:data/continuar` daria.
  */
 export type EstadoDaContinuacao =
-  | { pode: true; fechaOManual: boolean; minimo: Instante }
+  | { pode: true; fechaOManual: boolean; minimo: Instante; terminouEm: Instante }
   | { pode: false; motivo: string };
 
 /** `api/src/grades/grades.service.ts`: a resposta de `GET /api/grades/:data`. */
