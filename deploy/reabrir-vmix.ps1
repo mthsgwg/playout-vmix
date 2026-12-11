@@ -8,7 +8,8 @@
   Uso:  powershell -NoProfile -ExecutionPolicy Bypass -File reabrir-vmix.ps1 -Config <playout.config.json> -Modo Abrir|Reabrir
 
   O programa e o preset vêm de vmix.reabrir na configuração. Cada passo vai, com a hora e o modo, para
-  C:\ProgramData\NTV-Playout\logs\reabrir-vmix.log. Esperar a API do vMix, religar a saída SDI e retomar o ar é com o
+  C:\ProgramData\NTV-Playout\logs\tarefa\reabrir-vmix.log: a pasta logs\tarefa é a única de logs em que o usuário do
+  vMix escreve (em logs, quem escreve é o serviço). Esperar a API do vMix, religar a saída SDI e retomar o ar é com o
   serviço.
 
   As duas tarefas nunca mexem no vMix ao mesmo tempo (um mutex com nome). No modo Reabrir, um vMix aberto há menos de
@@ -27,9 +28,10 @@ $NomeDoMutex = 'Global\PlayoutAbrirVmix'
 $EsperaPelaOutraTarefaS = 60
 $EsperaParaFecharS = 10
 $AindaAbrindoS = 120
-$ArquivoDoLog = Join-Path $PastaDeDados 'logs\reabrir-vmix.log'
+$ArquivoDoLog = Join-Path $PastaDeDados 'logs\tarefa\reabrir-vmix.log'
 
-# Uma linha no log, com a hora (ISO 8601, com o fuso) e o modo. Um log que não dá para escrever não impede de abrir o vMix.
+# Uma linha no log, com a hora (ISO 8601, com o fuso) e o modo. Um log que não dá para escrever não impede de abrir o vMix
+# (nem a pasta logs\tarefa que falta e que o usuário do vMix não pode criar: quem a cria é o setup.ps1).
 function Registrar($texto) {
   $hora = (Get-Date).ToString("yyyy-MM-dd'T'HH:mm:ss.fffzzz", [System.Globalization.CultureInfo]::InvariantCulture)
   $linha = '{0} [{1}] {2}' -f $hora, $Modo, $texto

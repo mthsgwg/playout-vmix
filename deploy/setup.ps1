@@ -298,10 +298,10 @@ try {
   if ((Test-Path -LiteralPath $PastaDeDados) -and ((Get-Item -LiteralPath $PastaDeDados -Force).Attributes -band $ehLink) -ne 0) {
     throw ('{0} é um link (junção), e ninguém cria um ali: apague-o e rode de novo' -f $PastaDeDados)
   }
-  foreach ($nomeDaPasta in @('dados', 'logs', 'snapshots', 'ffmpeg', 'atalhos-antigos')) {
+  foreach ($nomeDaPasta in @('dados', 'logs', 'logs\tarefa', 'snapshots', 'ffmpeg', 'atalhos-antigos')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $PastaDeDados $nomeDaPasta) | Out-Null
   }
-  Escrever-Resultado 'dados, logs, snapshots, ffmpeg e atalhos-antigos'
+  Escrever-Resultado 'dados, logs, logs\tarefa, snapshots, ffmpeg e atalhos-antigos'
 
   # O serviço roda como SYSTEM o que está aqui (o ffmpeg) e escreve aqui (logs, banco, snapshots): quem não é
   # administrador só lê, senão plantaria um programa ou desviaria uma escrita do SYSTEM. Antes do icacls /T, nenhum link
@@ -319,12 +319,16 @@ try {
     if ($item.FullName -eq $ArquivoDeConfig) { continue }
     Rodar-Icacls $item.Name @($item.FullName, '/reset', '/T')
   }
-  # O usuário do vMix escreve em logs (o log da tarefa) e em snapshots (o vMix dele grava ali o SnapshotInput que o
-  # serviço pede, e o serviço lê e apaga).
-  foreach ($nomeDaPasta in @('logs', 'snapshots')) {
+  # Em logs, o usuário do vMix só lê: ali o NSSM (SYSTEM) cria e renomeia os logs do serviço, e quem pode esvaziar a
+  # pasta e trocá-la por uma junção faria essas escritas caírem onde quisesse. O /reset acima já tirou a permissão que
+  # um setup anterior deu a ele em logs; o /remove:g garante, mesmo que a ordem mude.
+  Rodar-Icacls 'logs, sem o usuário do vMix' @($PastaDeLogs, '/remove:g', ('*{0}' -f $SidDoVmix))
+  # Ele escreve só em logs\tarefa (o log da tarefa, onde o SYSTEM não escreve) e em snapshots (o vMix dele grava ali o
+  # SnapshotInput que o serviço pede, e o serviço lê e apaga).
+  foreach ($nomeDaPasta in @('logs\tarefa', 'snapshots')) {
     Rodar-Icacls $nomeDaPasta @((Join-Path $PastaDeDados $nomeDaPasta), '/grant:r', ('*{0}:(OI)(CI)(M)' -f $SidDoVmix))
   }
-  Escrever-Resultado ('{0}: dono Administradores; SYSTEM e Administradores com controle total; Usuários só leem; {1} escreve em logs e snapshots' -f $PastaDeDados, $UsuarioVmix)
+  Escrever-Resultado ('{0}: dono Administradores; SYSTEM e Administradores com controle total; Usuários só leem; {1} escreve em logs\tarefa e snapshots' -f $PastaDeDados, $UsuarioVmix)
 
   # O código: o serviço roda <Raiz>\api\dist\main.js como SYSTEM, e o C:\ dá "Modificar" a todo usuário autenticado
   # nas pastas criadas nele. O dono fica como está: o git confere o dono do repositório.
