@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import { mensagensDoErro } from '@/api/cliente';
 import { useGcs, useInputsDoVmix, useInputsFixos } from '@/api/consultas';
-import type { ItemModelo, Transicao } from '@/api/tipos';
+import type { InputDoVmix, ItemModelo, Transicao } from '@/api/tipos';
 import { Button } from '@/componentes/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/componentes/ui/dialog';
 import { Input } from '@/componentes/ui/input';
@@ -35,16 +35,19 @@ const Nota = ({ children }: { children: ReactNode }) => <p className="mt-1 text-
 
 /**
  * Entrada, limite e reserva da live. A entrada é qualquer uma do vMix (SRT, a placa SDI...), com o tipo ao lado, menos as
- * três fixas do playout (Rede Minas, contingência, tela de segurança), que se acham pelo número; sem a resposta dos fixos
- * nenhuma é tirada. A do item fica na lista mesmo que seja uma fixa, ou que o vMix não a tenha (ou não responda).
+ * três fixas do playout (Rede Minas, contingência, tela de segurança), que se acham pelo número **e** pelo título (a lista
+ * dos inputs é lida uma vez e a dos fixos a cada 5 s: se o vMix mudou no meio, um input de verdade não some); sem a
+ * resposta dos fixos nenhuma é tirada. A do item fica na lista mesmo que seja uma fixa, ou que o vMix não a tenha (ou não
+ * responda).
  */
 function CamposDaLive({ f, data, mudar }: { f: ItemFormulario; data: string; mudar: Mudar }) {
   const id = useId();
   const inputs = useInputsDoVmix();
   const fixos = useInputsFixos();
   const doVmix = inputs.data ?? [];
-  const numerosFixos = new Set((fixos.data ?? []).flatMap((fixo) => (fixo.numero === null ? [] : [fixo.numero])));
-  const mostrados = doVmix.filter((input) => !numerosFixos.has(input.numero)).sort((a, b) => a.numero - b.numero);
+  const ehFixa = (input: InputDoVmix) =>
+    (fixos.data ?? []).some((fixo) => fixo.numero === input.numero && fixo.titulo === input.titulo);
+  const mostrados = doVmix.filter((input) => !ehFixa(input)).sort((a, b) => a.numero - b.numero);
   // O item pode chamar o input pelo título, pela key ou pelo número, como o playout aceita.
   const vmixTem = doVmix.some((i) => i.titulo === f.input || i.key === f.input || String(i.numero) === f.input);
   const atualFora = f.input !== '' && !mostrados.some((i) => i.titulo === f.input);
@@ -58,7 +61,7 @@ function CamposDaLive({ f, data, mudar }: { f: ItemFormulario; data: string; mud
           value={f.input}
           onChange={(e) => mudar({ input: e.target.value })}
         >
-          <option value="">— escolha o input —</option>
+          <option value="">— escolha a entrada —</option>
           {mostrados.map((input) => (
             <option key={input.key} value={input.titulo}>
               {`${input.titulo} (${input.tipo})`}
@@ -68,7 +71,7 @@ function CamposDaLive({ f, data, mudar }: { f: ItemFormulario; data: string; mud
             <option value={f.input}>{inputs.isSuccess && !vmixTem ? `${f.input} (não está no vMix)` : f.input}</option>
           )}
         </select>
-        {inputs.isError && <Nota>vMix não respondeu; a lista mostra só o input que o item já tem.</Nota>}
+        {inputs.isError && <Nota>vMix não respondeu; a lista mostra só a entrada que o item já tem.</Nota>}
       </Campo>
       <Campo id={`${id}-limite`} rotulo="Horário limite" dica="A live sai do ar neste horário, mesmo com sinal.">
         <Input

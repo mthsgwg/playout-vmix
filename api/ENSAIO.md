@@ -50,9 +50,9 @@ Repita o `npm run build` toda vez que receber uma versão nova do código.
    - **Rede Minas**: o input que fica no ar quando não há programa na grade.
    - **Contingência**: um vídeo **em loop** (marque "Loop" no input), para nunca acabar.
    - **Tela de segurança**: uma imagem ou vídeo que entra se a Rede Minas ou a contingência falharem.
-   - **SRT** de cada live que você vai testar (um input SRT por emissor). **Confira o áudio do input SRT:** ele precisa
-     estar **ligado e indo para o master** (no teste S1 ele estava mutado). Com o áudio mutado ou fora do master, a live
-     vai ao ar **sem som**.
+   - **A entrada** de cada live que você vai testar (um input SRT por emissor, ou a entrada da placa SDI). **Confira o
+     áudio da entrada:** ele precisa estar **ligado e indo para o master** (no teste S1 o do SRT estava mutado). Com o
+     áudio mutado ou fora do master, a live vai ao ar **sem som**.
 3. **Não dê a nenhum input título começando com `PO·`.** Esse prefixo é só dos inputs que o playout cria e apaga. O
    ensaio recusa partir se um input fixo tiver esse prefixo.
 4. **Pasta dos snapshots.** O detector de sinal tira fotos dos inputs das lives para saber se a imagem está parada. Escolha
@@ -288,7 +288,8 @@ Com a grade de exemplo acima, a partir das 13h50:
 
 **Um envio SRT que manda só uma imagem parada e sem som** (barras, uma tela "aguarde") **conta como "sem sinal"**: o
 playout só considera que há sinal quando a imagem se mexe ou há áudio. Para testar a live, use um envio com
-movimento ou som (por exemplo, um relógio na tela e um tom de áudio).
+movimento ou som (por exemplo, um relógio na tela e um tom de áudio). Na entrada SDI vale o mesmo: o sinal do ar
+**preto e mudo por uns 15 s** conta como queda, e entra a contingência.
 
 ## Se der erro na partida
 

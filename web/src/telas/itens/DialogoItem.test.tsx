@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { enviar } from '@/api/cliente';
+import { chaves } from '@/api/consultas';
 import type { ConteudoDePasta, GcPadrao, InputDoVmix, InputFixo, ItemModelo, PapelFixo, PreviaDeOrigem } from '@/api/tipos';
 import { instante } from '@/lib/tempo';
 import { falhaDaApi, instalarApiFalsa, type RotaFalsa } from '@/testes/api-falsa';
@@ -92,7 +93,7 @@ function abrir({
   });
   const onFechar = vi.fn();
   const user = userEvent.setup();
-  renderizar(
+  const { queryClient } = renderizar(
     <DialogoItem
       titulo={inicial === null ? 'Novo item' : 'Editar item'}
       inicial={inicial}
@@ -103,7 +104,7 @@ function abrir({
     />,
   );
   const pedidos = (url: string) => falsa.chamadas.filter((c) => c.url === url);
-  return { falsa, user, onSalvar, onFechar, pedidos };
+  return { falsa, user, onSalvar, onFechar, pedidos, queryClient };
 }
 
 const salvar = (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Salvar' }));
@@ -274,7 +275,7 @@ describe('DialogoItem', () => {
     expect(screen.getByText('Uma entrada SRT ou SDI do vMix.')).toBeInTheDocument();
     await waitFor(() => expect(opcoes(input)).toContain('SRT-1 (SRT)'));
     expect(opcoes(input)).toEqual([
-      '— escolha o input —',
+      '— escolha a entrada —',
       'Câmera 1 (Capture)',
       'SRT-1 (SRT)',
       'SRT-2 (SRT)',
@@ -312,7 +313,7 @@ describe('DialogoItem', () => {
       const input = await screen.findByLabelText('Entrada do vMix');
       await waitFor(() =>
         expect(opcoes(input)).toEqual([
-          '— escolha o input —',
+          '— escolha a entrada —',
           'SRT 5000 (SRT)',
           'Sinal do ar (Capture)',
           'Vinheta (Video)',
@@ -326,7 +327,23 @@ describe('DialogoItem', () => {
       const input = await screen.findByLabelText('Entrada do vMix');
       await waitFor(() =>
         expect(opcoes(input)).toEqual([
-          '— escolha o input —',
+          '— escolha a entrada —',
+          'Contingência (Video)',
+          'SRT 5000 (SRT)',
+          'Sinal do ar (Capture)',
+          'Vinheta (Video)',
+        ]),
+      );
+    });
+
+    it('uma fixa com o título diferente do input de mesmo número não tira o input (as listas se leem em ritmos diferentes)', async () => {
+      // O número 2 no vMix é "Contingência", mas os fixos (lidos de novo) dizem que o 2 agora é outro título.
+      const fixos = fixosNos(1, 2, 3).map((fixo) => (fixo.numero === 2 ? { ...fixo, titulo: 'Outro título' } : fixo));
+      abrir({ inicial: SEM_ENTRADA, rotas: rotas(() => fixos) });
+      const input = await screen.findByLabelText('Entrada do vMix');
+      await waitFor(() =>
+        expect(opcoes(input)).toEqual([
+          '— escolha a entrada —',
           'Contingência (Video)',
           'SRT 5000 (SRT)',
           'Sinal do ar (Capture)',
@@ -337,7 +354,7 @@ describe('DialogoItem', () => {
 
     it('sem a resposta dos fixos, a lista não tira nenhuma', async () => {
       const TODAS = [
-        '— escolha o input —',
+        '— escolha a entrada —',
         'Rede Minas (Colour)',
         'Contingência (Video)',
         'Tela (Image)',
@@ -366,18 +383,17 @@ describe('DialogoItem', () => {
     });
 
     it('com erro nos fixos, a lista não tira nenhuma', async () => {
-      const { pedidos } = abrir({
+      const { queryClient } = abrir({
         inicial: SEM_ENTRADA,
         rotas: rotas(() => {
           throw falhaDaApi(422, ['vMix não respondeu (tempo esgotado)']);
         }),
       });
       const input = await screen.findByLabelText('Entrada do vMix');
-      await waitFor(() => expect(pedidos('/vmix/fixos')).toHaveLength(1));
-      // Deixa a consulta dos fixos assentar no erro antes de conferir.
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      // Só confere depois que a consulta dos fixos assentou no erro.
+      await waitFor(() => expect(queryClient.getQueryState(chaves.inputsFixos)?.status).toBe('error'));
       expect(opcoes(input)).toEqual([
-        '— escolha o input —',
+        '— escolha a entrada —',
         'Rede Minas (Colour)',
         'Contingência (Video)',
         'Tela (Image)',
@@ -395,7 +411,7 @@ describe('DialogoItem', () => {
       const input = await screen.findByLabelText('Entrada do vMix');
       await waitFor(() => expect(opcoes(input)).toContain('Vinheta (Video)'));
       expect(opcoes(input)).toEqual([
-        '— escolha o input —',
+        '— escolha a entrada —',
         'SRT 5000 (SRT)',
         'Sinal do ar (Capture)',
         'Vinheta (Video)',
@@ -411,14 +427,14 @@ describe('DialogoItem', () => {
     abrir({ inicial: LIVE, rotas: { 'GET /vmix/inputs': () => [INPUTS[0]] } });
     const input = await screen.findByLabelText('Entrada do vMix');
     await waitFor(() => expect(opcoes(input)).toContain('Câmera 1 (Capture)'));
-    expect(opcoes(input)).toEqual(['— escolha o input —', 'Câmera 1 (Capture)', 'SRT-9 (não está no vMix)']);
+    expect(opcoes(input)).toEqual(['— escolha a entrada —', 'Câmera 1 (Capture)', 'SRT-9 (não está no vMix)']);
     expect(screen.queryByText(/nenhum input SRT achado/)).toBeNull();
   });
 
   it('vMix fora: o input do item continua, com o aviso', async () => {
     abrir({ inicial: LIVE, rotas: { 'GET /vmix/inputs': () => { throw falhaDaApi(422, ['vMix não respondeu (tempo esgotado)']); } } });
-    expect(await screen.findByText('vMix não respondeu; a lista mostra só o input que o item já tem.')).toBeInTheDocument();
-    expect(opcoes(screen.getByLabelText('Entrada do vMix'))).toEqual(['— escolha o input —', 'SRT-9']);
+    expect(await screen.findByText('vMix não respondeu; a lista mostra só a entrada que o item já tem.')).toBeInTheDocument();
+    expect(opcoes(screen.getByLabelText('Entrada do vMix'))).toEqual(['— escolha a entrada —', 'SRT-9']);
     expect(screen.getByLabelText('Entrada do vMix')).toHaveValue('SRT-9');
   });
 
