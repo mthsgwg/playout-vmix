@@ -1,7 +1,7 @@
 import { estadoDesejado } from './estado-desejado';
 import { Executor, Ocorrencia } from './executor';
 import { linhaDoTempo } from './linha-do-tempo';
-import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
+import { Fato, GradeDoDia, ItemGravado, TEMPOS_PADRAO } from './tipos';
 import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
 import { GcFalso, VmixFalso, esvaziar, terminou } from './testes/portas-falsas';
 import { h, hms } from './testes/tempo';
@@ -83,6 +83,46 @@ describe('Executor', () => {
     const { vmix, aplicar } = montar(grade([gravado('G', 45, '12:00')]));
     await aplicar('12:20');
     expect(vmix.chamadas).toEqual(['12:20:00 carregar G:item C:/videos/G.mp4', '12:20:00 noAr carregado:G:item corte pos:1200000']);
+  });
+
+  describe('gravado com inicioMs (corte do começo)', () => {
+    const cortado = (extra: Partial<ItemGravado> = {}) =>
+      gravado('A', 28, '10:00', { arquivo: { caminho: 'C:/videos/A.mp4', duracaoMs: 28 * 60_000, inicioMs: 10_000 }, ...extra });
+
+    it('a entrada natural de um gravado com inicioMs 10_000 coloca na posição 10_000', async () => {
+      const { vmix, aplicar } = montar(grade([cortado()]));
+      await aplicar('09:58');
+      await aplicar('10:00');
+      expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:10000']);
+    });
+
+    it('a retomada de um gravado com inicioMs 10_000, 5 min depois do começo, coloca na posição 310_000', async () => {
+      const { vmix, aplicar } = montar(grade([cortado()]));
+      await aplicar('10:05');
+      expect(noAr(vmix.chamadas)).toEqual(['10:05:00 noAr carregado:A:item corte pos:310000']);
+    });
+
+    it('a nova tentativa depois de um corte que falhou soma o inicioMs à posição do relógio', async () => {
+      const { vmix, fatos, aplicar } = montar(grade([cortado(), gravado('B', 30, '11:00')]));
+      await aplicar('09:58');
+      vmix.falharNoAr('carregado:A:item');
+      await aplicar('10:00');
+      vmix.normalizarNoAr('carregado:A:item');
+      await aplicar('10:00:01');
+      expect(noAr(vmix.chamadas)).toEqual([
+        '10:00:00 noAr carregado:A:item corte pos:10000',
+        '10:00:00 noAr fixo:contingencia corte pos:0',
+        '10:00:01 noAr carregado:A:item corte pos:11000',
+      ]);
+      expect(fatos).toEqual([]);
+    });
+
+    it('sem inicioMs, a entrada natural continua na posição 0', async () => {
+      const { vmix, aplicar } = montar(grade([gravado('A', 28, '10:00')]));
+      await aplicar('09:58');
+      await aplicar('10:00');
+      expect(noAr(vmix.chamadas)).toEqual(['10:00:00 noAr carregado:A:item corte pos:0']);
+    });
   });
 
   it('retomada com menos de 30 s restantes vai para a contingência', async () => {

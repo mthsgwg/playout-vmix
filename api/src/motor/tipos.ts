@@ -14,9 +14,15 @@ export interface AcaoGc {
   duracaoMs: number;
 }
 
+/**
+ * Arquivo de vídeo. `duracaoMs` é a duração **no ar** (já descontados os cortes do começo e do fim); `inicioMs`, onde
+ * o arquivo entra (ms desde o começo dele), só existe quando > 0 (o gravado sem corte no começo não ganha a chave).
+ * A reserva de uma live nunca tem `inicioMs`.
+ */
 export interface Arquivo {
   caminho: string;
   duracaoMs: number;
+  inicioMs?: number;
 }
 
 interface ItemBase {
@@ -114,7 +120,7 @@ export const TEMPOS_PADRAO: Tempos = {
 export type Fonte =
   | { tipo: 'redeMinas' }
   | { tipo: 'contingencia' }
-  | { tipo: 'gravado'; itemId: string; caminho: string }
+  | { tipo: 'gravado'; itemId: string; caminho: string; inicioMs?: number }
   | { tipo: 'reserva'; itemId: string; caminho: string }
   | { tipo: 'live'; itemId: string; input: string };
 

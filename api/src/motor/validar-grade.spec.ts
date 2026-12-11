@@ -44,6 +44,28 @@ describe('validarGrade', () => {
     ]);
   });
 
+  it('inicioMs negativo, não inteiro ou não finito é problema', () => {
+    const comInicio = (id: string, inicioMs: number, fixoEm?: string) =>
+      gravado(id, 30, fixoEm, { arquivo: { caminho: `C:/videos/${id}.mp4`, duracaoMs: 30 * 60_000, inicioMs } });
+    expect(
+      validarGrade(
+        grade([
+          comInicio('A', 10_000, '10:00'),
+          comInicio('B', -1),
+          comInicio('C', 1.5),
+          comInicio('D', NaN),
+          comInicio('E', Infinity),
+          comInicio('F', 0),
+        ]),
+      ),
+    ).toEqual([
+      { tipo: 'valorInvalido', itemId: 'B' },
+      { tipo: 'valorInvalido', itemId: 'C' },
+      { tipo: 'valorInvalido', itemId: 'D' },
+      { tipo: 'valorInvalido', itemId: 'E' },
+    ]);
+  });
+
   it('data fora do formato AAAA-MM-DD', () => {
     expect(validarGrade(grade([gravado('A', 30, '10:00')], [], '29/11/2026'))).toEqual([{ tipo: 'dataInvalida' }]);
     expect(validarGrade(grade([gravado('A', 30, '10:00')], [], '2026-11-29 '))).toEqual([{ tipo: 'dataInvalida' }]);

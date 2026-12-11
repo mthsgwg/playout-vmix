@@ -35,6 +35,11 @@ function ehFixa(fonte: Fonte): fonte is Extract<Fonte, { tipo: PapelFixo }> {
   return fonte.tipo === 'redeMinas' || fonte.tipo === 'contingencia';
 }
 
+/** Onde o arquivo entra (ms desde o começo dele): o corte do começo do gravado; a reserva sempre entra do começo. */
+function inicioDoArquivo(fonte: FonteArquivo): number {
+  return fonte.tipo === 'gravado' ? (fonte.inicioMs ?? 0) : 0;
+}
+
 function chaveDoArquivo(fonte: FonteArquivo): string {
   return chaveCarga(fonte.itemId, fonte.tipo === 'gravado' ? 'item' : 'reserva');
 }
@@ -485,11 +490,13 @@ export class Executor {
       return;
     }
 
-    // Nova tentativa depois de um corte que falhou: sempre corte, na posição do relógio.
+    // Nova tentativa depois de um corte que falhou: sempre corte, na posição do relógio (a partir de onde o arquivo
+    // entra: o corte do começo).
     const retentando = this.arquivoEmFalha?.chave === chave;
+    const inicioMs = inicioDoArquivo(fonte);
     try {
-      if (retentando) await this.colocar({ tipo: 'carregado', chave }, CORTE, agora - segmento.inicio);
-      else await this.colocar({ tipo: 'carregado', chave }, transicao, natural ? 0 : agora - segmento.inicio);
+      if (retentando) await this.colocar({ tipo: 'carregado', chave }, CORTE, inicioMs + agora - segmento.inicio);
+      else await this.colocar({ tipo: 'carregado', chave }, transicao, inicioMs + (natural ? 0 : agora - segmento.inicio));
       this.marcarAplicada(pedido);
     } catch (erro) {
       // vMix sem resposta: não começa nem avança a sequência de falhas do arquivo (`arquivoEmFalha`); o arquivo segue

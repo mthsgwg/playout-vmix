@@ -79,7 +79,13 @@ function trechoGravado(item: ItemGravado, inicio: Instante, proximoFixo: Instant
           {
             inicio,
             fim,
-            fonte: { tipo: 'gravado', itemId: item.id, caminho: item.arquivo.caminho },
+            fonte: {
+              tipo: 'gravado',
+              itemId: item.id,
+              caminho: item.arquivo.caminho,
+              // Só quando há corte no começo: sem ele, a fonte fica como sempre foi (a grade é comparada por valor).
+              ...(item.arquivo.inicioMs !== undefined && { inicioMs: item.arquivo.inicioMs }),
+            },
             itemId: item.id,
             entrada: item.transicao,
           },

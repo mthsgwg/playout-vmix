@@ -21,6 +21,24 @@ describe('linhaDoTempo — gravados e horários', () => {
     ]);
   });
 
+  it('o gravado com duracaoMs 28 min e inicioMs 10 s acaba 28 min depois de entrar; o em seguida entra aí', () => {
+    // A duração já vem cortada (a API desconta os cortes): o motor não subtrai o inicioMs de nada.
+    const cortado = gravado('A', 28, '10:00', { arquivo: { caminho: 'C:/videos/A.mp4', duracaoMs: 28 * 60_000, inicioMs: 10_000 } });
+    const l = linhaDoTempo(grade([cortado, gravado('B', 30)]), [], T);
+    expect(faixas(l.segmentos)).toEqual([
+      '…-10:00:00 redeMinas',
+      '10:00:00-10:28:00 gravado A',
+      '10:28:00-10:58:00 gravado B',
+      '10:58:00-… redeMinas',
+    ]);
+    expect(l.segmentos[1].fonte).toEqual({ tipo: 'gravado', itemId: 'A', caminho: 'C:/videos/A.mp4', inicioMs: 10_000 });
+  });
+
+  it('sem inicioMs, a fonte do gravado não ganha a chave (nem undefined)', () => {
+    const l = linhaDoTempo(grade([gravado('A', 30, '10:00')]), [], T);
+    expect(l.segmentos[1].fonte).toStrictEqual({ tipo: 'gravado', itemId: 'A', caminho: 'C:/videos/A.mp4' });
+  });
+
   it('sobra antes de fixo vira contingência (R3)', () =>
     expect(
       faixas(linhaDoTempo(grade([gravado('A', 30, '10:00'), gravado('B', 30, '11:00')]), [], T).segmentos),

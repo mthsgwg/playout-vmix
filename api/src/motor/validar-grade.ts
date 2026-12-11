@@ -28,6 +28,12 @@ function valoresDoItem(item: Item): number[] {
   return valores;
 }
 
+/** O corte do começo do gravado, quando existe, é um número inteiro de ms, não negativo. */
+function inicioDoArquivoValido(item: Item): boolean {
+  if (item.tipo !== 'gravado' || item.arquivo.inicioMs === undefined) return true;
+  return Number.isInteger(item.arquivo.inicioMs) && item.arquivo.inicioMs >= 0;
+}
+
 function gcValido({ deslocamentoMs, duracaoMs }: AcaoGc): boolean {
   return Number.isFinite(deslocamentoMs) && Number.isFinite(duracaoMs) && deslocamentoMs >= 0 && duracaoMs > 0;
 }
@@ -49,7 +55,7 @@ export function validarGrade(grade: GradeDoDia): Problema[] {
     if (ids.has(item.id)) problemas.push({ tipo: 'idDuplicado', itemId: item.id });
     ids.add(item.id);
 
-    if (!valoresDoItem(item).every(Number.isFinite)) problemas.push({ tipo: 'valorInvalido', itemId: item.id });
+    if (!valoresDoItem(item).every(Number.isFinite) || !inicioDoArquivoValido(item)) problemas.push({ tipo: 'valorInvalido', itemId: item.id });
 
     if (item.inicio.tipo === 'fixo') {
       if (item.inicio.horario <= ultimoFixo) {
