@@ -5,7 +5,7 @@ import { escreverNoLog } from '../adaptadores/registrador';
 import { GradeEntidade } from '../grades/grade.entity';
 import { dataDe, horarioDe, somarDias } from '../grades/horarios';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
-import { trechoAtual } from '../grades/trechos';
+import { CHAVE_DO_DESFAZER, trechoAtual } from '../grades/trechos';
 import { Fato, GradeDoDia, Instante, Motor, SementesMotor } from '../motor';
 import { ConfigPlayout } from '../runtime/config';
 import { GanchosRuntime } from '../runtime/montagem';
@@ -129,6 +129,25 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
       manual: false,
     });
     this.manuais.delete(data);
+  }
+
+  /**
+   * As sementes da data como ficam quando a última continuação é desfeita, antes de o evento do desfazer ser gravado:
+   * as do banco sem ela (`sementesDoBanco`). O manual e o resumo do trecho de antes dela voltam.
+   */
+  sementesAoDesfazer(data: string): Promise<SementesMotor> {
+    return this.sementesDoBanco(data, true);
+  }
+
+  /**
+   * O contrário do `abrirTrecho`: a memória do runtime volta ao trecho anterior da data (`grade`, só o trecho), com as
+   * `sementes` de antes da continuação (`sementesAoDesfazer`). Depois de um reinício, o motor desse trecho pode nascer
+   * de novo (até 30 min depois do fim dele): ele nasce como nasceria sem a continuação, no manual se ela terminou no
+   * manual, e sem mandar o resumo outra vez. Com o motor da data rodando, 409 (quem chama já recusou antes).
+   */
+  desfazerTrecho(data: string, grade: GradeDoDia, sementes: SementesMotor): void {
+    if (this.runtime.dataEmAndamento === data) falhar(409, 'a grade está no ar; use Assumir manual');
+    this.gradesNoAr.definir(data, grade, sementes);
   }
 
   /** A grade armada da data na memória do runtime e o plano nominal dela; `null` se a data não tem grade armada. */
@@ -286,29 +305,35 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   }
 
   /**
-   * O que foi guardado da data: os fatos, na ordem; as chaves dos avisos já emitidos; e o manual, se o último evento
-   * `manual`/`retomar`/`continuar` gravado (pelo `id`: o `em` vem do relógio da máquina, que pode voltar) é `manual` (o
-   * trecho aberto por uma continuação começa no automático). O resumo do fim da grade emitido antes da última
-   * continuação é de um trecho encerrado: não conta, para o trecho atual mandar o seu. Espera antes a fila de
-   * gravações, para ler tudo o que já está na memória.
+   * O que foi guardado da data: os fatos, na ordem; as chaves dos avisos já emitidos; e o manual. Os eventos vão pelo
+   * `id` (o `em` vem do relógio da máquina, que pode voltar), e os `continuar` formam uma pilha: a continuação entra, o
+   * desfazer (`CHAVE_DO_DESFAZER`) tira a última. O manual é o do último `manual`/`retomar`, a menos que uma
+   * continuação que ainda vale tenha vindo depois dele (o trecho aberto por ela começa no automático). O resumo do fim
+   * da grade emitido antes da continuação do topo da pilha é de um trecho encerrado: não conta, para o trecho atual
+   * mandar o seu. Com a pilha vazia (nenhuma continuação, ou todas desfeitas), é como numa grade sem trechos: o manual
+   * e o resumo do trecho de antes voltam. `desfazendo`: como se o desfazer que vai ser gravado já estivesse no banco.
+   * Espera antes a fila de gravações, para ler tudo o que já está na memória.
    */
-  private async sementesDoBanco(data: string): Promise<SementesMotor> {
+  private async sementesDoBanco(data: string, desfazendo = false): Promise<SementesMotor> {
     await this.esperarGravacoes();
     const fatos = await this.fatos.find({ where: { data }, order: { id: 'ASC' } });
-    const eventos = await this.eventos.daData(data);
-    const ultimoDos = (...tipos: TipoEvento[]) =>
-      eventos
-        .filter((e) => tipos.includes(e.tipo))
-        .sort((a, b) => a.id - b.id)
-        .at(-1);
-    const modo = ultimoDos('manual', 'retomar', 'continuar');
-    const continuadaEm = ultimoDos('continuar')?.id ?? -Infinity;
+    const eventos = (await this.eventos.daData(data)).sort((a, b) => a.id - b.id);
+    // As continuações que valem, em pilha: cada `continuar` entra, e o do desfazer tira a última.
+    const continuacoes: number[] = [];
+    let modo: Evento | undefined;
+    for (const e of eventos) {
+      if (e.tipo === 'manual' || e.tipo === 'retomar') modo = e;
+      else if (e.tipo === 'continuar' && e.chave === CHAVE_DO_DESFAZER) continuacoes.pop();
+      else if (e.tipo === 'continuar') continuacoes.push(e.id);
+    }
+    if (desfazendo) continuacoes.pop();
+    const continuadaEm = continuacoes.at(-1) ?? -Infinity;
     const resumo = chaveDoResumo(data);
     const emitido = (e: Evento): boolean => e.chave !== resumo || e.id > continuadaEm;
     return {
       fatos: fatos.map((linha) => linha.fato),
       avisosEmitidos: eventos.flatMap((e) => (e.tipo === 'aviso' && e.chave !== null && emitido(e) ? [e.chave] : [])),
-      manual: modo?.tipo === 'manual',
+      manual: modo?.tipo === 'manual' && modo.id > continuadaEm,
     };
   }
 

@@ -507,7 +507,13 @@ export class Runtime {
     } catch (erro) {
       this.trechosEncerrados.set(grade.data, chaveDoTrecho(grade));
       const motivo = motivoDe(erro);
-      escreverNoLog(this.log, 'erro', `Grade de ${grade.data} não pôde ser usada (${motivo}); a data fica encerrada`);
+      // O trecho fica encerrado, não a data: um trecho novo dela (uma continuação) ainda ganha motor.
+      escreverNoLog(
+        this.log,
+        'erro',
+        `Grade de ${grade.data} não pôde ser usada (${motivo}); ela não vai ao ar ` +
+          '(na grade continuada, o trecho atual)',
+      );
       return null;
     }
     const inputs = inputsDasLives(grade);

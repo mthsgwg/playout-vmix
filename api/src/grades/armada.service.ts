@@ -38,7 +38,7 @@ import { dataDe, instante, textoDaData } from './horarios';
 import { paraGradeDoMotor } from './para-o-motor';
 import { congelar, ContextoDeResolucao, reescolherPastas, vemDePasta } from './resolucao';
 import { textoDoConflito, textoDoProblemaDeEdicao } from './textos';
-import { gravacoesDeTrechosEncerrados, itensDeTrechosEncerrados, trechoAtual } from './trechos';
+import { CHAVE_DO_DESFAZER, gravacoesDeTrechosEncerrados, itensDeTrechosEncerrados, trechoAtual } from './trechos';
 import { Congelado, EstadoDaContinuacao, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
 import { gradeMudou, proximaVersao } from './versao';
 
@@ -330,13 +330,20 @@ export class ArmadaService {
    * a tela as tenha mandado: guardadas, uma continuação seguinte as herdaria sem conferir. Só antes de o primeiro item
    * novo começar: o trecho que já terminou é 409, como na edição; o
    * primeiro item que já começou também; e com o motor do trecho já nascido (no preparo), 409, porque o caminho é
-   * "Assumir manual". Não passa pelo `conferirEdicao`, que recusaria o trecho anterior (ele está no passado). O evento
-   * é um `continuar`, que para as sementes (`sementesDoBanco`) vale o mesmo que o da continuação desfeita. Sem
-   * `recarregar`: o `aplicar` já pôs na memória a grade gravada, com as sementes que ela tinha, que são as do banco.
+   * "Assumir manual". Não passa pelo `conferirEdicao`, que recusaria o trecho anterior (ele está no passado).
+   *
+   * O runtime volta ao trecho anterior com as sementes de antes da continuação (`sementesAoDesfazer`): o manual e o
+   * resumo dele voltam, e um motor dele que nasça depois de um reinício (até 30 min depois do fim) nasce como nasceria
+   * sem a continuação, sem cortar o ar nem mandar o resumo de novo. O evento é um `continuar` com a chave
+   * `CHAVE_DO_DESFAZER`, que tira a continuação da pilha das sementes do banco (`sementesDoBanco`). Como o da
+   * continuação, ele é estado: se não grava, 500 (o desfazer vale, mas um reinício leria a continuação de pé). Sem
+   * `recarregar`: o `desfazerTrecho` já pôs na memória a grade gravada, com as sementes que o banco terá.
    */
   private async desfazerContinuacao(atual: GradeSalva, encerrados: ItemDia[]): Promise<GradeSalva> {
     const { data } = atual;
     const trecho = paraGradeDoMotor(trechoAtual(atual));
+    // Lidas antes das conferências: sem motor da data (senão, 409 abaixo), nada as muda até a troca.
+    const sementes = await this.playout.sementesAoDesfazer(data);
     // Das conferências à troca, sem `await`: todas veem o mesmo relógio e o mesmo motor.
     const agora = this.agora();
     this.recusarSeTerminou(trecho, this.playout.fatosDe(data), agora);
@@ -355,7 +362,7 @@ export class ArmadaService {
       gravacoes: gravacoesDeTrechosEncerrados(atual),
       trechos: atual.trechos.slice(0, -1),
     };
-    this.playout.aplicar(data, paraGradeDoMotor(trechoAtual(nova)), agora);
+    this.playout.desfazerTrecho(data, paraGradeDoMotor(trechoAtual(nova)), sementes);
 
     const versao = proximaVersao(atual.versao, agora);
     await this.gravarDepoisDeAplicar(data, () =>
@@ -364,7 +371,14 @@ export class ArmadaService {
         { itens: nova.itens, gravacoes: nova.gravacoes, trechos: nova.trechos, atualizadoEm: versao },
       ),
     );
-    await this.registrar(data, agora, 'continuar', `continuação da grade de ${diaMes(data)} desfeita`);
+    const texto = `continuação da grade de ${diaMes(data)} desfeita`;
+    if (!(await this.registrar(data, agora, 'continuar', texto, CHAVE_DO_DESFAZER))) {
+      falhar(
+        500,
+        'a continuação foi desfeita, mas isso não foi gravado: se o serviço reiniciar logo, a grade pode voltar ao ' +
+          'automático',
+      );
+    }
     return { ...nova, versao };
   }
 
@@ -578,11 +592,18 @@ export class ArmadaService {
 
   /**
    * O evento de uma mudança que já está no banco: `true` se gravou. Se ele não grava (o disco encheu, por exemplo), a
-   * mudança vale do mesmo jeito: uma linha no log, e o pedido segue (a continuação, que depende dele, responde 500).
+   * mudança vale do mesmo jeito: uma linha no log, e o pedido segue (a continuação e o desfazer dela, que dependem
+   * dele, respondem 500).
    */
-  private async registrar(data: string, em: Instante, tipo: TipoEvento, texto: string): Promise<boolean> {
+  private async registrar(
+    data: string,
+    em: Instante,
+    tipo: TipoEvento,
+    texto: string,
+    chave?: string,
+  ): Promise<boolean> {
     try {
-      await this.eventos.registrar({ data, em, tipo, texto: `${hora(em)} — ${texto}` });
+      await this.eventos.registrar({ data, em, tipo, chave, texto: `${hora(em)} — ${texto}` });
       return true;
     } catch (erro) {
       escreverNoLog(

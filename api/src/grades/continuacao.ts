@@ -32,7 +32,7 @@ export interface TrechoNoRuntime {
  * Rede Minas confirmada no ar, um GC sair ou a gravação parar), só no manual, que a continuação fecha na hora. Fora
  * do manual, não: a continuação passada ao motor antigo poria a contingência no buraco até o item novo, e ele fecha
  * sozinho até `PRAZO_PARA_FECHAR_A_GRADE_MS` depois do fim. O primeiro item novo começa a partir do maior entre agora
- * e o fim.
+ * e o fim; a grade terminou no fim (`terminouEm`, que a tela mostra no cabeçalho).
  */
 export function estadoDoTrecho(data: string, trecho: TrechoNoRuntime, agora: Instante): EstadoDaContinuacao {
   if (trecho.fim > agora && !trecho.encerrou) {
@@ -48,7 +48,12 @@ export function estadoDoTrecho(data: string, trecho: TrechoNoRuntime, agora: Ins
         `tente de novo até ${hora(trecho.fim + PRAZO_PARA_FECHAR_A_GRADE_MS)}, ou assuma o manual para fechar agora`,
     };
   }
-  return { pode: true, fechaOManual: trecho.motor !== null, minimo: Math.max(agora, trecho.fim) };
+  return {
+    pode: true,
+    fechaOManual: trecho.motor !== null,
+    minimo: Math.max(agora, trecho.fim),
+    terminouEm: trecho.fim,
+  };
 }
 
 /**

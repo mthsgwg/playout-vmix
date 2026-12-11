@@ -5,16 +5,22 @@ import { Instante } from '../motor';
 export type Tarefa =
   /** A conferência de cada data da semana seguinte, no dia e no horário da configuração. */
   | { tipo: 'semanal'; em: Instante; datas: string[] }
-  /** A conferência de uma grade armada, 1 h antes do primeiro item. */
-  | { tipo: 'antes'; em: Instante; data: string }
+  /**
+   * A conferência de uma grade armada, 1 h antes do primeiro item. Na grade continuada, a do trecho atual: 1 h antes do
+   * primeiro item dele, que vai em `trecho` (o `primeiroItemId`).
+   */
+  | { tipo: 'antes'; em: Instante; data: string; trecho?: string }
   /** O aviso de uma grade que não está armada, 1 h antes do primeiro item: a Rede Minas segue no ar. */
   | { tipo: 'naoArmada'; em: Instante; data: string; primeiro: Instante };
 
 export interface Calendario {
   /** O dia da semana (0 = domingo ... 6 = sábado) e o 'HH:MM' de Brasília da conferência semanal. */
   semanal: { diaSemana: number; horario: string };
-  /** Datas de hoje até hoje + 7 com modelo não vazio ou grade gerada, em ordem de data. */
-  dias: Array<{ data: string; primeiro: Instante; armada: boolean }>;
+  /**
+   * Datas de hoje até hoje + 7 com modelo não vazio ou grade gerada, em ordem de data. Na grade armada continuada,
+   * `primeiro` é o do trecho atual, e `trecho` o id do primeiro item dele; sem continuação, sem `trecho`.
+   */
+  dias: Array<{ data: string; primeiro: Instante; armada: boolean; trecho?: string }>;
 }
 
 const HORA_MS = 3_600_000;
@@ -42,19 +48,19 @@ export function tarefasEm(agora: Instante, cal: Calendario): Tarefa[] {
   for (const dia of cal.dias) {
     const em = dia.primeiro - HORA_MS;
     if (!naJanela(em, agora)) continue;
-    tarefas.push(
-      dia.armada
-        ? { tipo: 'antes', em, data: dia.data }
-        : { tipo: 'naoArmada', em, data: dia.data, primeiro: dia.primeiro },
-    );
+    if (!dia.armada) tarefas.push({ tipo: 'naoArmada', em, data: dia.data, primeiro: dia.primeiro });
+    else if (dia.trecho === undefined) tarefas.push({ tipo: 'antes', em, data: dia.data });
+    else tarefas.push({ tipo: 'antes', em, data: dia.data, trecho: dia.trecho });
   }
   return tarefas;
 }
 
 /**
  * Quem identifica a tarefa no registro de eventos: 'agenda:semanal:2026-12-11' (a data é a do dia da conferência),
- * 'agenda:antes:2026-12-12' ou 'agenda:naoArmada:2026-12-12' (a da grade).
+ * 'agenda:antes:2026-12-12' ou 'agenda:naoArmada:2026-12-12' (a da grade). A `antes` de um trecho aberto por uma
+ * continuação leva o primeiro item dele, 'agenda:antes:2026-12-12#tarde': a do trecho de antes, já feita, não a impede.
  */
 export function chaveDaTarefa(t: Tarefa): string {
-  return `agenda:${t.tipo}:${t.tipo === 'semanal' ? dataDe(t.em) : t.data}`;
+  const chave = `agenda:${t.tipo}:${t.tipo === 'semanal' ? dataDe(t.em) : t.data}`;
+  return t.tipo === 'antes' && t.trecho !== undefined ? `${chave}#${t.trecho}` : chave;
 }

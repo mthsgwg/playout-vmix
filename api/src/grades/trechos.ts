@@ -1,6 +1,12 @@
 import { instante } from './horarios';
 import { GravacaoModelo, ItemDia, Trecho } from './tipos';
 
+/**
+ * A chave do evento `continuar` que desfaz a última continuação (o da continuação não tem chave). As sementes do banco
+ * (`PlayoutService.sementesDoBanco`) leem os eventos `continuar` como uma pilha: a continuação entra, o desfazer tira.
+ */
+export const CHAVE_DO_DESFAZER = 'continuar:desfeita';
+
 /** O que um trecho precisa de uma grade: a `GradeSalva` serve, e a linha antiga do banco (`trechos` nulo) também. */
 export interface ComTrechos {
   data: string;

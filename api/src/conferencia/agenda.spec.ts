@@ -8,7 +8,7 @@ import { Registrador } from '../adaptadores/registrador';
 import { GradeEntidade } from '../grades/grade.entity';
 import { instante } from '../grades/horarios';
 import { ModeloEntidade } from '../grades/modelo.entity';
-import { ItemDia, ItemModelo, ItemModeloGravado } from '../grades/tipos';
+import { ItemDia, ItemModelo, ItemModeloGravado, Trecho } from '../grades/tipos';
 import { SistemaDeArquivos } from '../midia/arquivos';
 import { LeitorDeMidia } from '../midia/leitor-de-midia';
 import { Aviso, Instante, PortaAvisos } from '../motor';
@@ -107,6 +107,13 @@ describe('agenda: as tarefas de um instante', () => {
     expect(tarefasEm(em(SABADO, '09:00:00'), cal)).toEqual([]);
   });
 
+  it('grade continuada: a tarefa antes é do trecho atual, e leva o primeiro item dele', () => {
+    const cal = calendario([{ ...dia(SABADO, '17:00:00', true), trecho: 'tarde' }]);
+    expect(tarefasEm(em(SABADO, '16:00:00'), cal)).toEqual([
+      { tipo: 'antes', em: em(SABADO, '16:00:00'), data: SABADO, trecho: 'tarde' },
+    ]);
+  });
+
   it('a chave da tarefa: tipo e data', () => {
     expect(chaveDaTarefa({ tipo: 'semanal', em: em(SEXTA, '18:00:00'), datas: [SABADO, DOMINGO] })).toBe(
       'agenda:semanal:2026-12-11',
@@ -115,6 +122,10 @@ describe('agenda: as tarefas de um instante', () => {
     expect(
       chaveDaTarefa({ tipo: 'naoArmada', em: em(SABADO, '09:00:00'), data: SABADO, primeiro: em(SABADO, '10:00:00') }),
     ).toBe('agenda:naoArmada:2026-12-12');
+    // A da grade continuada leva o trecho: a da manhã, já feita, não a impede.
+    expect(chaveDaTarefa({ tipo: 'antes', em: em(SABADO, '16:00:00'), data: SABADO, trecho: 'tarde' })).toBe(
+      'agenda:antes:2026-12-12#tarde',
+    );
   });
 });
 
@@ -184,7 +195,7 @@ describe('agenda: o serviço', () => {
     eventos(): Promise<Evento[]>;
     /** O modelo do dia da semana (0 = domingo ... 6 = sábado). */
     modelo(diaSemana: number, itens?: ItemModelo[]): Promise<void>;
-    grade(data: string, armada: boolean, itens?: ItemDia[]): Promise<void>;
+    grade(data: string, armada: boolean, itens?: ItemDia[], trechos?: Trecho[]): Promise<void>;
   }
 
   /** As peças de um serviço aberto: o que o teste grava e lê direto no banco. */
@@ -199,8 +210,9 @@ describe('agenda: o serviço', () => {
       modelo: async (diaSemana, itens = [jornal('10:00:00')]) => {
         await modelos.save({ diaSemana, itens, gravacoes: [], atualizadoEm: 1 });
       },
-      grade: async (data, armada, itens = [jornalDoDia('10:00:00', armada)]) => {
-        await grades.save({ data, armada, armadaEm: armada ? 1 : null, itens, gravacoes: [], atualizadoEm: 1 });
+      grade: async (data, armada, itens = [jornalDoDia('10:00:00', armada)], trechos) => {
+        const armadaEm = armada ? 1 : null;
+        await grades.save({ data, armada, armadaEm, itens, gravacoes: [], trechos, atualizadoEm: 1 });
       },
     };
   }
@@ -361,6 +373,34 @@ describe('agenda: o serviço', () => {
       expect(textosDosAvisos()).toEqual([
         '10h30 — a grade de sábado 12/12 não está armada: às 11h30 (primeiro item) a Rede Minas segue no ar',
         expect.stringMatching(/^10h30 — conferência de domingo 13\/12: /),
+      ]);
+    });
+
+    it('grade continuada: a conferência de 1 h antes do trecho novo, uma vez, mesmo com a da manhã feita', async () => {
+      const servico = await subir(iso(SABADO, '13:00:00'));
+      const jornal = jornalDoDia('14:00:00', true);
+      await servico.grade(SABADO, true, [jornal]);
+      await servico.rodarEm(em(SABADO, '13:00:00'));
+      // Continuada às 15h20 com a Tarde às 17h00.
+      const tarde: ItemDia = { ...jornalDoDia('17:00:00', true), id: 'tarde', nome: 'Tarde' };
+      const trechos = [{ primeiroItemId: 'tarde', abertoEm: em(SABADO, '15:20:00') }];
+      await servico.grade(SABADO, true, [jornal, tarde], trechos);
+      const conferir = jest.spyOn(servico.conferencia, 'conferir');
+
+      await servico.rodarEm(em(SABADO, '15:59:00'));
+      expect(conferir).not.toHaveBeenCalled();
+      await servico.rodarEm(em(SABADO, '16:00:00'));
+      await servico.rodarEm(em(SABADO, '16:05:00'));
+      expect(conferir.mock.calls).toEqual([[SABADO, { avisar: true }]]);
+      expect(textosDosAvisos()).toEqual([
+        expect.stringMatching(/^13h00 — conferência de sábado 12\/12: /),
+        expect.stringMatching(/^16h00 — conferência de sábado 12\/12: /),
+      ]);
+      expect(resumo(await servico.eventos()).map((e) => [e.tipo, e.chave])).toEqual([
+        ['conferencia', null],
+        ['agenda', 'agenda:antes:2026-12-12'],
+        ['conferencia', null],
+        ['agenda', 'agenda:antes:2026-12-12#tarde'],
       ]);
     });
 

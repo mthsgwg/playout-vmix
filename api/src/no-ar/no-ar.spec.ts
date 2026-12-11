@@ -548,6 +548,44 @@ describe('no ar (o runtime dentro do serviço)', () => {
       });
     });
 
+    it('sementes do banco: o desfazer tira a última continuação, e o manual e o resumo de antes voltam', async () => {
+      const servico = await subir(iso(SABADO, '17:30:00'));
+      const resumo = `resumo:${SABADO}`;
+      const evento = (tipo: TipoEvento, em: Instante, chave: string | null = null) => ({
+        data: SABADO,
+        em,
+        tipo,
+        chave,
+        texto: tipo,
+      });
+      const desfeita = (em: Instante) => evento('continuar', em, 'continuar:desfeita');
+      // A manhã terminou no manual e mandou o resumo; a continuação das 15h20 foi desfeita às 15h30.
+      await servico.eventos.insert([
+        evento('manual', t('10:05')),
+        evento('aviso', t('11:00'), resumo),
+        evento('continuar', t('15:20')),
+        desfeita(t('15:30')),
+      ]);
+      await continuada(servico);
+      expect(sementesNaMemoria(servico)).toEqual({ fatos: [], avisosEmitidos: [resumo], manual: true });
+
+      // Continuada às 15h40 (o trecho dela mandou o resumo às 16h30) e de novo às 17h00, e esta desfeita: vale a das
+      // 15h40, que tira o manual da manhã e o resumo dela, mas não o do trecho dela.
+      await servico.eventos.insert([
+        evento('continuar', t('15:40')),
+        evento('aviso', t('16:30'), resumo),
+        evento('continuar', t('17:00')),
+        desfeita(t('17:05')),
+      ]);
+      await servico.playout.recarregar(SABADO);
+      expect(sementesNaMemoria(servico)).toEqual({ fatos: [], avisosEmitidos: [resumo], manual: false });
+
+      // Desfeita também a das 15h40: a manhã volta inteira, com o manual e o resumo dela.
+      await servico.eventos.insert(desfeita(t('17:10')));
+      await servico.playout.recarregar(SABADO);
+      expect(sementesNaMemoria(servico)).toEqual({ fatos: [], avisosEmitidos: [resumo, resumo], manual: true });
+    });
+
     it('abrirTrecho começa no automático e sem o resumo emitido', async () => {
       const servico = await subir(iso(SABADO, '09:55:00'));
       await armar(servico, SABADO, [gravadoArmado('abertura', 'Abertura', 30, '10:00:00')]);

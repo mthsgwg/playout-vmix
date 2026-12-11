@@ -426,7 +426,8 @@ describe('Runtime — vida do motor', () => {
     await ciclo(h('09:00') + 250);
     expect(runtime.motor).toBeNull();
     expect(linhas).toEqual([
-      'erro: Grade de 2026-11-29 não pôde ser usada (grade inválida: primeiroNaoFixo); a data fica encerrada',
+      'erro: Grade de 2026-11-29 não pôde ser usada (grade inválida: primeiroNaoFixo); ela não vai ao ar (na grade ' +
+        'continuada, o trecho atual)',
     ]);
     fonte.grade = grade([gravado('A', 30, '10:00')]);
     await ciclo(h('10:00'));

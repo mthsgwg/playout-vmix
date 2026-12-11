@@ -6,6 +6,7 @@ import { GradeEntidade } from '../grades/grade.entity';
 import { primeiroHorario } from '../grades/grades.service';
 import { dataDe, diaDaSemana, instante, somarDias, textoDaData } from '../grades/horarios';
 import { ModelosService } from '../grades/modelos.service';
+import { trechoAtual } from '../grades/trechos';
 import { hora, Instante } from '../motor';
 import { ConfigPlayout } from '../runtime/config';
 import { CONFIG, DEPENDENCIAS, DependenciasServico, LACOS } from '../servico/dependencias';
@@ -98,7 +99,10 @@ export class AgendaService implements OnModuleInit, BeforeApplicationShutdown {
     }
   }
 
-  /** Os dias de hoje a hoje + 7 que têm grade com itens, ou modelo com itens se a data não tem grade. */
+  /**
+   * Os dias de hoje a hoje + 7 que têm grade com itens, ou modelo com itens se a data não tem grade. Da grade armada
+   * continuada vale o trecho atual (`trechoAtual`): o primeiro item dele, e o id dele em `trecho`.
+   */
   private async calendario(agora: Instante): Promise<Calendario> {
     const hoje = dataDe(agora);
     const linhas = await this.grades.find({ where: { data: Between(hoje, somarDias(hoje, DIAS_A_FRENTE)) } });
@@ -109,11 +113,14 @@ export class AgendaService implements OnModuleInit, BeforeApplicationShutdown {
     for (let i = 0; i <= DIAS_A_FRENTE; i++) {
       const data = somarDias(hoje, i);
       const grade = gradesPorData.get(data);
+      const trecho = grade?.armada ? grade.trechos?.at(-1)?.primeiroItemId : undefined;
       // A grade da data vale mais que o modelo, mesmo vazia: um dia sem itens não tem primeiro.
-      const itens = grade?.itens ?? modelosPorDia.get(diaDaSemana(data))?.itens ?? [];
+      const itens =
+        (grade?.armada ? trechoAtual(grade).itens : grade?.itens) ?? modelosPorDia.get(diaDaSemana(data))?.itens ?? [];
       const primeiro = primeiroHorario(itens);
       if (primeiro === null) continue;
-      dias.push({ data, primeiro: instante(data, primeiro), armada: grade?.armada ?? false });
+      const dia = { data, primeiro: instante(data, primeiro), armada: grade?.armada ?? false };
+      dias.push(trecho === undefined ? dia : { ...dia, trecho });
     }
     return { semanal: this.config.conferencia.semanal, dias };
   }

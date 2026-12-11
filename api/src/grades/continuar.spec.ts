@@ -494,6 +494,81 @@ describe('continuar a grade armada de hoje depois que ela terminou', () => {
     expect(resumos(segundo)).toHaveLength(1);
   });
 
+  describe('desfazer a continuação e reiniciar antes de a grade da manhã fechar pelo prazo', () => {
+    /** A grade de A terminada em manual, continuada às 14h40 (o motor da manhã fecha na hora) com B às 16h00. */
+    async function continuadaNoManual(banco: string): Promise<{ servico: Servico; versao: number }> {
+      const { servico, grade } = await noManualFechando(banco);
+      const res = await continuar(servico, { itens: [B()], gravacoes: [], versao: grade.versao });
+      expect(res.status).toBe(200);
+      expect(servico.playout.dataEmAndamento).toBeNull();
+      return { servico, versao: res.body.versao };
+    }
+    const desfazer = (servico: Servico, versao: number) =>
+      servico.teste.http.put(`/api/grades/${SABADO}`).send({ itens: [A], gravacoes: [], versao });
+
+    /** O motor da manhã, depois do reinício: no manual, sem mexer no ar e sem mandar o resumo de novo. */
+    async function manhaNoManual(segundo: Servico): Promise<void> {
+      await segundo.ciclo(t('14:50'));
+      expect(noAr(segundo.rt.vmix.chamadas)).toEqual([]);
+      expect(resumos(segundo)).toEqual([]);
+      expect(segundo.playout.runtime.motor?.grade.itens.map((item) => item.id)).toEqual(['a']);
+      expect(segundo.playout.runtime.motor?.manual).toBe(true);
+      await segundo.ciclo(t('14:55'));
+      expect(noAr(segundo.rt.vmix.chamadas)).toEqual([]);
+      expect(resumos(segundo)).toEqual([]);
+    }
+
+    it('desfazer e depois reiniciar: o motor da manhã volta no manual, como sem a continuação', async () => {
+      const banco = join(pasta, 'playout.sqlite');
+      const { servico: primeiro, versao } = await continuadaNoManual(banco);
+      primeiro.teste.relogio.agora = t('14:45');
+      expect((await desfazer(primeiro, versao)).status).toBe(200);
+      const [continuou, desfez] = (await primeiro.eventos.find({ order: { id: 'ASC' } })).filter(
+        (e) => e.tipo === 'continuar',
+      );
+      expect(continuou.chave).toBeNull();
+      expect(desfez).toMatchObject({
+        chave: 'continuar:desfeita',
+        texto: '14h45 — continuação da grade de 12/12 desfeita',
+      });
+      await fechar(primeiro);
+
+      await manhaNoManual(await subir(noSabado('14:50:00'), banco));
+    });
+
+    it('reiniciar e depois desfazer: o mesmo', async () => {
+      const banco = join(pasta, 'playout.sqlite');
+      const { servico: primeiro, versao } = await continuadaNoManual(banco);
+      await fechar(primeiro);
+
+      const segundo = await subir(noSabado('14:45:00'), banco);
+      await segundo.ciclo(t('14:45'));
+      expect(segundo.playout.dataEmAndamento).toBeNull();
+      expect((await desfazer(segundo, versao)).status).toBe(200);
+      await manhaNoManual(segundo);
+    });
+
+    it('o evento do desfazer que não grava: 500, e o desfazer vale no banco e no runtime', async () => {
+      const { servico, versao } = await continuadaNoManual(join(pasta, 'playout.sqlite'));
+      servico.teste.relogio.agora = t('14:45');
+      jest
+        .spyOn(servico.teste.app.get(EventosService), 'registrar')
+        .mockRejectedValueOnce(new Error('SQLITE_FULL: database or disk is full'));
+      const res = await desfazer(servico, versao);
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual(
+        recusa(
+          500,
+          'a continuação foi desfeita, mas isso não foi gravado: se o serviço reiniciar logo, a grade pode voltar ao ' +
+            'automático',
+        ),
+      );
+      expect((await guardada(servico)).trechos).toEqual([]);
+      for (const hora of ['15:50', '16:00']) await servico.ciclo(t(hora));
+      expect(servico.playout.dataEmAndamento).toBeNull();
+    });
+  });
+
   it('a gravação da manhã sem parar não liga a gravação da tarde', async () => {
     const servico = await subir(noSabado('13:45:00'));
     const grade = await armada(servico, [A], [{ horario: '08:00:00', comando: 'iniciar' }]);
@@ -627,23 +702,26 @@ describe('continuar a grade armada de hoje depois que ela terminou', () => {
         pode: true,
         fechaOManual: true,
         minimo: t('14:40'),
+        terminouEm: t('14:30'),
       });
       // Só lê: o motor antigo segue vivo.
       expect(servico.playout.dataEmAndamento).toBe(SABADO);
     });
 
-    it('terminada: pode, sem fechar nada; o mínimo é o fim do que foi ao ar, se o relógio está antes', async () => {
+    it('terminada: pode, sem fechar nada; terminou no fim, que é o mínimo se o relógio está antes', async () => {
       const { servico } = await terminada();
       expect(await servico.armada.estadoDaContinuacao(SABADO)).toEqual({
         pode: true,
         fechaOManual: false,
         minimo: t('15:20'),
+        terminouEm: t('14:30'),
       });
       servico.teste.relogio.agora = t('14:20');
       expect(await servico.armada.estadoDaContinuacao(SABADO)).toEqual({
         pode: true,
         fechaOManual: false,
         minimo: t('14:30'),
+        terminouEm: t('14:30'),
       });
     });
   });
@@ -939,9 +1017,19 @@ describe('continuar a grade armada de hoje depois que ela terminou', () => {
         motivo: 'a grade de sábado 12/12 ainda não terminou; edite os itens que não começaram',
       });
       const { servico: noManual } = await noManualFechando();
-      expect(await continuacao(noManual)).toEqual({ pode: true, fechaOManual: true, minimo: t('14:40') });
+      expect(await continuacao(noManual)).toEqual({
+        pode: true,
+        fechaOManual: true,
+        minimo: t('14:40'),
+        terminouEm: t('14:30'),
+      });
       const { servico: terminou } = await terminada();
-      expect(await continuacao(terminou)).toEqual({ pode: true, fechaOManual: false, minimo: t('15:20') });
+      expect(await continuacao(terminou)).toEqual({
+        pode: true,
+        fechaOManual: false,
+        minimo: t('15:20'),
+        terminouEm: t('14:30'),
+      });
     });
 
     it('a prévia da grade continuada é só a do trecho atual', async () => {

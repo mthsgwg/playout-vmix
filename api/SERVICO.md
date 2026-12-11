@@ -158,7 +158,10 @@ repete (nem depois de um reinício). O resumo de cada conferência vai para o Te
 e fica no registro da data.
 
 - **Semanal**: no dia e na hora de `conferencia.semanal`, confere cada data dos próximos 7 dias que tem grade ou modelo.
-- **1 h antes**: confere uma grade **armada** 1 h antes do primeiro item.
+- **1 h antes**: confere uma grade **armada** 1 h antes do primeiro item. Na grade
+  [continuada](#continuar-a-grade), 1 h antes do primeiro item do **trecho atual**: cada trecho ganha a sua, mesmo com
+  a da manhã já feita (a chave da tarefa leva o primeiro item do trecho, `agenda:antes:2026-12-11#<id>`; a da grade sem
+  continuação segue `agenda:antes:2026-12-11`).
 - **Grade não armada**: 1 h antes do primeiro item de uma grade que não está armada (ou que ainda é só o modelo), avisa
   que a Rede Minas segue no ar.
 
@@ -172,10 +175,8 @@ O que a agenda **não** faz, sem avisar:
 - **Serviço parado a janela inteira**: a tarefa cuja janela de 10 min passou com o serviço desligado não acontece
   depois.
 - **Grade armada em cima da hora**: armada depois da janela de 1 h antes (a menos de 50 min do primeiro item), a grade
-  fica sem essa conferência; o aviso de grade não armada, se saiu, já saiu. Confira-a pela tela.
-- **Grade continuada**: a conferência de 1 h antes olha o primeiro item da grade **inteira** (o da manhã), que já
-  passou; o trecho novo de uma [continuação](#continuar-a-grade) não ganha a dele. Confira-o pela tela (**Conferir**, que
-  olha só o trecho atual) antes de ele começar.
+  fica sem essa conferência; o aviso de grade não armada, se saiu, já saiu. Confira-a pela tela. O mesmo vale para uma
+  [continuação](#continuar-a-grade) feita a menos de 50 min do primeiro item novo (**Conferir** olha só o trecho atual).
 - **Conferência semanal demorada**: as tarefas rodam uma depois da outra, e a semanal confere as datas uma a uma (com o
   ffprobe de cada arquivo). Se ela passar de 10 min, a tarefa de 1 h antes que vencer nesse meio-tempo pode perder a
   janela.
@@ -303,7 +304,7 @@ desarmar ou assumir o manual.
 | `GET /api/modelos/:dia/plano` | O plano do modelo na próxima data com esse dia da semana (hoje, se hoje é ele): o horário previsto de cada item, as contingências, os conflitos e os problemas, com os vídeos que as pastas têm hoje. Dia sem modelo: 404. |
 | `PUT /api/modelos/:dia` | Troca o modelo do dia (`itens`, `gravacoes` e, opcional, `versao`); sem itens, o dia fica sem modelo. Com `versao` que já não é a do modelo: 409 (veja [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)). |
 | `GET /api/grades?de=&ate=` | As grades de `de` a `ate`, as duas inclusive, com `ate` até 31 dias depois de `de` (até 32 datas): data, se está armada, quantos itens, o primeiro horário. |
-| `GET /api/grades/:data` | A grade da data, a prévia do arquivo de cada item, as exceções da data e se ela pode ser continuada: `{ "grade", "previa", "excecoes", "continuacao" }`. A `grade` leva a `versao` e os `trechos`. Na grade armada, `previa[].maisNovo` traz o episódio que a pasta escolheria agora, quando é outro que o congelado (veja [Episódio mais novo](#episódio-mais-novo-na-grade-armada)). Na grade continuada, a prévia é só a do trecho atual. `continuacao` é `{ "pode": true, "fechaOManual", "minimo" }` ou `{ "pode": false, "motivo" }` (veja [Continuar a grade](#continuar-a-grade)). |
+| `GET /api/grades/:data` | A grade da data, a prévia do arquivo de cada item, as exceções da data e se ela pode ser continuada: `{ "grade", "previa", "excecoes", "continuacao" }`. A `grade` leva a `versao` e os `trechos`. Na grade armada, `previa[].maisNovo` traz o episódio que a pasta escolheria agora, quando é outro que o congelado (veja [Episódio mais novo](#episódio-mais-novo-na-grade-armada)). Na grade continuada, a prévia é só a do trecho atual. `continuacao` é `{ "pode": true, "fechaOManual", "minimo", "terminouEm" }` ou `{ "pode": false, "motivo" }` (veja [Continuar a grade](#continuar-a-grade)). |
 | `GET /api/grades/:data/plano` | O plano da grade da data: o horário previsto de cada item, as contingências, os conflitos e os problemas (vídeo que falta, input que não existe), antes de armar. A grade armada vem do que foi congelado; as outras, dos vídeos que as pastas têm agora. Na grade continuada, um plano por trecho, juntos na ordem: o intervalo entre dois trechos não é contingência. Sem grade: 404. |
 | `POST /api/grades/:data/gerar` | Copia o modelo do dia da semana para a data; com grade já gravada, só com `{ "substituir": true }`. |
 | `PUT /api/grades/:data` | Troca os itens (`itens`, `gravacoes` e, opcional, `versao`): o rascunho inteiro, ou, na grade armada, só o que ainda não começou. A grade armada que já terminou não se edita mais (409); a continuada só muda o trecho atual (veja [Editar e desfazer depois de continuar](#editar-e-desfazer-depois-de-continuar)). Com `versao` que já não é a da grade: 409 (veja [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)). |
@@ -374,7 +375,8 @@ POST /api/grades/2026-12-11/continuar
   Responde 200 com a grade: os itens e as gravações acrescentados, os `trechos` e a `versao` nova.
 - **Quando:** só a grade **armada de hoje**, e só depois que o trecho atual **terminou**: todas as janelas dele fecharam
   (pela linha do tempo, com os fatos), ou o runtime o encerrou. O `continuacao` de `GET /api/grades/:data` diz se pode,
-  com o mesmo texto da recusa.
+  com o mesmo texto da recusa; quando pode, diz também quando a grade terminou (`terminouEm`: o fim do trecho atual pela
+  linha do tempo com os fatos, que a tela mostra como `terminou às 15h02`).
 - **Os itens novos:** pelo menos um. O **primeiro tem horário fixo** e começa **depois de agora e não antes do
   `minimo`** (o maior entre agora e o fim do que foi ao ar): é ele que mantém a Rede Minas no ar até lá, e não a
   contingência. Os ids não podem repetir os da grade. Passam pelo `validarGrade` do trecho novo e são congelados como no
@@ -435,8 +437,13 @@ inteira) vale para os itens novos. O que é dos trechos que **terminaram** fica 
 - **tirar o primeiro item novo** faz o seguinte virar o primeiro do trecho, e ele também precisa de horário fixo (400:
   `item "c": o primeiro item da grade precisa ter horário fixo (não pode ser "emSeguida")`, com o id do item);
 - **tirar todos os itens novos desfaz a continuação:** o trecho sai de `trechos`, a grade volta a "terminou" (e pode ser
-  continuada de novo), e as gravações do trecho desfeito saem com ele, mesmo que a tela as mande. Grava o evento
-  `continuar`: `16h05 — continuação da grade de 11/12 desfeita`;
+  continuada de novo), e as gravações do trecho desfeito saem com ele, mesmo que a tela as mande. O trecho anterior volta
+  como estava antes da continuação, com o manual dele e o resumo que já saiu: se o serviço reiniciar até 30 min depois
+  do fim dele, o motor dele nasce de novo como nasceria sem a continuação (no manual, se ele terminou no manual), sem
+  cortar o ar nem mandar o resumo outra vez. Grava o evento `continuar` com a chave `continuar:desfeita`: `16h05 —
+  continuação da grade de 11/12 desfeita`. Como o da continuação, esse evento é o que vale depois de um reinício: se ele
+  não grava, 500 (`a continuação foi desfeita, mas isso não foi gravado: se o serviço reiniciar logo, a grade pode voltar
+  ao automático`), e o desfazer vale do mesmo jeito;
 - desfazer só antes de o primeiro item novo começar **e** antes do preparo dele (10 min antes). Depois, 409: `a grade de
   sexta 11/12 já terminou e não pode mais ser editada` (o trecho acabou), `"Jornal" já começou e não pode mudar` (o
   primeiro item já começou) ou `a continuação já está no preparo; para ela não ir ao ar, use Assumir manual` (o motor do
@@ -448,9 +455,12 @@ novos antes de começarem.
 #### Depois de um reinício
 
 O serviço guarda os `trechos` no banco e carrega só o trecho atual: o motor nasce dele (no preparo do primeiro item, ou
-no meio dele, como numa grade comum), nunca refaz a manhã. O evento `continuar` mais recente (da continuação ou do
-desfazer) é o que diz que o trecho atual começa no **automático**: o `manual` de antes dele não volta. E o resumo do fim
-da grade que saiu antes da continuação não conta como já emitido: o trecho atual manda o dele.
+no meio dele, como numa grade comum), nunca refaz a manhã. Os eventos `continuar` da data, na ordem em que foram
+gravados, formam uma pilha: a continuação entra, o desfazer (a chave `continuar:desfeita`) tira a última. A continuação
+que ficou no topo é o que diz que o trecho atual começa no **automático**: um `manual` de antes dela não volta (um
+`manual` ou `retomar` depois dela vale). E o resumo do fim da grade que saiu antes dela não conta como já emitido: o
+trecho atual manda o dele. Com a pilha vazia (nenhuma continuação, ou todas desfeitas), é como numa grade sem trechos:
+o último `manual`/`retomar` decide, e o resumo que já saiu não sai de novo.
 
 #### Encerramento por trecho
 
