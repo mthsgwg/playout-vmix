@@ -127,6 +127,43 @@ describe('ListaDeItens — modo data', () => {
     expect(screen.queryByText('congelado')).toBeNull();
   });
 
+  describe('gravado com cortes', () => {
+    const cortado = (inicioMs: number, fimMs: number): ItemModelo => ({ ...MISSA, cortes: { inicioMs, fimMs } });
+
+    it('o gravado de 30 min cortado em 1 min mostra 29 min no ar (arquivo 30 min)', () => {
+      desenhar({ itens: [cortado(30_000, 30_000), NOVELA, CULTO] });
+      expect(within(linha('Missa')).getByText('· 29 min no ar (arquivo 30 min) · 11/12 08:00')).toBeInTheDocument();
+      expect(within(linha('Missa')).queryByText('· 30 min · 11/12 08:00')).toBeNull();
+      // Sem cortes, a duração do arquivo, como sempre.
+      expect(within(linha('Novela')).getByText('· 20 min · 10/12 09:00')).toBeInTheDocument();
+    });
+
+    it('só o começo, ou só o fim, também', () => {
+      desenhar({ itens: [cortado(60_000, 0), NOVELA, CULTO] });
+      expect(within(linha('Missa')).getByText(/· 29 min no ar \(arquivo 30 min\)/)).toBeInTheDocument();
+      cleanup();
+      desenhar({ itens: [cortado(0, 10 * MIN), NOVELA, CULTO] });
+      expect(within(linha('Missa')).getByText(/· 20 min no ar \(arquivo 30 min\)/)).toBeInTheDocument();
+    });
+
+    it('cortes que não deixam nada no ar: a duração do arquivo, sem "no ar" (o plano já avisa do problema)', () => {
+      desenhar({ itens: [cortado(15 * MIN, 15 * MIN), NOVELA, CULTO] });
+      expect(within(linha('Missa')).getByText('· 30 min · 11/12 08:00')).toBeInTheDocument();
+      expect(linha('Missa')).not.toHaveTextContent('no ar (arquivo');
+    });
+
+    it('sem a duração do arquivo (ffprobe não leu), só a data', () => {
+      const plano: PlanoPrevisto = {
+        ...PLANO,
+        itens: PLANO.itens.map((p) =>
+          p.itemId === 'missa' && p.arquivo !== null ? { ...p, arquivo: { ...p.arquivo, duracaoMs: null } } : p,
+        ),
+      };
+      desenhar({ itens: [cortado(30_000, 30_000), NOVELA, CULTO], plano });
+      expect(within(linha('Missa')).getByText('· 11/12 08:00')).toBeInTheDocument();
+    });
+  });
+
   it('as exceções da data: selo no item e "Tirados só nesta data"', () => {
     desenhar({ excecoes: { itens: { novela: 'incluido', culto: 'alterado' }, tirados: ['Jornal', 'Angelus'] } });
     expect(within(linha('Novela')).getByText('incluído só nesta data')).toBeInTheDocument();

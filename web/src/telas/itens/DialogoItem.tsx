@@ -6,9 +6,10 @@ import { Button } from '@/componentes/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/componentes/ui/dialog';
 import { Input } from '@/componentes/ui/input';
 import { Label } from '@/componentes/ui/label';
+import { restante } from '@/lib/tempo';
 import { cn } from '@/lib/utils';
-import { CampoOrigem, Opcao } from './CampoOrigem';
-import { doItem, novoGc, paraItem, type GcFormulario, type ItemFormulario } from './formulario';
+import { CampoOrigem, Opcao, usePreviaAtrasada } from './CampoOrigem';
+import { doItem, lerCorte, novoGc, paraItem, type GcFormulario, type ItemFormulario } from './formulario';
 import { validarItem } from './validar';
 
 /** O `<select>` com a cara do `Input`. */
@@ -91,6 +92,53 @@ function CamposDaLive({ f, data, mudar }: { f: ItemFormulario; data: string; mud
           onMudar={(reserva) => mudar({ reserva })}
         />
       </div>
+    </div>
+  );
+}
+
+/**
+ * Pular no começo e cortar no fim do vídeo gravado. Com a duração do arquivo conhecida (a prévia da origem; é a mesma
+ * consulta do "Hoje entraria", sem pedido a mais) e algum corte, mostra quanto vai ao ar; se os cortes comem o vídeo
+ * inteiro, só avisa (salvar continua livre: a API confere ao armar).
+ */
+function CamposDeCorte({ f, data, mudar }: { f: ItemFormulario; data: string; mudar: Mudar }) {
+  const id = useId();
+  const duracaoMs = usePreviaAtrasada(f.origem, data).data?.duracaoMs ?? null;
+  const inicioMs = lerCorte(f.pularInicio);
+  const fimMs = lerCorte(f.cortarFim);
+  const cortadoMs = inicioMs === null || fimMs === null ? 0 : inicioMs + fimMs;
+
+  return (
+    <div className="mt-3 grid grid-cols-2 gap-4">
+      <Campo id={`${id}-pular`} rotulo="Pular no começo" dica="Vazio: sem corte.">
+        <Input
+          id={`${id}-pular`}
+          className="tabular-nums"
+          placeholder="mm:ss"
+          value={f.pularInicio}
+          onChange={(e) => mudar({ pularInicio: e.target.value })}
+        />
+      </Campo>
+      <Campo id={`${id}-cortar`} rotulo="Cortar no fim" dica="Vazio: sem corte.">
+        <Input
+          id={`${id}-cortar`}
+          className="tabular-nums"
+          placeholder="mm:ss"
+          value={f.cortarFim}
+          onChange={(e) => mudar({ cortarFim: e.target.value })}
+        />
+      </Campo>
+      {duracaoMs !== null && cortadoMs > 0 && (
+        <div className="col-span-2">
+          {cortadoMs < duracaoMs ? (
+            <span className="text-xs text-muted-foreground">
+              {`No ar: ${restante(duracaoMs - cortadoMs)} (arquivo: ${restante(duracaoMs)})`}
+            </span>
+          ) : (
+            <Nota>Os cortes são maiores que o vídeo.</Nota>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -307,12 +355,15 @@ export function DialogoItem({
 
           <div className="col-span-2 border-t border-border pt-4">
             {f.tipo === 'gravado' ? (
-              <CampoOrigem
-                rotulo="Vídeo"
-                origem={f.origem}
-                data={data}
-                onMudar={(origem) => origem !== null && mudar({ origem })}
-              />
+              <>
+                <CampoOrigem
+                  rotulo="Vídeo"
+                  origem={f.origem}
+                  data={data}
+                  onMudar={(origem) => origem !== null && mudar({ origem })}
+                />
+                <CamposDeCorte f={f} data={data} mudar={mudar} />
+              </>
             ) : (
               <CamposDaLive f={f} data={data} mudar={mudar} />
             )}

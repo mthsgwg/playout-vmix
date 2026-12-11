@@ -64,10 +64,18 @@ interface ItemModeloBase {
   gcs: AcaoGc[];
 }
 
+/** `api/src/grades/tipos.ts`: quanto tirar do arquivo gravado, no começo e no fim (ms inteiros, ≥ 0). */
+export interface Cortes {
+  inicioMs: number;
+  fimMs: number;
+}
+
 /** `api/src/grades/tipos.ts`: um vídeo gravado; o arquivo vem da `origem`. */
 export interface ItemModeloGravado extends ItemModeloBase {
   tipo: 'gravado';
   origem: Origem;
+  /** Ausente quando não há corte (nunca `{ inicioMs: 0, fimMs: 0 }`). */
+  cortes?: Cortes;
 }
 
 /** `api/src/grades/tipos.ts`: uma live (uma entrada do vMix, SRT ou SDI), com a `reserva` que entra se o sinal não vier. */

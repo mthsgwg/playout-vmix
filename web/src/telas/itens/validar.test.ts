@@ -39,6 +39,16 @@ describe('validarItem', () => {
     [{ gcs: [{ ...GC, duracao: '' }] }, 'Duração do GC inválida.'],
   ])('%o → %s', (mudanca, texto) => expect(validarItem({ ...VALIDO, ...mudanca })).toBe(texto));
 
+  it('61:00 no corte é inválido', () => {
+    expect(validarItem({ ...VALIDO, pularInicio: '61:00' })).toBe('Corte inválido (use mm:ss ou hh:mm:ss).');
+    expect(validarItem({ ...VALIDO, cortarFim: '61:00' })).toBe('Corte inválido (use mm:ss ou hh:mm:ss).');
+  });
+
+  it('abc no corte é inválido', () => {
+    expect(validarItem({ ...VALIDO, pularInicio: 'abc' })).toBe('Corte inválido (use mm:ss ou hh:mm:ss).');
+    expect(validarItem({ ...VALIDO, cortarFim: 'abc' })).toBe('Corte inválido (use mm:ss ou hh:mm:ss).');
+  });
+
   it('o primeiro problema é o que aparece', () => {
     expect(validarItem({ ...VALIDO, nome: '', horario: 'x', gcs: [{ ...GC, gcPadraoId: '' }] })).toBe('Dê um nome ao item.');
   });
@@ -51,6 +61,9 @@ describe('validarItem', () => {
     ['fade de 1,5 s', { transicao: 'fade', fade: '1,5' }],
     ['corte com o fade que ficou no form inválido', { transicao: 'corte', fade: '' }],
     ['sem GC', { gcs: [] }],
+    ['cortes vazios', { pularInicio: '', cortarFim: ' ' }],
+    ['cortes em mm:ss e em h:mm:ss', { pularInicio: '00:10', cortarFim: '1:02:03' }],
+    ['a live com o corte do gravado inválido que ficou no form', { ...LIVE, pularInicio: '61:00', cortarFim: 'abc' }],
     ['GC antes do fim, deslocamento acima de 24 h', { gcs: [{ ...GC, referencia: 'fim', deslocamento: '25:00:00' }] }],
     ['a live sem reserva', LIVE],
     ['a live com reserva', { ...LIVE, reserva: { tipo: 'arquivo', caminho: 'E:\\R\\r.mp4' } }],

@@ -494,6 +494,106 @@ describe('DialogoItem', () => {
     expect(onSalvar).toHaveBeenLastCalledWith({ ...GRAVADO, transicao: { tipo: 'fade', duracaoMs: 1500 } });
   });
 
+  describe('cortes do gravado', () => {
+    it('os campos aparecem só no gravado, vazios, com a dica; "No ar" só com algum corte', async () => {
+      const { user } = abrir();
+      const pular = screen.getByLabelText('Pular no começo');
+      const cortar = screen.getByLabelText('Cortar no fim');
+      expect(pular).toHaveValue('');
+      expect(pular).toHaveAttribute('placeholder', 'mm:ss');
+      expect(cortar).toHaveAttribute('placeholder', 'mm:ss');
+      expect(screen.getAllByText('Vazio: sem corte.')).toHaveLength(2);
+      expect(screen.queryByText(/No ar:/)).toBeNull();
+
+      await user.click(screen.getByLabelText('Ao vivo'));
+      expect(screen.queryByLabelText('Pular no começo')).toBeNull();
+      expect(screen.queryByLabelText('Cortar no fim')).toBeNull();
+    });
+
+    it('o item com cortes abre com os campos preenchidos', async () => {
+      abrir({ inicial: { ...GRAVADO, cortes: { inicioMs: 10_000, fimMs: 90_000 } } });
+      expect(screen.getByLabelText('Pular no começo')).toHaveValue('00:10');
+      expect(screen.getByLabelText('Cortar no fim')).toHaveValue('01:30');
+      expect(await screen.findByText('No ar: 28:20 (arquivo: 30:00)')).toBeInTheDocument();
+    });
+
+    it('com o arquivo de 30:00 e 00:10 + 00:20, mostra No ar: 29:30 (arquivo: 30:00)', async () => {
+      const { user } = abrir({ inicial: GRAVADO });
+      await screen.findByText(/Hoje entraria/);
+      await user.type(screen.getByLabelText('Pular no começo'), '00:10');
+      await user.type(screen.getByLabelText('Cortar no fim'), '00:20');
+      expect(screen.getByText('No ar: 29:30 (arquivo: 30:00)')).toBeInTheDocument();
+      expect(screen.queryByText('Os cortes são maiores que o vídeo.')).toBeNull();
+    });
+
+    it('a duração a partir de 1 h aparece em hh:mm:ss', async () => {
+      const { user } = abrir({
+        inicial: GRAVADO,
+        rotas: { 'GET /arquivos/origem': () => ({ ...PREVIA, duracaoMs: 90 * MIN }) },
+      });
+      await screen.findByText(/Hoje entraria/);
+      await user.type(screen.getByLabelText('Pular no começo'), '10:00');
+      expect(screen.getByText('No ar: 01:20:00 (arquivo: 01:30:00)')).toBeInTheDocument();
+    });
+
+    it('com cortes ≥ duração, mostra Os cortes são maiores que o vídeo. (e não o No ar); salvar continua livre', async () => {
+      const { user, onSalvar } = abrir({ inicial: GRAVADO });
+      await screen.findByText(/Hoje entraria/);
+      await user.type(screen.getByLabelText('Pular no começo'), '15:00');
+      expect(screen.getByText('No ar: 15:00 (arquivo: 30:00)')).toBeInTheDocument();
+      expect(screen.queryByText('Os cortes são maiores que o vídeo.')).toBeNull();
+      await user.type(screen.getByLabelText('Cortar no fim'), '15:00');
+      expect(screen.getByText('Os cortes são maiores que o vídeo.')).toBeInTheDocument();
+      expect(screen.queryByText(/No ar:/)).toBeNull();
+
+      await salvar(user);
+      expect(onSalvar).toHaveBeenCalledWith({ ...GRAVADO, cortes: { inicioMs: 900_000, fimMs: 900_000 } });
+    });
+
+    it('sem a duração do arquivo, não há "No ar" nem aviso', async () => {
+      const { user } = abrir({
+        inicial: GRAVADO,
+        rotas: { 'GET /arquivos/origem': () => ({ ...PREVIA, duracaoMs: null }) },
+      });
+      await screen.findByText(/Hoje entraria/);
+      await user.type(screen.getByLabelText('Pular no começo'), '00:10');
+      expect(screen.queryByText(/No ar:/)).toBeNull();
+      expect(screen.queryByText(/Os cortes são maiores/)).toBeNull();
+    });
+
+    it('um corte que não se lê não mostra "No ar"', async () => {
+      const { user } = abrir({ inicial: GRAVADO });
+      await screen.findByText(/Hoje entraria/);
+      await user.type(screen.getByLabelText('Pular no começo'), 'abc');
+      expect(screen.queryByText(/No ar:/)).toBeNull();
+      expect(screen.queryByText(/Os cortes são maiores/)).toBeNull();
+    });
+
+    it('salvar manda cortes { inicioMs: 10000, fimMs: 20000 }', async () => {
+      const { user, onSalvar } = abrir({ inicial: GRAVADO });
+      await user.type(screen.getByLabelText('Pular no começo'), '00:10');
+      await user.type(screen.getByLabelText('Cortar no fim'), '0:20');
+      await salvar(user);
+      expect(onSalvar).toHaveBeenCalledWith({ ...GRAVADO, cortes: { inicioMs: 10_000, fimMs: 20_000 } });
+    });
+
+    it('apagar os cortes: o item salvo volta sem a chave cortes', async () => {
+      const { user, onSalvar } = abrir({ inicial: { ...GRAVADO, cortes: { inicioMs: 10_000, fimMs: 0 } } });
+      await user.clear(screen.getByLabelText('Pular no começo'));
+      await salvar(user);
+      expect(onSalvar).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(onSalvar).mock.calls[0][0]).toStrictEqual(GRAVADO);
+    });
+
+    it('corte inválido é erro no diálogo e nada é salvo', async () => {
+      const { user, onSalvar } = abrir({ inicial: GRAVADO });
+      await user.type(screen.getByLabelText('Cortar no fim'), '61:00');
+      await salvar(user);
+      expect(await screen.findByRole('alert')).toHaveTextContent('Corte inválido (use mm:ss ou hh:mm:ss).');
+      expect(onSalvar).not.toHaveBeenCalled();
+    });
+  });
+
   it('GCs: inativos desabilitados; incluir e tirar', async () => {
     const { user, onSalvar } = abrir({ inicial: { ...GRAVADO, gcs: [] } });
     expect(screen.getByText('Nenhum GC.')).toBeInTheDocument();

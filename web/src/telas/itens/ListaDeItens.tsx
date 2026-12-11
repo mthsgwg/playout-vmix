@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type {
   AcaoGc,
+  Cortes,
   Excecoes,
   GcPadrao,
   InfoArquivo,
@@ -81,6 +82,16 @@ function textoDoGc(gc: AcaoGc, gcs: readonly GcPadrao[]): string {
   return `${sinal}${msParaHms(gc.deslocamentoMs)} GC "${nome}" por ${segundos} s`;
 }
 
+/**
+ * A duração do arquivo gravado; com cortes que deixam algo no ar, `29 min no ar (arquivo 30 min)`. Cortes que não deixam
+ * nada ficam de fora: o plano já mostra esse problema no item, e aqui vale a duração do arquivo.
+ */
+function duracaoDoGravado(duracaoMs: number, cortes: Cortes | undefined): string {
+  const tirado = (cortes?.inicioMs ?? 0) + (cortes?.fimMs ?? 0);
+  if (tirado <= 0 || tirado >= duracaoMs) return duracaoTexto(duracaoMs);
+  return `${duracaoTexto(duracaoMs - tirado)} no ar (arquivo ${duracaoTexto(duracaoMs)})`;
+}
+
 /** A coluna da esquerda: no modelo, FIXO e o horário ou EM SEGUIDA e "≈" o previsto; na data, o previsto inteiro. */
 function Horario({ item, previsto, modo }: { item: ItemModelo; previsto: ItemPrevisto | undefined; modo: Modo }) {
   const fixo = item.inicio.tipo === 'fixo';
@@ -152,7 +163,7 @@ function Fonte({
     );
   }
   const arquivo = previsto?.arquivo ?? null;
-  const detalhes = [arquivo?.duracaoMs == null ? null : duracaoTexto(arquivo.duracaoMs), arquivo && quando(arquivo.modificadoEm)]
+  const detalhes = [arquivo?.duracaoMs == null ? null : duracaoDoGravado(arquivo.duracaoMs, item.cortes), arquivo && quando(arquivo.modificadoEm)]
     .filter((d) => d !== null)
     .join(' · ');
   return (

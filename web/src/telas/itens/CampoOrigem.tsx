@@ -42,9 +42,13 @@ function useAtrasado<T>(valor: T, ms: number): T {
   return atrasado;
 }
 
+/** A prévia do que a origem tocaria na `data`, pedida só depois da última tecla do caminho. */
+export const usePreviaAtrasada = (origem: Origem | null, data: string) =>
+  usePreviaDeOrigem(useAtrasado(origem, ESPERA_DA_PREVIA_MS), data);
+
 /** "Hoje entraria: <arquivo> · <duração> · <quando>", com o episódio antigo em âmbar e o erro em vermelho. */
 function PreviaDaOrigem({ origem, data }: { origem: Origem; data: string }) {
-  const consulta = usePreviaDeOrigem(useAtrasado(origem, ESPERA_DA_PREVIA_MS), data);
+  const consulta = usePreviaAtrasada(origem, data);
   if (!origem.caminho.trim()) return null;
   if (consulta.isError) {
     return (

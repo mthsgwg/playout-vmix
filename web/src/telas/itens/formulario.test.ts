@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ItemModelo } from '@/api/tipos';
-import { doItem, novoGc, paraItem, segundosParaMs, type ItemFormulario } from './formulario';
+import { doItem, lerCorte, novoGc, paraItem, segundosParaMs, type ItemFormulario } from './formulario';
 
 describe('doItem e paraItem', () => {
   it('ida e volta de um item com GC e fade', () => {
@@ -76,6 +76,8 @@ describe('doItem e paraItem', () => {
       fade: '1',
       stinger: 1,
       origem: { tipo: 'pasta', caminho: '' },
+      pularInicio: '',
+      cortarFim: '',
       input: '',
       limite: '',
       reserva: null,
@@ -184,6 +186,78 @@ describe('doItem e paraItem', () => {
     expect(a).toEqual({ chave: expect.any(String), gcPadraoId: '', referencia: 'inicio', deslocamento: '00:00:05', duracao: '8' });
     expect(novoGc().chave).not.toBe(a.chave);
   });
+});
+
+describe('cortes do gravado', () => {
+  const GRAVADO: ItemModelo = {
+    id: 'g',
+    nome: 'Missa',
+    tipo: 'gravado',
+    inicio: { tipo: 'emSeguida' },
+    transicao: { tipo: 'corte' },
+    gravar: false,
+    origem: { tipo: 'pasta', caminho: 'D:\\P\\Missa' },
+    gcs: [],
+  };
+
+  it('cortes 10 s e 0 viram pularInicio 00:10 e cortarFim vazio, e de volta', () => {
+    const item: ItemModelo = { ...GRAVADO, cortes: { inicioMs: 10_000, fimMs: 0 } };
+    const f = doItem(item);
+    expect(f).toMatchObject({ pularInicio: '00:10', cortarFim: '' });
+    expect(paraItem(f)).toEqual(item);
+  });
+
+  it('a partir de 1 h o texto vem em hh:mm:ss', () => {
+    const item: ItemModelo = { ...GRAVADO, cortes: { inicioMs: 3_723_000, fimMs: 90_000 } };
+    const f = doItem(item);
+    expect(f).toMatchObject({ pularInicio: '01:02:03', cortarFim: '01:30' });
+    expect(paraItem(f)).toEqual(item);
+  });
+
+  it('os dois vazios: o item sem cortes (nem a chave)', () => {
+    expect(doItem(GRAVADO)).toMatchObject({ pularInicio: '', cortarFim: '' });
+    expect(paraItem(doItem(GRAVADO))).not.toHaveProperty('cortes');
+    const f: ItemFormulario = { ...doItem(null), nome: 'Missa', origem: GRAVADO.origem, pularInicio: ' ', cortarFim: '' };
+    expect(paraItem(f)).not.toHaveProperty('cortes');
+    expect(paraItem({ ...f, pularInicio: '00:00', cortarFim: '0:00' })).not.toHaveProperty('cortes');
+  });
+
+  it('só o fim: pular vazio vale 0', () => {
+    const f: ItemFormulario = { ...doItem(null), nome: 'Missa', origem: GRAVADO.origem, cortarFim: '00:20' };
+    expect(paraItem(f)).toMatchObject({ cortes: { inicioMs: 0, fimMs: 20_000 } });
+  });
+
+  it('a live não leva cortes, mesmo com o que ficou no form', () => {
+    const f: ItemFormulario = {
+      ...doItem(null),
+      nome: 'Culto',
+      tipo: 'live',
+      input: 'SRT-1',
+      limite: '11:00',
+      pularInicio: '00:10',
+      cortarFim: '00:20',
+    };
+    expect(paraItem(f)).not.toHaveProperty('cortes');
+  });
+});
+
+describe('lerCorte', () => {
+  it.each([
+    ['', 0],
+    ['  ', 0],
+    ['00:10', 10_000],
+    ['0:10', 10_000],
+    [' 29:30 ', 1_770_000],
+    ['59:59', 3_599_000],
+    ['1:02:03', 3_723_000],
+    ['01:02:03', 3_723_000],
+    ['10:00:00', 36_000_000],
+  ])('"%s" → %i ms', (texto, ms) => expect(lerCorte(texto)).toBe(ms));
+
+  it.each(['61:00', '10:60', '1:60:00', '1:00:60', 'abc', '10', '1:5', '10s', '-0:10', '00:10.5', '1:2:3:4', '100:00:00', '1,5'])(
+    '"%s" não é um corte',
+    (texto) => expect(lerCorte(texto)).toBeNull(),
+  );
 });
 
 describe('segundosParaMs', () => {
