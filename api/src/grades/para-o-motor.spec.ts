@@ -69,6 +69,7 @@ const grade = (itens: ItemDia[], extra: Partial<GradeSalva> = {}): GradeSalva =>
     { horario: '09:55:00', comando: 'iniciar' },
     { horario: '11:30:00', comando: 'parar' },
   ],
+  trechos: [],
   versao: 1,
   ...extra,
 });

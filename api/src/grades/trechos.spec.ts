@@ -1,0 +1,123 @@
+import { instante } from './horarios';
+import { inicioDoTrechoAtual, itensDeTrechosEncerrados, trechoAtual } from './trechos';
+import { GravacaoModelo, ItemDia, Trecho } from './tipos';
+
+const DATA = '2026-12-12';
+
+const item = (id: string, horario: string): ItemDia => ({
+  id,
+  nome: id.toUpperCase(),
+  tipo: 'gravado',
+  inicio: { tipo: 'fixo', horario },
+  transicao: { tipo: 'corte' },
+  gravar: false,
+  gcs: [],
+  origem: { tipo: 'pasta', caminho: `D:\\P\\${id}` },
+  congelado: null,
+});
+
+const A = item('a', '08:00:00');
+const B = item('b', '12:00:00');
+const C = item('c', '16:00:00');
+
+const grade = (trechos: Trecho[] | null, gravacoes: GravacaoModelo[] = []) => ({
+  data: DATA,
+  itens: [A, B, C],
+  gravacoes,
+  trechos,
+  armada: true,
+});
+
+const ABERTO_EM = instante(DATA, '15:20:00');
+
+describe('trechoAtual', () => {
+  it('sem trechos, o trecho atual é a grade inteira', () => {
+    const g = grade([], [
+      { horario: '08:00:00', comando: 'iniciar' },
+      { horario: '17:00:00', comando: 'parar' },
+    ]);
+    expect(trechoAtual(g)).toEqual(g);
+  });
+
+  it('com um trecho, só os itens a partir do primeiro dele', () => {
+    const g = grade([{ primeiroItemId: 'b', abertoEm: ABERTO_EM }]);
+    expect(trechoAtual(g).itens).toEqual([B, C]);
+  });
+
+  it('com dois trechos, vale o último', () => {
+    const g = grade([
+      { primeiroItemId: 'b', abertoEm: instante(DATA, '11:00:00') },
+      { primeiroItemId: 'c', abertoEm: ABERTO_EM },
+    ]);
+    expect(trechoAtual(g).itens).toEqual([C]);
+  });
+
+  it('gravações do trecho: só as marcadas a partir da abertura', () => {
+    const iniciarDaManha: GravacaoModelo = { horario: '08:00:00', comando: 'iniciar' };
+    const iniciarDaTarde: GravacaoModelo = { horario: '15:58:00', comando: 'iniciar' };
+    const parar: GravacaoModelo = { horario: '17:00:00', comando: 'parar' };
+    const g = grade([{ primeiroItemId: 'c', abertoEm: ABERTO_EM }], [iniciarDaManha, iniciarDaTarde, parar]);
+    expect(trechoAtual(g).gravacoes).toEqual([iniciarDaTarde, parar]);
+  });
+
+  it('o resto da grade fica igual', () => {
+    const g = grade([{ primeiroItemId: 'b', abertoEm: ABERTO_EM }]);
+    expect(trechoAtual(g)).toEqual({ ...g, itens: [B, C] });
+  });
+
+  it('trechos: null (linha antiga do banco) vale como []', () => {
+    const g = grade(null, [{ horario: '08:00:00', comando: 'iniciar' }]);
+    expect(trechoAtual(g)).toEqual(g);
+    expect(inicioDoTrechoAtual(g)).toBe(0);
+    expect(itensDeTrechosEncerrados(g)).toEqual([]);
+  });
+
+  it('não mexe na grade que recebe', () => {
+    const g = grade([{ primeiroItemId: 'b', abertoEm: ABERTO_EM }]);
+    const antes = structuredClone(g);
+    trechoAtual(g);
+    expect(g).toEqual(antes);
+  });
+});
+
+describe('inicioDoTrechoAtual', () => {
+  it('sem trechos, 0', () => {
+    expect(inicioDoTrechoAtual(grade([]))).toBe(0);
+  });
+
+  it('o índice do primeiro item do último trecho', () => {
+    expect(inicioDoTrechoAtual(grade([{ primeiroItemId: 'b', abertoEm: ABERTO_EM }]))).toBe(1);
+    expect(
+      inicioDoTrechoAtual(
+        grade([
+          { primeiroItemId: 'b', abertoEm: instante(DATA, '11:00:00') },
+          { primeiroItemId: 'c', abertoEm: ABERTO_EM },
+        ]),
+      ),
+    ).toBe(2);
+  });
+
+  it('primeiroItemId que não está nos itens lança', () => {
+    const g = grade([{ primeiroItemId: 'sumiu', abertoEm: ABERTO_EM }]);
+    expect(() => inicioDoTrechoAtual(g)).toThrow(/sumiu/);
+    expect(() => trechoAtual(g)).toThrow(/sumiu/);
+  });
+});
+
+describe('itensDeTrechosEncerrados', () => {
+  it('com um trecho, os itens antes dele', () => {
+    expect(itensDeTrechosEncerrados(grade([{ primeiroItemId: 'b', abertoEm: ABERTO_EM }]))).toEqual([A]);
+  });
+
+  it('com dois trechos, os itens antes do último', () => {
+    const g = grade([
+      { primeiroItemId: 'b', abertoEm: instante(DATA, '11:00:00') },
+      { primeiroItemId: 'c', abertoEm: ABERTO_EM },
+    ]);
+    expect(itensDeTrechosEncerrados(g)).toEqual([A, B]);
+  });
+
+  it('sem trechos, nenhum', () => {
+    expect(itensDeTrechosEncerrados(grade([]))).toEqual([]);
+  });
+});

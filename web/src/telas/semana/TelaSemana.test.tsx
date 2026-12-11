@@ -119,7 +119,7 @@ const comCongelado = (itens: ItemModelo[], armada: boolean): ItemDia[] =>
 
 function naoArmada(data: string, itens: ItemModelo[] = DO_MODELO, extra: Partial<GradeSalva> = {}): NaApi {
   return {
-    grade: { data, armada: false, armadaEm: null, itens: comCongelado(itens, false), gravacoes: [], versao: 77, ...extra },
+    grade: { data, armada: false, armadaEm: null, itens: comCongelado(itens, false), gravacoes: [], trechos: [], versao: 77, ...extra },
     modelo: DO_MODELO,
     maisNovo: {},
   };
@@ -127,7 +127,7 @@ function naoArmada(data: string, itens: ItemModelo[] = DO_MODELO, extra: Partial
 
 function armada(data: string, itens: ItemModelo[] = DO_MODELO, extra: Partial<GradeSalva> = {}): NaApi {
   return {
-    grade: { data, armada: true, armadaEm: t('11:20', '2026-12-09'), itens: comCongelado(itens, true), gravacoes: [], versao: 88, ...extra },
+    grade: { data, armada: true, armadaEm: t('11:20', '2026-12-09'), itens: comCongelado(itens, true), gravacoes: [], trechos: [], versao: 88, ...extra },
     modelo: DO_MODELO,
     maisNovo: {},
   };
@@ -260,6 +260,7 @@ function servidor({
         armadaEm: null,
         itens: comCongelado(modelo.itens, false),
         gravacoes: modelo.gravacoes,
+        trechos: [],
         versao: versao++,
       };
       guardadas.set(data, { grade, modelo: modelo.itens, maisNovo: {} });

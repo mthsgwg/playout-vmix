@@ -211,6 +211,7 @@ describe('registro do que foi ao ar', () => {
       armadaEm: armada ? 1 : null,
       itens: [],
       gravacoes: [],
+      trechos: null,
       modelo: null,
       atualizadoEm: 1,
     });

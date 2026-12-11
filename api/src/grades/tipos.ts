@@ -1,6 +1,6 @@
 import { InfoArquivo } from '../midia/arquivos';
 import { Episodio, Origem } from '../midia/episodio';
-import { AcaoGc, Transicao } from '../motor';
+import { AcaoGc, Instante, Transicao } from '../motor';
 import { Horario } from './horarios';
 
 interface ItemModeloBase {
@@ -49,6 +49,17 @@ export type Congelado =
 /** Um item da grade de uma data: o do modelo, e o que foi congelado quando a grade foi armada (`null` antes). */
 export type ItemDia = ItemModelo & { congelado: Congelado | null };
 
+/**
+ * Um trecho da grade: o que vai ao ar desde que a grade foi continuada (`continuar`) a partir de `primeiroItemId`. A
+ * grade sem trechos é um trecho só, inteiro; cada continuação acrescenta um.
+ */
+export interface Trecho {
+  /** O primeiro item do trecho (o id dele em `itens`). */
+  primeiroItemId: string;
+  /** Quando o trecho foi aberto, para saber quais marcações de gravação são dele. */
+  abertoEm: Instante;
+}
+
 /** A grade de uma data como o serviço a guarda. Só a armada tem `congelado` nos itens. */
 export interface GradeSalva {
   data: string;
@@ -56,6 +67,8 @@ export interface GradeSalva {
   armadaEm: number | null;
   itens: ItemDia[];
   gravacoes: GravacaoModelo[];
+  /** Os trechos abertos por continuação, do mais antigo ao atual; `[]`: a grade inteira é um trecho. */
+  trechos: Trecho[];
   /** O `atualizadoEm` da linha, que o PUT devolve para conferir (`versao.ts`). */
   versao: number;
 }
@@ -72,6 +85,7 @@ export function gerarGrade(modelo: ModeloDoDia, data: string): Omit<GradeSalva, 
     // Cópia funda: mexer na grade não pode mexer no modelo de onde ela veio.
     itens: structuredClone(modelo.itens).map((item) => ({ ...item, congelado: null })),
     gravacoes: structuredClone(modelo.gravacoes),
+    trechos: [],
   };
 }
 

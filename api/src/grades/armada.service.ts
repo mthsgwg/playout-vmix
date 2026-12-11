@@ -158,7 +158,15 @@ export class ArmadaService {
     const agora = this.agora();
     recusarSeJaComecou(data, linha.itens, agora);
     const versao = proximaVersao(linha.atualizadoEm, agora);
-    const grade: GradeSalva = { data, armada: true, armadaEm: agora, itens, gravacoes: linha.gravacoes, versao };
+    const grade: GradeSalva = {
+      data,
+      armada: true,
+      armadaEm: agora,
+      itens,
+      gravacoes: linha.gravacoes,
+      trechos: [],
+      versao,
+    };
     const doMotor = this.gradeValida(grade);
     const textos = conflitos(doMotor, this.config.tempos).map((c) => textoDoConflito(c, doMotor));
 
@@ -187,11 +195,15 @@ export class ArmadaService {
     // Sai do runtime antes de gravar (no ar, 409): daqui em diante nenhum motor nasce dela.
     this.playout.aplicar(data, null, agora);
     await this.gravarDepoisDeAplicar(data, () =>
-      this.repositorio.update({ data, armada: true }, { armada: false, armadaEm: null, itens, atualizadoEm: versao }),
+      this.repositorio.update(
+        { data, armada: true },
+        { armada: false, armadaEm: null, itens, trechos: [], atualizadoEm: versao },
+      ),
     );
     await this.playout.recarregar(data);
     await this.registrar(data, agora, 'desarmar', `grade de ${textoDaData(data)} desarmada`);
-    return { data, armada: false, armadaEm: null, itens, gravacoes: linha.gravacoes, versao };
+    // Só se desarma o que não começou: não há trecho aberto.
+    return { data, armada: false, armadaEm: null, itens, gravacoes: linha.gravacoes, trechos: [], versao };
   }
 
   private async editarJa(

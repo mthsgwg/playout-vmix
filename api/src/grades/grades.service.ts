@@ -55,6 +55,7 @@ export const doBanco = (linha: GradeEntidade): GradeSalva => ({
   armadaEm: linha.armadaEm,
   itens: linha.itens,
   gravacoes: linha.gravacoes,
+  trechos: linha.trechos ?? [],
   versao: linha.atualizadoEm,
 });
 
@@ -157,7 +158,7 @@ export class GradesService {
     const semCongelado = itens.map((item) => ({ ...item, congelado: null }));
     const armadaAgora = `a grade de ${textoDaData(data)} acabou de ser armada; abra de novo e refaça a edição`;
     const nova = await this.trocarSeNaoArmada(data, { itens: semCongelado, gravacoes }, versao, armadaAgora);
-    return { data, armada: false, armadaEm: null, itens: semCongelado, gravacoes, versao: nova };
+    return { data, armada: false, armadaEm: null, itens: semCongelado, gravacoes, trechos: [], versao: nova };
   }
 
   /** Apaga a grade da data; 404 se não há, 409 se está armada. */

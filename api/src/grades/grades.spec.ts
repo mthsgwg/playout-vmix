@@ -125,6 +125,7 @@ describe('grades (a grade de cada data)', () => {
         armadaEm: null,
         itens: modelo.itens.map((item) => ({ ...item, congelado: null })), // os mesmos ids
         gravacoes: modelo.gravacoes,
+        trechos: [],
         versao: Date.parse('2026-12-10T12:00:00-03:00'),
       });
 
@@ -253,6 +254,23 @@ describe('grades (a grade de cada data)', () => {
       expect(res.body).toEqual({ statusCode: 404, message: ['não há grade de sábado 12/12'] });
     });
 
+    it('os trechos vêm do banco; a linha gravada antes da coluna (nula) vale como lista vazia', async () => {
+      await gravarArmada('2026-12-11', [jornalCongelado()]);
+      expect((await teste.http.get('/api/grades/2026-12-11')).body.grade.trechos).toEqual([]);
+
+      const trechos = [{ primeiroItemId: 'jornal', abertoEm: 1_700_000_000_000 }];
+      await repositorio.save({
+        data: SABADO,
+        armada: true,
+        armadaEm: 1_700_000_000_000,
+        itens: [jornalCongelado()],
+        gravacoes: [],
+        trechos,
+        atualizadoEm: 1,
+      });
+      expect((await teste.http.get(`/api/grades/${SABADO}`)).body.grade.trechos).toEqual(trechos);
+    });
+
     it('devolve a grade e a prévia, na ordem dos itens', async () => {
       pastas['D:\\Programas\\Jornal'] = [arq('D:\\Programas\\Jornal\\ep-10.mp4', RECENTE, 321)];
       soltos = [arq('D:\\reserva.mp4', RECENTE, 654)];
@@ -268,6 +286,7 @@ describe('grades (a grade de cada data)', () => {
         'data',
         'gravacoes',
         'itens',
+        'trechos',
         'versao',
       ]);
       expect(res.body.previa).toEqual([
@@ -624,6 +643,7 @@ describe('grades (a grade de cada data)', () => {
           },
         ],
         gravacoes: [{ horario: '09:50:00', comando: 'iniciar' }],
+        trechos: [],
         versao: Date.parse('2026-12-10T12:01:30-03:00'),
       });
       expect((await teste.http.get(`/api/grades/${SABADO}`)).body.grade).toEqual(res.body);
@@ -652,6 +672,7 @@ describe('grades (a grade de cada data)', () => {
         armadaEm: null,
         itens: [],
         gravacoes: [],
+        trechos: [],
         versao: Date.parse('2026-12-10T12:00:00-03:00') + 1,
       });
       expect(await repositorio.count()).toBe(1);
@@ -1005,6 +1026,7 @@ describe('gerarGrade', () => {
       armadaEm: null,
       itens: [{ ...origem.itens[0], congelado: null }],
       gravacoes: origem.gravacoes,
+      trechos: [],
     });
   });
 

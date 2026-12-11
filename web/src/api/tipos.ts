@@ -104,6 +104,12 @@ export type Congelado =
 /** `api/src/grades/tipos.ts`: um item da grade de uma data; `congelado` só existe na grade armada. */
 export type ItemDia = ItemModelo & { congelado: Congelado | null };
 
+/** `api/src/grades/tipos.ts`: um trecho da grade, aberto quando ela foi continuada a partir de `primeiroItemId`. */
+export interface Trecho {
+  primeiroItemId: string;
+  abertoEm: Instante;
+}
+
 /** `api/src/grades/tipos.ts`: a grade de uma data. */
 export interface GradeSalva {
   data: string;
@@ -111,6 +117,8 @@ export interface GradeSalva {
   armadaEm: number | null;
   itens: ItemDia[];
   gravacoes: GravacaoModelo[];
+  /** Os trechos abertos por continuação, do mais antigo ao atual; `[]`: a grade inteira é um trecho. */
+  trechos: Trecho[];
   /** Vai de volta no PUT para a API conferir. */
   versao: number;
 }

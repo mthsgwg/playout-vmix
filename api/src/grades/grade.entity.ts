@@ -1,5 +1,5 @@
 import { Column, Entity, PrimaryColumn } from 'typeorm';
-import { GravacaoModelo, ItemDia, ItemModelo } from './tipos';
+import { GravacaoModelo, ItemDia, ItemModelo, Trecho } from './tipos';
 
 /** A grade de uma data. Data sem linha é data sem grade; no máximo uma linha por data. */
 @Entity('grades')
@@ -27,6 +27,10 @@ export class GradeEntidade {
    */
   @Column({ type: 'simple-json', nullable: true })
   modelo!: ItemModelo[] | null;
+
+  /** Os trechos abertos por continuação; `null` nas grades gravadas antes desta coluna existir (vale como lista vazia). */
+  @Column({ type: 'simple-json', nullable: true })
+  trechos!: Trecho[] | null;
 
   /** Epoch em milissegundos da última gravação; é a versão da grade (`proximaVersao`), sempre crescente. */
   @Column({ type: 'integer' })
