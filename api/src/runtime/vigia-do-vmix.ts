@@ -80,6 +80,11 @@ interface Falta {
    * guardado não é conhecido (Ruling R4, c).
    */
   vmixNovo: boolean;
+  /**
+   * O usuário no console no último olhar desta falta que deu certo (`null`: nenhum ainda). Um olhar que rejeita não o
+   * apaga: sem ele, a espera do login cairia na regra dos 30 s e dispararia a tarefa sem ninguém logado.
+   */
+  usuarioNoConsole: boolean | null;
   esperandoLoginDesde: Instante | null;
   /** O primeiro olhar desta falta com o usuário no console (regra b). */
   usuarioDesde: Instante | null;
@@ -206,6 +211,7 @@ export class VigiaDoVmix {
       olhar: null,
       olharEm: null,
       vmixNovo: false,
+      usuarioNoConsole: null,
       esperandoLoginDesde: null,
       usuarioDesde: null,
       avisos: new Set(),
@@ -228,14 +234,16 @@ export class VigiaDoVmix {
       falta.olharEm = agora;
       falta.olhar = visto;
       if (visto !== null) {
+        falta.usuarioNoConsole = visto.usuarioNoConsole;
         if (!visto.usuarioNoConsole || visto.processo === null) falta.vmixNovo = true;
         if (visto.usuarioNoConsole) falta.usuarioDesde ??= agora;
       }
     }
     const o = falta.olhar;
 
-    // a. Sem o usuário, a tarefa não roda: espera o login, sem tentativa (também entre tentativas falhas).
-    if (o !== null && !o.usuarioNoConsole) {
+    // a. Sem o usuário, a tarefa não roda: espera o login, sem tentativa (também entre tentativas falhas). Pelo último
+    // olhar que deu certo: um que rejeita no meio da espera não a desmonta.
+    if (falta.usuarioNoConsole === false) {
       falta.esperandoLoginDesde ??= agora;
       this.situacao = 'esperandoLogin';
       if (agora - falta.esperandoLoginDesde >= AVISO_SEM_LOGIN_MS) {

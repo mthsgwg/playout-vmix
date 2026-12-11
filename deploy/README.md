@@ -351,6 +351,11 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
    "vMix aberto, ...". Olhe também: **nenhuma janela do PowerShell pisca ou fica por cima do vMix** no logon (com o
    Terminal do Windows como terminal padrão, o `-WindowStyle Hidden` pode não esconder: anote), e o vMix com prioridade
    "Normal" no Gerenciador de Tarefas.
+   - **boot frio, ninguém entra por mais de 5 min:** desligue o login automático (no `Autologon64.exe`, **Disable**),
+     reinicie a máquina com a grade em andamento e não entre por uns 6 min. *Deve acontecer:* a faixa "Esperando o
+     usuário do vMix entrar", nenhuma linha `[Reabrir]` no log da tarefa (nenhuma tarefa disparada) e, aos 5 min, o
+     aviso "o usuário do vMix não entrou há 5 min: o login automático pode ter falhado ...". Entre: a tarefa de logon
+     abre o vMix e o ar é retomado. Ligue o login automático de novo (**Enable**).
 6. **Atualizar fora e durante uma grade.** Fora de uma grade, clique em **Atualizar Playout**. *Deve acontecer:* os 5
    passos sem erro (o `git fetch` funciona com a pasta do código trancada, sem "dubious ownership"), o serviço de volta,
    a versão e o código no fim, e o lembrete do Ctrl+F5. Durante uma grade, clique de novo. *Deve acontecer:* "A

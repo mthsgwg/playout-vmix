@@ -315,6 +315,27 @@ describe('VigiaDoVmix', () => {
     expect(c.situacoes).toEqual([[2, 'esperandoLogin']]);
   });
 
+  it('sem usuário no console, um olhar que rejeita no meio da espera não a desmonta: nenhuma tarefa, e o aviso de login aos 5 min do começo', async () => {
+    const c = cenario({ ultimaRespostaEm: seg(0) });
+    c.vmix.responde = () => false;
+    // Os olhares dos 102, 107 e 112 s rejeitam; os outros veem a máquina sem ninguém logado.
+    const erro = new Error('não deu para olhar o vMix no Windows: código 1');
+    c.windows.mostra = (t) => (t >= seg(100) && t < seg(115) ? erro : SEM_USUARIO);
+
+    await c.rodar(seg(0), seg(301.5));
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.avisos).toEqual([]);
+    expect(c.situacoes).toEqual([[2, 'esperandoLogin']]);
+
+    await c.rodar(seg(302), seg(400));
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.textos()).toEqual([
+      '10h52 — o usuário do vMix não entrou há 5 min: o login automático pode ter falhado; sem vMix, nada vai ao ar',
+    ]);
+    expect(c.avisos[0].em).toBe(seg(302));
+    expect(c.situacoes).toEqual([[2, 'esperandoLogin']]);
+  });
+
   it('nunca visto, usuário entrou e sem processo: abrindo até 60 s; dispara aos 60 s (causa naoAbriu)', async () => {
     const c = cenario({ ultimaRespostaEm: seg(0) });
     c.vmix.responde = () => false;
