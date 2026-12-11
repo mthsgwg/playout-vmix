@@ -95,3 +95,129 @@ function Escrever-Linha($ok, $texto) {
   }
   Write-Host $texto
 }
+
+# --- A grade no ar (o setup.ps1 e o atualizar.ps1 não derrubam o serviço no meio de uma) ------------------------------
+
+# Um instante (milissegundos desde 1970, como a API manda) em HH:MM de Brasília, qualquer que seja o fuso desta máquina.
+# Sem o fuso de Brasília no Windows (não deveria faltar), UTC-3: o Brasil não tem horário de verão desde 2019.
+function Hora-DeBrasilia([int64]$epochMs) {
+  $utc = (New-Object System.DateTime -ArgumentList 1970, 1, 1, 0, 0, 0, ([System.DateTimeKind]::Utc)).AddMilliseconds($epochMs)
+  try {
+    $brasilia = [System.TimeZoneInfo]::ConvertTimeBySystemTimeZoneId($utc, 'E. South America Standard Time')
+  } catch {
+    $brasilia = $utc.AddHours(-3)
+  }
+  return $brasilia.ToString('HH:mm', [System.Globalization.CultureInfo]::InvariantCulture)
+}
+
+# O que o serviço diz da grade agora (GET /api/no-ar). Não lança; devolve:
+#   Respondeu    $false se o serviço não respondeu (Erro diz por quê)
+#   EmAndamento  $true com a fase preparo ou noAr (antes, encerrada e semGrade não contam)
+#   Fase         a fase que veio
+#   Ate          o fim da grade em HH:MM de Brasília; $null sem fimDaGrade
+function Ler-GradeNoAr([int]$timeoutS = 5) {
+  $endereco = 'http://localhost:{0}/api/no-ar' -f $Porta
+  $grade = New-Object PSObject -Property @{
+    Endereco = $endereco; Respondeu = $false; EmAndamento = $false; Fase = $null; Ate = $null; Erro = $null
+  }
+  try {
+    $situacao = Invoke-RestMethod -Uri $endereco -UseBasicParsing -TimeoutSec $timeoutS
+  } catch {
+    $grade.Erro = $_.Exception.Message
+    return $grade
+  }
+  $grade.Respondeu = $true
+  $grade.Fase = [string]$situacao.fase
+  $grade.EmAndamento = @('preparo', 'noAr') -contains $grade.Fase
+  if ($null -ne $situacao.fimDaGrade) {
+    $grade.Ate = Hora-DeBrasilia ([int64]$situacao.fimDaGrade)
+  }
+  return $grade
+}
+
+# --- Os outros lançadores do vMix no logon (o setup.ps1 move os atalhos; o conferir.ps1 aponta) -----------------------
+
+# As chaves Run da máquina, nas duas vistas do registro (64 e 32 bits).
+$ChavesRunDaMaquina = @(
+  'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
+  'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'
+)
+
+# O nome do .exe do vMix na configuração (vmix.reabrir.programa); sem configuração legível ou sem o campo, $padrao.
+function Exe-DoVmix($arquivoDeConfig, $padrao) {
+  try {
+    $lida = [System.IO.File]::ReadAllText($arquivoDeConfig, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    if ($lida.vmix.reabrir.programa) {
+      return [System.IO.Path]::GetFileName([string]$lida.vmix.reabrir.programa)
+    }
+  } catch {
+    # Configuração que não vale: o conferir-config.js diz o que há com ela.
+    $lida = $null
+  }
+  return $padrao
+}
+
+# O caminho ou o comando abre o vMix (o programa ou um preset .vmix)?
+function Abre-OVmix($texto, $exe) {
+  if (-not $texto) { return $false }
+  return [bool]($texto -match ([regex]::Escape($exe) + '|\.vmix\b'))
+}
+
+# As pastas Inicializar: a comum e, se a conta tem perfil nesta máquina, a dela (o perfil vem do SID). Chame dentro de
+# @(): com uma pasta só, a função a devolve sozinha, não numa lista.
+function Pastas-Inicializar($sid) {
+  $pastas = @([Environment]::GetFolderPath('CommonStartup'))
+  if ($sid) {
+    $perfil = Get-CimInstance -ClassName Win32_UserProfile -Filter ("SID='{0}'" -f $sid) | Select-Object -First 1
+    if ($null -ne $perfil -and $perfil.LocalPath) {
+      $pastas += Join-Path $perfil.LocalPath 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
+    }
+  }
+  return $pastas
+}
+
+# Os arquivos das pastas que abrem o vMix: um atalho (.lnk) pelo alvo e pelos argumentos, outro arquivo pelo nome.
+function Inicializar-QueAbremOVmix($pastas, $exe) {
+  $shell = New-Object -ComObject WScript.Shell
+  foreach ($pasta in $pastas) {
+    if (-not (Test-Path -LiteralPath $pasta -PathType Container)) { continue }
+    foreach ($arquivo in @(Get-ChildItem -LiteralPath $pasta -File -Force)) {
+      $alvo = $arquivo.FullName
+      if ($arquivo.Extension -eq '.lnk') {
+        $atalho = $shell.CreateShortcut($arquivo.FullName)
+        $alvo = '{0} {1}' -f $atalho.TargetPath, $atalho.Arguments
+      }
+      if (Abre-OVmix $alvo $exe) { $arquivo }
+    }
+  }
+}
+
+# A chave Run da conta, ou $null se o perfil dela não está carregado (ela não está logada).
+function Chave-RunDoUsuario($sid) {
+  $doUsuario = 'Registry::HKEY_USERS\{0}' -f $sid
+  if (-not (Test-Path -LiteralPath $doUsuario)) { return $null }
+  return ('{0}\Software\Microsoft\Windows\CurrentVersion\Run' -f $doUsuario)
+}
+
+# Os valores Run das chaves e as outras tarefas agendadas (fora as duas do playout) que abrem o vMix: uma linha por
+# achado, com o que fazer à mão. Não muda nada.
+function Outros-LancadoresDoVmix($chaves, $exe) {
+  foreach ($chave in $chaves) {
+    if (-not (Test-Path -LiteralPath $chave)) { continue }
+    $item = Get-Item -LiteralPath $chave
+    foreach ($valor in $item.GetValueNames()) {
+      if (Abre-OVmix ([string]$item.GetValue($valor)) $exe) {
+        'o valor {0} de {1} abre o vMix no logon: apague-o à mão (regedit)' -f $valor, ($chave -replace '^Registry::', '')
+      }
+    }
+  }
+  foreach ($tarefa in @(Get-ScheduledTask)) {
+    if ($tarefa.TaskPath -eq '\' -and @($TarefaAbrir, $TarefaReabrir) -contains $tarefa.TaskName) { continue }
+    foreach ($acao in @($tarefa.Actions)) {
+      if (Abre-OVmix ('{0} {1}' -f $acao.Execute, $acao.Arguments) $exe) {
+        'a tarefa agendada {0}{1} também abre o vMix: desabilite-a ou apague-a à mão (Agendador de Tarefas)' -f $tarefa.TaskPath, $tarefa.TaskName
+        break
+      }
+    }
+  }
+}

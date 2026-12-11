@@ -6,6 +6,7 @@
 
     powershell -ExecutionPolicy Bypass -File setup.ps1 -Preset "D:\vMix\playout.vmix"
         [-UsuarioVmix DOMINIO\usuario] [-ProgramaVmix <vMix64.exe>] [-ArquivoFfmpeg <zip>] [-ArquivoNssm <zip>]
+        [-Forcar]
 
   -UsuarioVmix    a conta do vMix; padrão: quem está logado na área de trabalho desta máquina (por RDP o Windows não
                   diz quem é: aí ele é obrigatório)
@@ -13,13 +14,17 @@
   -ProgramaVmix   padrão: C:\Program Files (x86)\vMix\vMix64.exe
   -ArquivoFfmpeg  o zip do ffmpeg já baixado (máquina sem internet, site fora do ar); o SHA-256 é conferido igual
   -ArquivoNssm    o zip do NSSM já baixado; idem
+  -Forcar         segue mesmo com uma grade em andamento (o serviço para por alguns minutos: o ar pode piscar)
 
   Pré-requisitos: Node 20 ou mais novo, npm e Git no PATH (os mesmos do NTV-GC). O setup não instala nem troca o Node.
 
   Pode rodar de novo por cima (reinstalar, ou depois de atualizar o código): a configuração que já existe fica como
   está, o serviço e as tarefas são trocados, a regra do firewall não se repete e os atalhos já movidos não se movem de
-  novo. O serviço fica parado do build (passo 4) até ser instalado de novo (passo 6); se o setup para antes disso, ele
-  tenta ligá-lo de volta.
+  novo. Com uma grade em andamento (GET /api/no-ar: preparo ou no ar), não começa sem -Forcar. O serviço fica parado
+  do build da API (passo 4; no passo 3, se o nssm.exe ou o ffmpeg precisam ser trocados) até ser instalado de novo
+  (passo 6); se o setup para antes disso (erro ou Ctrl+C), ele é ligado de volta.
+
+  Não redirecione a saída de erro (2>&1): no 5.1, um aviso do npm viraria erro e pararia o setup.
 
   Windows PowerShell 5.1: este arquivo é UTF-8 com BOM (sem o BOM, o 5.1 lê os acentos errado).
 #>
@@ -28,12 +33,15 @@ param(
   [string]$Preset,
   [string]$ProgramaVmix = 'C:\Program Files (x86)\vMix\vMix64.exe',
   [string]$ArquivoFfmpeg,
-  [string]$ArquivoNssm
+  [string]$ArquivoNssm,
+  [switch]$Forcar
 )
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 . "$PSScriptRoot\comum.ps1"
+# O finally do fim liga o serviço de volta pelo ServiceController do .NET (num Ctrl+C, comandos não rodam mais).
+Add-Type -AssemblyName System.ServiceProcess
 # A barra de progresso deixa o Expand-Archive e o Invoke-WebRequest do 5.1 muitas vezes mais lentos.
 $ProgressPreference = 'SilentlyContinue'
 # Só para o PowerShell 7: passa os argumentos dos programas como o 5.1 (os do serviço, no passo 6, dependem disso).
@@ -72,6 +80,8 @@ $Utf8SemBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
 $script:ServicoParado = $false
 $script:ServicoRemovido = $false
 $script:ServicoInstalado = $false
+$script:Concluido = $false
+$codigoDeSaida = 0
 
 # O começo de um passo: "==> [n/14] o que faz".
 function Escrever-Passo($numero, $texto) {
@@ -116,15 +126,61 @@ function Extrair-Conferido($url, $sha256, $arquivoDado, $pasta) {
   return $destino
 }
 
-# Para o serviço, se ele existe e não está parado. O Stop-Service espera ele parar (o NSSM fecha o node antes) e não
+# Para o setup se o serviço diz que há uma grade em andamento (preparo ou no ar), a não ser com -Forcar. Um serviço
+# instalado que não responde vira ATENÇÃO, e o setup segue (serviço quebrado: é quando mais se precisa dele); sem o
+# serviço instalado, não há grade nenhuma.
+function Exigir-SemGradeNoAr {
+  if ($null -eq (Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue)) {
+    Escrever-Resultado ('o serviço {0} ainda não está instalado: nenhuma grade no ar' -f $NomeDoServico)
+    return
+  }
+  $grade = Ler-GradeNoAr
+  if (-not $grade.Respondeu) {
+    Escrever-Linha $false ('o serviço não respondeu em {0} ({1}): sigo sem saber se há uma grade no ar' -f $grade.Endereco, $grade.Erro)
+    return
+  }
+  if (-not $grade.EmAndamento) {
+    Escrever-Resultado ('nenhuma grade em andamento (fase {0})' -f $grade.Fase)
+    return
+  }
+  $ate = ''
+  if ($grade.Ate) { $ate = ' até {0}' -f $grade.Ate }
+  if ($Forcar) {
+    Escrever-Linha $false ('há uma grade em andamento{0}; com -Forcar, sigo (o ar pode piscar)' -f $ate)
+    return
+  }
+  throw ('Há uma grade em andamento{0}: rode de novo depois dela, ou com -Forcar (o ar pode piscar).' -f $ate)
+}
+
+# Para o serviço, se ele existe e não está parado. Antes, confere de novo a grade: uma pode ter começado depois do
+# passo 1 (o download e o build levam minutos). O Stop-Service espera ele parar (o NSSM fecha o node antes) e não
 # depende do nssm.exe; o "nssm stop" num serviço já parado sai com erro.
 function Parar-OServico($porque) {
   $servico = Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue
   if ($null -eq $servico -or [string]$servico.Status -eq 'Stopped') { return }
+  if (-not $Forcar) { Exigir-SemGradeNoAr }
   Escrever-Resultado ('parando o serviço {0} ({1})' -f $NomeDoServico, $porque)
   $script:ServicoParado = $true
   Stop-Service -Name $NomeDoServico -Force
   Escrever-Resultado 'serviço parado'
+}
+
+# Os links (junções, links simbólicos) dentro da pasta, sem entrar neles. Ninguém cria um ali: um que aparece serve
+# para desviar o que o serviço (SYSTEM) escreve, e o icacls /T o seguiria até fora da pasta.
+function Links-Em($pasta) {
+  foreach ($item in @(Get-ChildItem -LiteralPath $pasta -Force)) {
+    if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+      $item.FullName
+    } elseif ($item.PSIsContainer) {
+      Links-Em $item.FullName
+    }
+  }
+}
+
+# Um icacls, com o código de saída conferido. A saída (traduzida, na página de código do console) não aparece; um
+# erro sai na saída de erro, direto no console.
+function Rodar-Icacls($rotuloDoIcacls, [string[]]$argumentosDoIcacls) {
+  Invocar-Conferido ('icacls ({0})' -f $rotuloDoIcacls) { & icacls.exe @argumentosDoIcacls | Out-Null }
 }
 
 # Depois do "nssm remove", espera o Windows apagar o serviço. Com a janela Serviços aberta, ele fica "marcado para
@@ -146,26 +202,6 @@ function Escrever-Dword($chave, $nome, $valor) {
     New-Item -Path $chave -Force | Out-Null
   }
   New-ItemProperty -LiteralPath $chave -Name $nome -Value $valor -PropertyType DWord -Force | Out-Null
-}
-
-# O nome do .exe do vMix: o da configuração, se dá para lê-la (como na conferência), senão o de -ProgramaVmix.
-function Exe-DoVmix {
-  try {
-    $lida = [System.IO.File]::ReadAllText($ArquivoDeConfig, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    if ($lida.vmix.reabrir.programa) {
-      return [System.IO.Path]::GetFileName([string]$lida.vmix.reabrir.programa)
-    }
-  } catch {
-    # Sem configuração legível, vale o -ProgramaVmix.
-    $lida = $null
-  }
-  return [System.IO.Path]::GetFileName($ProgramaVmix)
-}
-
-# O texto abre o vMix (o programa ou um preset .vmix)? O mesmo critério do conferir.ps1.
-function Abre-OVmix($texto, $exe) {
-  if (-not $texto) { return $false }
-  return [bool]($texto -match ([regex]::Escape($exe) + '|\.vmix\b'))
 }
 
 # Um nome que ainda não existe na pasta: "x.lnk", senão "x (2).lnk", "x (3).lnk"...
@@ -207,7 +243,7 @@ function Registrar-Tarefa($nome, $modo, $descricao, $gatilho) {
 try {
   # --- 1. Pré-requisitos ---------------------------------------------------------------------------------------------
 
-  Escrever-Passo 1 'Pré-requisitos: node 20 ou mais novo, npm e git; o usuário do vMix'
+  Escrever-Passo 1 'Pré-requisitos: node 20 ou mais novo, npm e git; o usuário do vMix; nenhuma grade no ar'
   $node = Exigir-Programa 'node'
   # O npm.cmd, e não o "npm" sem extensão (que é para o bash) nem o npm.ps1.
   $npm = Exigir-Programa 'npm.cmd'
@@ -252,14 +288,51 @@ try {
   if (-not (Test-Path -LiteralPath $ArquivoDeConfig) -and -not $Preset) {
     throw ('a configuração {0} ainda não existe, e para criá-la falta o preset do vMix: rode com -Preset "D:\caminho\do\preset.vmix"' -f $ArquivoDeConfig)
   }
+  # Por último: com uma grade em andamento (e sem -Forcar), o setup para aqui, antes de mexer em qualquer coisa.
+  Exigir-SemGradeNoAr
 
-  # --- 2. Pastas -----------------------------------------------------------------------------------------------------
+  # --- 2. Pastas e permissões ----------------------------------------------------------------------------------------
 
-  Escrever-Passo 2 ('Pastas em {0}' -f $PastaDeDados)
+  Escrever-Passo 2 ('Pastas em {0} e quem pode mexer nelas e no código' -f $PastaDeDados)
+  $ehLink = [System.IO.FileAttributes]::ReparsePoint
+  if ((Test-Path -LiteralPath $PastaDeDados) -and ((Get-Item -LiteralPath $PastaDeDados -Force).Attributes -band $ehLink) -ne 0) {
+    throw ('{0} é um link (junção), e ninguém cria um ali: apague-o e rode de novo' -f $PastaDeDados)
+  }
   foreach ($nomeDaPasta in @('dados', 'logs', 'snapshots', 'ffmpeg', 'atalhos-antigos')) {
     New-Item -ItemType Directory -Force -Path (Join-Path $PastaDeDados $nomeDaPasta) | Out-Null
   }
   Escrever-Resultado 'dados, logs, snapshots, ffmpeg e atalhos-antigos'
+
+  # O serviço roda como SYSTEM o que está aqui (o ffmpeg) e escreve aqui (logs, banco, snapshots): quem não é
+  # administrador só lê, senão plantaria um programa ou desviaria uma escrita do SYSTEM. Antes do icacls /T, nenhum link
+  # dentro da pasta (o /T o seguiria até fora dela).
+  $links = @(Links-Em $PastaDeDados)
+  if ($links.Count -gt 0) {
+    throw ('há link (junção ou link simbólico) em {0}, e ninguém cria um ali: apague {1} e rode de novo' -f $PastaDeDados, ($links -join ', '))
+  }
+  # Dono: Administradores, em tudo (quem criou algo ali antes do setup perde o controle sobre isso).
+  Rodar-Icacls 'dono da pasta de dados' @($PastaDeDados, '/setowner', '*S-1-5-32-544', '/T')
+  # Sem herança: SYSTEM e Administradores com controle total; Usuários só leem e executam.
+  Rodar-Icacls 'pasta de dados' @($PastaDeDados, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)(F)', '*S-1-5-32-544:(OI)(CI)(F)', '*S-1-5-32-545:(OI)(CI)(RX)')
+  # O que está dentro volta a só herdar isso (tira as permissões a mais); a configuração tem as dela (passo 5).
+  foreach ($item in @(Get-ChildItem -LiteralPath $PastaDeDados -Force)) {
+    if ($item.FullName -eq $ArquivoDeConfig) { continue }
+    Rodar-Icacls $item.Name @($item.FullName, '/reset', '/T')
+  }
+  # O usuário do vMix escreve em logs (o log da tarefa) e em snapshots (o vMix dele grava ali o SnapshotInput que o
+  # serviço pede, e o serviço lê e apaga).
+  foreach ($nomeDaPasta in @('logs', 'snapshots')) {
+    Rodar-Icacls $nomeDaPasta @((Join-Path $PastaDeDados $nomeDaPasta), '/grant:r', ('*{0}:(OI)(CI)(M)' -f $SidDoVmix))
+  }
+  Escrever-Resultado ('{0}: dono Administradores; SYSTEM e Administradores com controle total; Usuários só leem; {1} escreve em logs e snapshots' -f $PastaDeDados, $UsuarioVmix)
+
+  # O código: o serviço roda <Raiz>\api\dist\main.js como SYSTEM, e o C:\ dá "Modificar" a todo usuário autenticado
+  # nas pastas criadas nele. O dono fica como está: o git confere o dono do repositório.
+  if ($Raiz.TrimEnd('\') -eq ([System.IO.Path]::GetPathRoot($Raiz)).TrimEnd('\')) {
+    throw ('o repositório está na raiz do disco ({0}): clone-o numa pasta, por exemplo C:\ntv\playout-vmix' -f $Raiz)
+  }
+  Rodar-Icacls 'pasta do código' @($Raiz, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)(F)', '*S-1-5-32-544:(OI)(CI)(F)', '*S-1-5-32-545:(OI)(CI)(RX)')
+  Escrever-Resultado ('{0}: SYSTEM e Administradores com controle total; Usuários só leem (o dono fica)' -f $Raiz)
 
   # --- 3. NSSM e ffmpeg ----------------------------------------------------------------------------------------------
 
@@ -311,19 +384,8 @@ try {
 
   # --- 4. Build ------------------------------------------------------------------------------------------------------
 
-  Escrever-Passo 4 'Build da API e das telas (npm ci e npm run build) e cópia das telas'
-  # O npm ci apaga o node_modules da API, e o serviço de pé segura o better-sqlite3 dele (o Windows não deixa apagar).
-  # Parado aqui, ele também não está servindo a pasta web quando ela é trocada, logo abaixo.
-  Parar-OServico 'o npm ci troca o node_modules que ele usa'
-  Push-Location -LiteralPath (Join-Path $Raiz 'api')
-  try {
-    Invocar-Conferido 'npm ci (API)' { & $npm ci }
-    Invocar-Conferido 'npm run build (API)' { & $npm run build }
-  } finally {
-    Pop-Location
-  }
-  Escrever-Resultado 'API pronta'
-
+  Escrever-Passo 4 'Build das telas e da API (npm ci e npm run build) e cópia das telas'
+  # As telas primeiro, com o serviço ainda de pé: o build delas não mexe em nada que ele usa.
   Escrever-Resultado 'num Node mais velho que o 22.12, o npm ci da web avisa do "engines" do Vitest: não é erro (os testes da web não rodam aqui)'
   Push-Location -LiteralPath (Join-Path $Raiz 'web')
   try {
@@ -336,6 +398,20 @@ try {
   if (-not (Test-Path -LiteralPath (Join-Path $dist 'index.html') -PathType Leaf)) {
     throw ('o build das telas não deixou {0}\index.html' -f $dist)
   }
+  Escrever-Resultado 'telas prontas'
+
+  # O npm ci apaga o node_modules da API, e o serviço de pé segura o better-sqlite3 dele (o Windows não deixa apagar):
+  # daqui até o passo 6, o serviço fica parado. Parado, ele também não está servindo a pasta web quando ela é trocada.
+  Parar-OServico 'o npm ci da API troca o node_modules que ele usa'
+  Push-Location -LiteralPath (Join-Path $Raiz 'api')
+  try {
+    Invocar-Conferido 'npm ci (API)' { & $npm ci }
+    Invocar-Conferido 'npm run build (API)' { & $npm run build }
+  } finally {
+    Pop-Location
+  }
+  Escrever-Resultado 'API pronta'
+
   if (Test-Path -LiteralPath $PastaDaWeb) {
     Remove-Item -LiteralPath $PastaDaWeb -Recurse -Force
   }
@@ -358,17 +434,13 @@ try {
       & $node $criarConfig --saida $ArquivoDeConfig --programa $ProgramaVmix --preset $Preset --ffmpeg $PastaDoFfmpeg --dados $PastaDeDados
     } | ForEach-Object { Escrever-Resultado $_ }
   }
-  # Em qualquer caso: sem a herança, só SYSTEM e Administradores (controle total) e o usuário do vMix (leitura: a
-  # tarefa lê dela o programa e o preset). O usuário vai pelo SID, que não depende de como o nome foi escrito.
-  Invocar-Conferido 'icacls (configuração)' {
-    & icacls.exe $ArquivoDeConfig /inheritance:r /grant:r '*S-1-5-18:(F)' '*S-1-5-32-544:(F)' ('*{0}:(R)' -f $SidDoVmix) | Out-Null
-  }
-  Escrever-Resultado ('acesso: SYSTEM e Administradores (controle total), {0} (leitura); sem herança' -f $UsuarioVmix)
-  # A tarefa escreve o log dela em logs\.
-  Invocar-Conferido 'icacls (logs)' {
-    & icacls.exe $PastaDeLogs /grant:r ('*{0}:(OI)(CI)(M)' -f $SidDoVmix) | Out-Null
-  }
-  Escrever-Resultado ('{0} pode escrever em {1}' -f $UsuarioVmix, $PastaDeLogs)
+  # Em qualquer caso: só SYSTEM e Administradores (controle total) e o usuário do vMix (leitura: a tarefa lê dela o
+  # programa e o preset), e mais ninguém. O /reset tira as permissões dadas à mão a outros (um usuário do vMix
+  # anterior, por exemplo); depois, sem a herança, só as três. O usuário vai pelo SID, que não depende de como o nome
+  # foi escrito.
+  Rodar-Icacls 'configuração, /reset' @($ArquivoDeConfig, '/reset')
+  Rodar-Icacls 'configuração' @($ArquivoDeConfig, '/inheritance:r', '/grant:r', '*S-1-5-18:(F)', '*S-1-5-32-544:(F)', ('*{0}:(R)' -f $SidDoVmix))
+  Escrever-Resultado ('acesso: SYSTEM e Administradores (controle total), {0} (leitura) e mais ninguém' -f $UsuarioVmix)
 
   # --- 6. Serviço ----------------------------------------------------------------------------------------------------
 
@@ -434,82 +506,51 @@ try {
   # --- 9. Outros lançadores do vMix ----------------------------------------------------------------------------------
 
   Escrever-Passo 9 'Outros lançadores do vMix no logon (um lançador só: a tarefa de abrir)'
-  $exeDoVmix = Exe-DoVmix
+  $exeDoVmix = Exe-DoVmix $ArquivoDeConfig ([System.IO.Path]::GetFileName($ProgramaVmix))
   Ajustar 'os atalhos das pastas Inicializar' {
-    # A pasta Inicializar comum e a do usuário do vMix (o perfil vem do SID), como na conferência.
-    $pastas = @([Environment]::GetFolderPath('CommonStartup'))
-    $perfil = Get-CimInstance -ClassName Win32_UserProfile -Filter ("SID='{0}'" -f $SidDoVmix) | Select-Object -First 1
-    if ($null -ne $perfil -and $perfil.LocalPath) {
-      $pastas += Join-Path $perfil.LocalPath 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
-    } else {
+    # A pasta Inicializar comum e a do usuário do vMix; a varredura é a mesma do conferir.ps1.
+    $pastas = @(Pastas-Inicializar $SidDoVmix)
+    if ($pastas.Count -lt 2) {
       Escrever-Resultado ('{0} ainda não tem perfil nesta máquina: a pasta Inicializar dele não foi olhada' -f $UsuarioVmix)
     }
     $linhasDaOrigem = @()
     if (Test-Path -LiteralPath $OrigemDosAtalhos -PathType Leaf) {
       $linhasDaOrigem = @([System.IO.File]::ReadAllLines($OrigemDosAtalhos, [System.Text.Encoding]::UTF8))
     }
-    $shell = New-Object -ComObject WScript.Shell
     $movidos = 0
-    foreach ($pasta in $pastas) {
-      if (-not (Test-Path -LiteralPath $pasta -PathType Container)) { continue }
-      foreach ($arquivo in @(Get-ChildItem -LiteralPath $pasta -File -Force)) {
-        if ($arquivo.Extension -ne '.lnk') {
-          if (Abre-OVmix $arquivo.FullName $exeDoVmix) {
-            Escrever-Linha $false ('{0} (pasta Inicializar) abre o vMix e não é atalho: tire-o de lá à mão' -f $arquivo.FullName)
-          }
-          continue
-        }
-        $atalho = $shell.CreateShortcut($arquivo.FullName)
-        if (-not (Abre-OVmix ('{0} {1}' -f $atalho.TargetPath, $atalho.Arguments) $exeDoVmix)) { continue }
-        # Os já movidos estão em atalhos-antigos, fora das pastas olhadas. Um que voltou para a pasta Inicializar é
-        # outro lançador: vai também, com outro nome se o dele já está lá.
-        $nome = Nome-Livre $PastaAtalhosAntigos $arquivo.Name
-        Move-Item -LiteralPath $arquivo.FullName -Destination (Join-Path $PastaAtalhosAntigos $nome)
-        # Uma linha "<arquivo>|<pasta de origem>" por atalho (UTF-8): o desinstalador devolve cada um à sua pasta.
-        $linha = '{0}|{1}' -f $nome, $pasta
-        if ($linhasDaOrigem -notcontains $linha) {
-          [System.IO.File]::AppendAllText($OrigemDosAtalhos, $linha + "`r`n", $Utf8SemBom)
-          $linhasDaOrigem += $linha
-        }
-        Escrever-Linha $true ('movi {0} para {1}\{2} (o desinstalador o devolve)' -f $arquivo.FullName, $PastaAtalhosAntigos, $nome)
-        $movidos++
+    foreach ($arquivo in @(Inicializar-QueAbremOVmix $pastas $exeDoVmix)) {
+      if ($arquivo.Extension -ne '.lnk') {
+        Escrever-Linha $false ('{0} (pasta Inicializar) abre o vMix e não é atalho: tire-o de lá à mão' -f $arquivo.FullName)
+        continue
       }
+      # Os já movidos estão em atalhos-antigos, fora das pastas olhadas. Um que voltou para a pasta Inicializar é outro
+      # lançador: vai também, com outro nome se o dele já está lá.
+      $pasta = $arquivo.DirectoryName
+      $nome = Nome-Livre $PastaAtalhosAntigos $arquivo.Name
+      Move-Item -LiteralPath $arquivo.FullName -Destination (Join-Path $PastaAtalhosAntigos $nome)
+      # Uma linha "<arquivo>|<pasta de origem>" por atalho (UTF-8): o desinstalador devolve cada um à sua pasta.
+      $linha = '{0}|{1}' -f $nome, $pasta
+      if ($linhasDaOrigem -notcontains $linha) {
+        [System.IO.File]::AppendAllText($OrigemDosAtalhos, $linha + "`r`n", $Utf8SemBom)
+        $linhasDaOrigem += $linha
+      }
+      Escrever-Linha $true ('movi {0} para {1}\{2} (o desinstalador o devolve)' -f $arquivo.FullName, $PastaAtalhosAntigos, $nome)
+      $movidos++
     }
     if ($movidos -eq 0) {
       Escrever-Resultado ('nenhum atalho do {0} nas pastas Inicializar' -f $exeDoVmix)
     }
   }
   Ajustar 'os valores Run e as outras tarefas' {
-    # Não mexo: só listo, para tirar à mão.
-    $achados = @()
-    $chaves = @(
-      'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
-      'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'
-    )
-    $doUsuario = 'Registry::HKEY_USERS\{0}' -f $SidDoVmix
-    if (Test-Path -LiteralPath $doUsuario) {
-      $chaves += ('{0}\Software\Microsoft\Windows\CurrentVersion\Run' -f $doUsuario)
+    # Não mexo: só listo, para tirar à mão (a mesma varredura do conferir.ps1).
+    $chaves = $ChavesRunDaMaquina
+    $doUsuario = Chave-RunDoUsuario $SidDoVmix
+    if ($doUsuario) {
+      $chaves += $doUsuario
     } else {
       Escrever-Resultado 'o Run do usuário do vMix não foi olhado (ele não está logado): a conferência olha quando ele estiver'
     }
-    foreach ($chave in $chaves) {
-      if (-not (Test-Path -LiteralPath $chave)) { continue }
-      $item = Get-Item -LiteralPath $chave
-      foreach ($valor in $item.GetValueNames()) {
-        if (Abre-OVmix ([string]$item.GetValue($valor)) $exeDoVmix) {
-          $achados += ('o valor {0} de {1} abre o vMix no logon: apague-o à mão (regedit)' -f $valor, ($chave -replace '^Registry::', ''))
-        }
-      }
-    }
-    foreach ($tarefa in @(Get-ScheduledTask)) {
-      if ($tarefa.TaskPath -eq '\' -and @($TarefaAbrir, $TarefaReabrir) -contains $tarefa.TaskName) { continue }
-      foreach ($acao in @($tarefa.Actions)) {
-        if (Abre-OVmix ('{0} {1}' -f $acao.Execute, $acao.Arguments) $exeDoVmix) {
-          $achados += ('a tarefa agendada {0}{1} também abre o vMix: desabilite-a ou apague-a à mão (Agendador de Tarefas)' -f $tarefa.TaskPath, $tarefa.TaskName)
-          break
-        }
-      }
-    }
+    $achados = @(Outros-LancadoresDoVmix $chaves $exeDoVmix)
     foreach ($achado in $achados) {
       Escrever-Linha $false $achado
     }
@@ -576,27 +617,44 @@ try {
 
   Write-Host ''
   Write-Host ('Instalado. Telas: http://localhost:{0} (ou http://{1}:{0} na rede).' -f $Porta, $env:COMPUTERNAME.ToLower()) -ForegroundColor Green
+  $script:Concluido = $true
 } catch {
-  $falha = $_
+  $codigoDeSaida = 1
   Write-Host ''
-  if ($script:ServicoParado -and -not $script:ServicoRemovido) {
+  Write-Host ('A instalação parou: {0}' -f $_.Exception.Message) -ForegroundColor Red
+  Write-Host ('    ({0}, linha {1})' -f [System.IO.Path]::GetFileName([string]$_.InvocationInfo.ScriptName), $_.InvocationInfo.ScriptLineNumber) -ForegroundColor Red
+  Write-Host 'Acerte o que a mensagem diz e rode o setup.ps1 de novo (ele pode rodar por cima).' -ForegroundColor Red
+} finally {
+  # Também no Ctrl+C, que o catch não vê. Num Ctrl+C, o PowerShell não roda mais comando nenhum (cmdlet nem função):
+  # aqui só há instruções e o .NET (o ServiceController e o Console).
+  if (-not $script:Concluido) {
+    $aviso = $null
     try {
-      Start-Service -Name $NomeDoServico
-      Write-Host ('O serviço {0}, que o setup tinha parado, foi ligado de novo (se o build parou no meio, ele pode não ficar de pé: veja {1}\playout.err.log).' -f $NomeDoServico, $PastaDeLogs) -ForegroundColor Yellow
+      $controle = [System.ServiceProcess.ServiceController]::new($NomeDoServico)
+      $parado = [System.ServiceProcess.ServiceControllerStatus]::Stopped
+      $rodando = [System.ServiceProcess.ServiceControllerStatus]::Running
+      if ($script:ServicoParado -and -not $script:ServicoRemovido) {
+        # Parado no passo 3 ou 4 e ainda não removido: o serviço anterior volta.
+        if ($controle.Status -eq $parado) {
+          $controle.Start()
+          $controle.WaitForStatus($rodando, [System.TimeSpan]::FromSeconds(30))
+          $aviso = 'O serviço {0}, que o setup tinha parado, foi ligado de novo (se o build parou no meio, ele pode não ficar de pé: veja {1}\playout.err.log).' -f $NomeDoServico, $PastaDeLogs
+        } else {
+          $aviso = 'O serviço {0}, que o setup tinha parado, está {1}.' -f $NomeDoServico, $controle.Status
+        }
+      } elseif ($script:ServicoRemovido -and -not $script:ServicoInstalado) {
+        $aviso = 'O serviço {0} foi removido e ainda não foi instalado de novo: rode o setup de novo.' -f $NomeDoServico
+      } elseif ($script:ServicoInstalado -and $controle.Status -ne $rodando) {
+        $aviso = 'O serviço {0} foi instalado de novo e está {1}: rode o setup de novo.' -f $NomeDoServico, $controle.Status
+      }
     } catch {
-      Write-Host ('O serviço {0} ficou parado: não consegui ligá-lo de novo ({1}).' -f $NomeDoServico, $_.Exception.Message) -ForegroundColor Yellow
+      $aviso = 'O serviço {0} pode ter ficado parado: não consegui ligá-lo de novo nem ver como ele está ({1}).' -f $NomeDoServico, $_.Exception.Message
     }
-  } elseif ($script:ServicoRemovido -and -not $script:ServicoInstalado) {
-    Write-Host ('O serviço {0} foi removido e ainda não foi instalado de novo.' -f $NomeDoServico) -ForegroundColor Yellow
-  } elseif ($script:ServicoInstalado) {
-    $servico = Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue
-    if ($null -ne $servico -and [string]$servico.Status -ne 'Running') {
-      Write-Host ('O serviço {0} foi instalado de novo e está {1}.' -f $NomeDoServico, $servico.Status) -ForegroundColor Yellow
+    if ($aviso) {
+      [Console]::ForegroundColor = [System.ConsoleColor]::Yellow
+      [Console]::WriteLine($aviso)
+      [Console]::ResetColor()
     }
   }
-  Write-Host ('A instalação parou: {0}' -f $falha.Exception.Message) -ForegroundColor Red
-  Write-Host ('    ({0}, linha {1})' -f [System.IO.Path]::GetFileName([string]$falha.InvocationInfo.ScriptName), $falha.InvocationInfo.ScriptLineNumber) -ForegroundColor Red
-  Write-Host 'Acerte o que a mensagem diz e rode o setup.ps1 de novo (ele pode rodar por cima).' -ForegroundColor Red
-  exit 1
 }
-exit 0
+exit $codigoDeSaida

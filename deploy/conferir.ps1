@@ -95,12 +95,6 @@ function Indice-NaTomada($subgrupo, $configuracao) {
   return [Convert]::ToInt64($numeros[$numeros.Count - 2], 16)
 }
 
-# O caminho ou o comando abre o vMix (o programa ou um preset .vmix)?
-function Abre-OVmix($texto, $exe) {
-  if (-not $texto) { return $false }
-  return [bool]($texto -match ([regex]::Escape($exe) + '|\.vmix\b'))
-}
-
 # Uma tarefa nossa: existe, é do usuário do vMix, é interativa, roda o reabrir-vmix.ps1 no modo certo, não roda com
 # prioridade baixa e, a de abrir, tem o gatilho de logon.
 function Conferir-Tarefa($nomeDaTarefa, $modo, [bool]$deLogon) {
@@ -160,15 +154,7 @@ if (-not $UsuarioVmix) {
 }
 
 # O nome do .exe do vMix, da configuração (o padrão é o vMix64.exe). Configuração que não vale: o conferir-config.js diz.
-$ExeDoVmix = 'vMix64.exe'
-try {
-  $lida = [System.IO.File]::ReadAllText($ArquivoDeConfig, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-  if ($lida.vmix.reabrir.programa) {
-    $ExeDoVmix = [System.IO.Path]::GetFileName([string]$lida.vmix.reabrir.programa)
-  }
-} catch {
-  $ExeDoVmix = 'vMix64.exe'
-}
+$ExeDoVmix = Exe-DoVmix $ArquivoDeConfig 'vMix64.exe'
 
 Write-Host ''
 Write-Host '==> Conferência da instalação' -ForegroundColor Cyan
@@ -256,62 +242,23 @@ Conferir-Parte ('a tarefa {0}' -f $TarefaAbrir) { Conferir-Tarefa $TarefaAbrir '
 Conferir-Parte 'os outros lançadores do vMix' {
   $achados = @()
 
-  # As pastas Inicializar: a comum e a do usuário do vMix (o perfil vem do SID).
-  $pastas = @([Environment]::GetFolderPath('CommonStartup'))
-  if ($SidDoVmix) {
-    $perfil = Get-CimInstance -ClassName Win32_UserProfile -Filter ("SID='{0}'" -f $SidDoVmix) | Select-Object -First 1
-    if ($null -ne $perfil -and $perfil.LocalPath) {
-      $pastas += Join-Path $perfil.LocalPath 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup'
-    }
-  }
-  $shell = New-Object -ComObject WScript.Shell
-  foreach ($pasta in $pastas) {
-    if (-not (Test-Path -LiteralPath $pasta -PathType Container)) { continue }
-    foreach ($arquivo in @(Get-ChildItem -LiteralPath $pasta -File -Force)) {
-      $alvo = $arquivo.FullName
-      if ($arquivo.Extension -eq '.lnk') {
-        $atalho = $shell.CreateShortcut($arquivo.FullName)
-        $alvo = '{0} {1}' -f $atalho.TargetPath, $atalho.Arguments
-      }
-      if (Abre-OVmix $alvo $ExeDoVmix) {
-        $achados += ('{0} (pasta Inicializar) abre o vMix: tire-o de lá (o setup.ps1 o move para {1}\atalhos-antigos)' -f $arquivo.FullName, $PastaDeDados)
-      }
-    }
+  # As pastas Inicializar: a comum e a do usuário do vMix (o perfil vem do SID). A varredura é a mesma do setup.ps1.
+  foreach ($arquivo in @(Inicializar-QueAbremOVmix @(Pastas-Inicializar $SidDoVmix) $ExeDoVmix)) {
+    $achados += ('{0} (pasta Inicializar) abre o vMix: tire-o de lá (o setup.ps1 o move para {1}\atalhos-antigos)' -f $arquivo.FullName, $PastaDeDados)
   }
 
-  # Os valores Run do registro: da máquina (as duas vistas) e do usuário do vMix (se ele está logado).
-  $chaves = @(
-    'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
-    'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'
-  )
+  # Os valores Run do registro (da máquina, nas duas vistas, e do usuário do vMix, se ele está logado) e as outras
+  # tarefas agendadas que rodam o vMix.
+  $chaves = $ChavesRunDaMaquina
   if ($SidDoVmix) {
-    $doUsuario = 'Registry::HKEY_USERS\{0}' -f $SidDoVmix
-    if (Test-Path -LiteralPath $doUsuario) {
-      $chaves += ('{0}\Software\Microsoft\Windows\CurrentVersion\Run' -f $doUsuario)
+    $doUsuario = Chave-RunDoUsuario $SidDoVmix
+    if ($doUsuario) {
+      $chaves += $doUsuario
     } else {
       Anotar $false 'o Run do usuário do vMix não foi conferido (ele não está logado): rode a conferência de novo com ele logado'
     }
   }
-  foreach ($chave in $chaves) {
-    if (-not (Test-Path -LiteralPath $chave)) { continue }
-    $item = Get-Item -LiteralPath $chave
-    foreach ($valor in $item.GetValueNames()) {
-      if (Abre-OVmix ([string]$item.GetValue($valor)) $ExeDoVmix) {
-        $achados += ('o valor {0} de {1} abre o vMix no logon: apague-o à mão (regedit)' -f $valor, ($chave -replace '^Registry::', ''))
-      }
-    }
-  }
-
-  # Outras tarefas agendadas que rodam o vMix.
-  foreach ($tarefa in @(Get-ScheduledTask)) {
-    if ($tarefa.TaskPath -eq '\' -and @($TarefaAbrir, $TarefaReabrir) -contains $tarefa.TaskName) { continue }
-    foreach ($acao in @($tarefa.Actions)) {
-      if (Abre-OVmix ('{0} {1}' -f $acao.Execute, $acao.Arguments) $ExeDoVmix) {
-        $achados += ('a tarefa agendada {0}{1} também abre o vMix: desabilite-a ou apague-a à mão (Agendador de Tarefas)' -f $tarefa.TaskPath, $tarefa.TaskName)
-        break
-      }
-    }
-  }
+  $achados += @(Outros-LancadoresDoVmix $chaves $ExeDoVmix)
 
   if ($achados.Count -eq 0) {
     Anotar $true ('nenhum outro lançador do {0} no logon (pastas Inicializar, Run, outras tarefas)' -f $ExeDoVmix)
