@@ -255,8 +255,10 @@ export class VigiaDoVmix {
     this.externaConferida = chave;
     if (ctx.externo) return;
     escreverNoLog(this.log, 'info', 'Vigia do vMix: a saída externa (SDI) do vMix está desligada; ligando');
-    await this.pedirSaida();
+    // Antes do pedido: se a grade acaba enquanto ele responde, `fimDaGrade` vê o pedido sem conferência e esquece o
+    // processo conferido, e a grade seguinte confere de novo.
     this.ligandoExterna = { desde: agora, pedidos: 1, em: agora };
+    await this.pedirSaida();
   }
 
   /** R13: como `cuidarDaSaida`, confere a cada passo; passados `ESPERA_SAIDA_MS`, pede de novo, uma vez; e desiste. */

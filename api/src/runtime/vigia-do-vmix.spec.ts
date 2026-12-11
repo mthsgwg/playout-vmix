@@ -79,6 +79,8 @@ class VmixFalso implements VmixDoVigia {
   externo = true;
   /** O pedido de ligar a saída externa liga mesmo. */
   ligaDeVerdade = true;
+  /** Com valor, o próximo pedido de ligar a saída fica pendente até o teste resolver. */
+  segurarSaida: Adiado | null = null;
   readonly leituras: Instante[] = [];
   readonly pedidosDeSaida: Instante[] = [];
 
@@ -93,6 +95,9 @@ class VmixFalso implements VmixDoVigia {
   async ligarSaidaExterna(): Promise<void> {
     this.pedidosDeSaida.push(this.agora);
     this.eventos.push('ligarSaida');
+    const retido = this.segurarSaida;
+    this.segurarSaida = null;
+    if (retido) await retido.promessa;
     if (!this.responde(this.agora)) throw new Error('vMix sem resposta');
     if (this.ligaDeVerdade) this.externo = true;
   }
@@ -981,6 +986,31 @@ describe('VigiaDoVmix — a saída externa de um vMix que já responde (R13)', (
     expect(c.situacoes).toEqual([]);
     expect(c.windows.disparos).toEqual([]);
     expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+  });
+
+  it('fimDaGrade com o pedido da saída em andamento: a grade seguinte, com o mesmo vMix, confere de novo', async () => {
+    const c = semSaidaNoComeco();
+    // O pedido não pega, e a grade acaba antes de ele responder: ninguém conferiu se a saída ligou.
+    c.vmix.ligaDeVerdade = false;
+    const retido = adiado();
+    c.vmix.segurarSaida = retido;
+    c.irPara(seg(0));
+    const emAndamento = c.vigia.passo(seg(0), c.ctx);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0)]);
+
+    c.vigia.fimDaGrade();
+    retido.resolver();
+    await emAndamento;
+    expect(c.avisos).toEqual([]);
+
+    // A grade seguinte, com o mesmo processo do vMix e a saída ainda desligada: pede de novo e confere.
+    c.vmix.ligaDeVerdade = true;
+    c.ctx.ultimaRespostaEm = seg(3600);
+    await c.rodar(seg(3600), seg(3610));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0), seg(3600)]);
+    expect(c.textos()).toEqual(['11h47 — a saída externa (SDI) do vMix estava desligada; liguei']);
   });
 
   it('sem olhar (o Windows não responde): uma vez por grade', async () => {
