@@ -40,6 +40,7 @@ export function estadoDoTrecho(data: string, trecho: TrechoNoRuntime, agora: Ins
     return { pode: false, motivo };
   }
   if (trecho.motor !== null && !trecho.motor.manual) {
+    // A tela (`fechando`, `web/src/telas/semana/ContinuarGrade.tsx`) reconhece este estado por "ainda está fechando".
     return {
       pode: false,
       motivo:

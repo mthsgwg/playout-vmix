@@ -113,6 +113,10 @@ O que vale saber ao usar:
 - **A tela não manda no vMix.** Os únicos pedidos das telas que mexem no ar são **Assumir manual** e **Retomar**
   (`POST /api/no-ar/assumir-manual` e `POST /api/no-ar/retomar`); fora de uma grade em andamento, o serviço só **lê** o
   vMix.
+- **Continuar a grade.** Na tela **Fim de semana**, a grade armada de hoje que já terminou tem o botão **Continuar a
+  grade**: o operador acrescenta programas depois do último e eles vão ao ar nos horários deles. A continuação só **lê**
+  o vMix (para achar o input das lives novas): quem muda o ar é o motor do trecho novo, no preparo do primeiro item. Veja
+  [Continuar a grade](#continuar-a-grade).
 - **Duas pessoas editando.** As telas mandam de volta a `versao` da grade ou do modelo que leram (veja
   [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)); quem salva depois de outra pessoa recebe "outra pessoa mudou
   ...; recarregue a tela e refaça a mudança", e a tela relê o que está salvo.
@@ -169,6 +173,9 @@ O que a agenda **não** faz, sem avisar:
   depois.
 - **Grade armada em cima da hora**: armada depois da janela de 1 h antes (a menos de 50 min do primeiro item), a grade
   fica sem essa conferência; o aviso de grade não armada, se saiu, já saiu. Confira-a pela tela.
+- **Grade continuada**: a conferência de 1 h antes olha o primeiro item da grade **inteira** (o da manhã), que já
+  passou; o trecho novo de uma [continuação](#continuar-a-grade) não ganha a dele. Confira-o pela tela (**Conferir**, que
+  olha só o trecho atual) antes de ele começar.
 - **Conferência semanal demorada**: as tarefas rodam uma depois da outra, e a semanal confere as datas uma a uma (com o
   ffprobe de cada arquivo). Se ela passar de 10 min, a tarefa de 1 h antes que vencer nesse meio-tempo pode perder a
   janela.
@@ -296,15 +303,16 @@ desarmar ou assumir o manual.
 | `GET /api/modelos/:dia/plano` | O plano do modelo na próxima data com esse dia da semana (hoje, se hoje é ele): o horário previsto de cada item, as contingências, os conflitos e os problemas, com os vídeos que as pastas têm hoje. Dia sem modelo: 404. |
 | `PUT /api/modelos/:dia` | Troca o modelo do dia (`itens`, `gravacoes` e, opcional, `versao`); sem itens, o dia fica sem modelo. Com `versao` que já não é a do modelo: 409 (veja [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)). |
 | `GET /api/grades?de=&ate=` | As grades de `de` a `ate`, as duas inclusive, com `ate` até 31 dias depois de `de` (até 32 datas): data, se está armada, quantos itens, o primeiro horário. |
-| `GET /api/grades/:data` | A grade da data, a prévia do arquivo de cada item e as exceções da data: `{ "grade", "previa", "excecoes" }`. A `grade` leva a `versao`. Na grade armada, `previa[].maisNovo` traz o episódio que a pasta escolheria agora, quando é outro que o congelado (veja [Episódio mais novo](#episódio-mais-novo-na-grade-armada)). |
-| `GET /api/grades/:data/plano` | O plano da grade da data: o horário previsto de cada item, as contingências, os conflitos e os problemas (vídeo que falta, input que não existe), antes de armar. A grade armada vem do que foi congelado; as outras, dos vídeos que as pastas têm agora. Sem grade: 404. |
+| `GET /api/grades/:data` | A grade da data, a prévia do arquivo de cada item, as exceções da data e se ela pode ser continuada: `{ "grade", "previa", "excecoes", "continuacao" }`. A `grade` leva a `versao` e os `trechos`. Na grade armada, `previa[].maisNovo` traz o episódio que a pasta escolheria agora, quando é outro que o congelado (veja [Episódio mais novo](#episódio-mais-novo-na-grade-armada)). Na grade continuada, a prévia é só a do trecho atual. `continuacao` é `{ "pode": true, "fechaOManual", "minimo" }` ou `{ "pode": false, "motivo" }` (veja [Continuar a grade](#continuar-a-grade)). |
+| `GET /api/grades/:data/plano` | O plano da grade da data: o horário previsto de cada item, as contingências, os conflitos e os problemas (vídeo que falta, input que não existe), antes de armar. A grade armada vem do que foi congelado; as outras, dos vídeos que as pastas têm agora. Na grade continuada, um plano por trecho, juntos na ordem: o intervalo entre dois trechos não é contingência. Sem grade: 404. |
 | `POST /api/grades/:data/gerar` | Copia o modelo do dia da semana para a data; com grade já gravada, só com `{ "substituir": true }`. |
-| `PUT /api/grades/:data` | Troca os itens (`itens`, `gravacoes` e, opcional, `versao`): o rascunho inteiro, ou, na grade armada, só o que ainda não começou. A grade armada que já terminou não se edita mais (409). Com `versao` que já não é a da grade: 409 (veja [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)). |
+| `PUT /api/grades/:data` | Troca os itens (`itens`, `gravacoes` e, opcional, `versao`): o rascunho inteiro, ou, na grade armada, só o que ainda não começou. A grade armada que já terminou não se edita mais (409); a continuada só muda o trecho atual (veja [Editar e desfazer depois de continuar](#editar-e-desfazer-depois-de-continuar)). Com `versao` que já não é a da grade: 409 (veja [Edição ao mesmo tempo](#edição-ao-mesmo-tempo-versao)). |
 | `POST /api/grades/:data/armar` | Escolhe os arquivos, congela a grade e a arma; devolve também os conflitos do plano. |
 | `POST /api/grades/:data/desarmar` | Volta a grade a rascunho. A grade no ar (lá o caminho é "Assumir manual") ou que já começou não se desarma (409): o registro dela vem do que foi armado. |
-| `POST /api/grades/:data/itens/:id/reescolher` | Escolhe de novo o episódio das pastas de um item da grade armada (a que já terminou, não: 409). |
+| `POST /api/grades/:data/continuar` | Continua a grade armada de hoje que já terminou: acrescenta os itens e as gravações novos (`itens`, `gravacoes` e a `versao`, obrigatória) e abre um trecho novo, que vai ao ar com a Rede Minas até o primeiro item novo. Devolve a grade. Veja [Continuar a grade](#continuar-a-grade). |
+| `POST /api/grades/:data/itens/:id/reescolher` | Escolhe de novo o episódio das pastas de um item da grade armada (a que já terminou, não: 409; um item de um trecho que já terminou, também não: 409). |
 | `DELETE /api/grades/:data` | Apaga a grade (não armada). |
-| `GET /api/no-ar` | O que está no ar agora, para a tela **No ar**: a fase do dia, a grade de hoje, o trecho atual, o próximo item, o manual, o sinal das lives, se o vMix grava e os GCs no ar (veja [O que `GET /api/no-ar` diz](#o-que-get-apino-ar-diz)). Lê só a memória do serviço. |
+| `GET /api/no-ar` | O que está no ar agora, para a tela **No ar**: a fase do dia, a grade de hoje (na continuada, o trecho atual dela), o trecho de agora, o próximo item, o manual, o sinal das lives, se o vMix grava e os GCs no ar (veja [O que `GET /api/no-ar` diz](#o-que-get-apino-ar-diz)). Lê só a memória do serviço. |
 | `POST /api/no-ar/assumir-manual` | O motor para de comandar o ar. |
 | `POST /api/no-ar/retomar` | Volta ao automático, refazendo o ar pelo relógio. |
 | `GET /api/vmix/inputs` | Os inputs do vMix (sem os `PO·`), para escolher o de uma live. vMix fora: 422. |
@@ -313,7 +321,7 @@ desarmar ou assumir o manual.
 | `GET /api/arquivos/duracao?caminho=` | (Exige `X-Playout: 1`.) A duração (`duracaoMs`) de um vídeo das pastas liberadas, lida pelo `ffprobe` (um por vez) e guardada na memória. Fora das pastas: 403; arquivo que não existe: 404; o que não é vídeo: 400; o arquivo que não dá para ler (sem permissão, não é arquivo) ou que o `ffprobe` não leu: 422. |
 | `GET /api/arquivos/origem?tipo=&caminho=&data=` | (Exige `X-Playout: 1`.) O que uma origem tocaria na `data` (padrão hoje): `tipo` é `pasta` (o episódio mais novo dela) ou `arquivo`. Devolve `arquivo`, `duracaoMs`, `antigo` (mais de 7 dias) e `erro`: o que falha no disco ou no `ffprobe` vem em `erro`, não é erro da rota. Aceita qualquer caminho, como a prévia da grade. |
 | `GET /api/registro` | As datas que têm registro (as grades armadas até hoje), da mais nova para a mais velha, no máximo 60. |
-| `GET /api/registro/:data` | O registro do que foi ao ar na data, por item e GC, e os eventos; só da grade armada (senão, 404). |
+| `GET /api/registro/:data` | O registro do que foi ao ar na data, por item e GC, e os eventos; só da grade armada (senão, 404). Na grade continuada, o dia inteiro: os itens de todos os trechos, e o evento `continuar` de cada continuação. |
 | `GET /api/registro/:data/csv` | O mesmo registro, para baixar em CSV. |
 | `POST /api/conferencia` | Confere a grade de uma data (`{ "data": "2026-12-12" }`), armada ou não, e mostra o resultado, sem mandar aviso. |
 | `GET /api/servicos` | O vMix, o NTV-GC e o Telegram respondem? |
@@ -348,6 +356,109 @@ não pôde ser lido: a conferência da grade então avisa, em observação, que 
 em toda grade que não está armada. Para trocar, use `POST /api/grades/:data/itens/:id/reescolher` (na tela, **Trocar para
 este**).
 
+### Continuar a grade
+
+A grade armada de hoje que **já terminou** pode seguir no mesmo dia: o operador acrescenta programas depois do último, e
+eles vão ao ar nos horários deles. Continua sendo uma grade por data, e um registro só, com tudo. Mas a grade passa a ter
+**trechos**: cada continuação abre um trecho novo, que começa no primeiro item novo. Em `grade.trechos` ficam eles, do
+mais antigo ao atual, cada um com `primeiroItemId` e `abertoEm`; `[]` é a grade inteira como um trecho só. O motor e o
+runtime só veem o **trecho atual**: para eles é uma grade comum, com a Rede Minas no ar até o primeiro item dele. (O
+trecho da grade não é o "trecho de agora" do campo `atual` de [`GET /api/no-ar`](#o-que-get-apino-ar-diz).)
+
+```
+POST /api/grades/2026-12-11/continuar
+{ "itens": [ ... ], "gravacoes": [ ... ], "versao": 1765300000000 }
+```
+
+- **O corpo** é o do `PUT`, só com os itens e as gravações **novos**. A `versao` é obrigatória (a que veio com a grade).
+  Responde 200 com a grade: os itens e as gravações acrescentados, os `trechos` e a `versao` nova.
+- **Quando:** só a grade **armada de hoje**, e só depois que o trecho atual **terminou**: todas as janelas dele fecharam
+  (pela linha do tempo, com os fatos), ou o runtime o encerrou. O `continuacao` de `GET /api/grades/:data` diz se pode,
+  com o mesmo texto da recusa.
+- **Os itens novos:** pelo menos um. O **primeiro tem horário fixo** e começa **depois de agora e não antes do
+  `minimo`** (o maior entre agora e o fim do que foi ao ar): é ele que mantém a Rede Minas no ar até lá, e não a
+  contingência. Os ids não podem repetir os da grade. Passam pelo `validarGrade` do trecho novo e são congelados como no
+  armar: episódios fixados, e o vMix lido se há live.
+- **As gravações novas** têm de ser do futuro. O motor do trecho novo recebe as ações de gravação marcadas **a partir do
+  instante em que o trecho foi aberto**, inclusive as que já estavam na grade (um `parar` das 18h00 que já estava lá vale
+  para ele). As de antes ficam com os trechos que terminaram: um `iniciar` da manhã sem `parar` não liga a gravação da
+  tarde.
+- **Começa no automático**, mesmo que o anterior tenha terminado em manual, e manda o **seu** resumo no fim (`16h40 —
+  fim da grade de 11/12: 2 itens, 2 ok, 0 com ocorrência`), contando só os itens dele. A Rede Minas fica no ar entre os
+  dois trechos, e esse intervalo **não é contingência** (nem no plano).
+- **O registro** (`GET /api/registro/:data`) segue um só, com os itens de todos os trechos. Cada continuação grava um
+  evento `continuar`: `16h20 — grade de 11/12 continuada: 2 itens a partir das 16h00`.
+
+**O trecho anterior ainda fechando.** O motor de um trecho só fecha com a Rede Minas confirmada no ar, nenhum GC contado
+no ar e a gravação parada, ou 30 min depois do fim dele (`PRAZO_PARA_FECHAR_A_GRADE_MS`). Nesse meio tempo a grade já
+aparece como terminada, mas o motor antigo está vivo: a Rede Minas ainda sem confirmação, um GC que não saiu, a gravação
+que não parou, ou o **manual** (nele o motor não manda comando nenhum: o que faltava para fechar não se resolve sozinho, e
+ele só fecha pelo prazo). Uma continuação passada a ele poria a contingência no buraco até o item novo. Por isso:
+
+- **fora do manual**, continuar é recusado (409) até o motor fechar, com o horário-limite (o fim mais 30 min);
+- **no manual**, continuar **fecha o motor antigo na hora** (o operador cuida do ar), e o trecho novo nasce dele
+  (`continuacao.fechaOManual`). Uma continuação recusada nunca o fecha.
+
+**As recusas**, na ordem em que a rota as confere (o texto vem do código; `sexta 11/12`, as horas e os nomes variam):
+
+| Resposta | Quando | Texto |
+| --- | --- | --- |
+| 400 | Sem `versao` (ou `null`). | `versao: obrigatório (o número que veio com a grade)` |
+| 404 | A data não tem grade. | `não há grade de sexta 11/12` |
+| 409 | A grade não está armada. | `a grade de sexta 11/12 não está armada` |
+| 409 | Não é a grade de hoje. | `só a grade de hoje pode ser continuada` |
+| 409 | Outra pessoa mudou a grade (`versao`). | `outra pessoa mudou a grade de sexta 11/12; recarregue a tela e refaça a mudança` |
+| 409 | O trecho atual ainda está no ar ou por começar. | `a grade de sexta 11/12 ainda não terminou; edite os itens que não começaram` |
+| 409 | O motor do trecho ainda fecha, fora do manual. | `a grade de sexta 11/12 ainda está fechando (a Rede Minas no ar, os GCs fora e a gravação parada); tente de novo até 15h32, ou assuma o manual para fechar agora` |
+| 400 | Nenhum item novo. | `mande pelo menos um item novo para continuar a grade` |
+| 400 | Um id novo é de um item da grade. | `o item "Jornal" tem um id que a grade já usa` |
+| 400 | O primeiro item novo não tem horário fixo. | `o primeiro item novo ("Jornal") precisa de horário fixo` |
+| 400 | O `validarGrade` ou o `problemasDosItens` acha problema nos itens novos. | Os problemas, um por linha. |
+| 409 | O primeiro item novo está no passado, ou antes do fim do que foi ao ar. | `o primeiro item novo ("Jornal") começa às 15h40; ele precisa começar depois das 15h50` |
+| 409 | Uma gravação nova já passou. | `a gravação das 15h40 já passou` |
+| 422 | Um arquivo novo não congela. | Uma linha por item, `"Jornal": <motivo>`. |
+| 422 | O vMix não responde, com live nos itens novos. | `vMix não respondeu (...); as lives precisam do vMix para achar o input` |
+| 500 | O evento `continuar` não gravou. | `a grade foi continuada, mas isso não foi gravado: se o serviço reiniciar antes do primeiro item novo, ela pode voltar ao manual` |
+
+No 500 a continuação vale (no banco e no ar); o que falta é o evento, que é o que diz, depois de um reinício, que o
+trecho novo começa no automático (veja [Depois de um reinício](#depois-de-um-reinício)).
+
+#### Editar e desfazer depois de continuar
+
+Depois de continuar, e até o primeiro item novo começar, a edição de sempre (`PUT /api/grades/:data`, com a lista
+inteira) vale para os itens novos. O que é dos trechos que **terminaram** fica como está:
+
+- os itens deles vêm iguais e na mesma ordem, no começo da lista, e as gravações marcadas antes de o trecho atual abrir
+  também. Senão, 409, uma linha por item e por horário: `o item "Jornal" é de uma parte da grade que já terminou` e `a
+  gravação das 10h00 é de uma parte da grade que já terminou`. Reescolher o episódio de um item deles também é 409 (o
+  mesmo texto do item);
+- **tirar o primeiro item novo** faz o seguinte virar o primeiro do trecho, e ele também precisa de horário fixo (400:
+  `item "c": o primeiro item da grade precisa ter horário fixo (não pode ser "emSeguida")`, com o id do item);
+- **tirar todos os itens novos desfaz a continuação:** o trecho sai de `trechos`, a grade volta a "terminou" (e pode ser
+  continuada de novo), e as gravações do trecho desfeito saem com ele, mesmo que a tela as mande. Grava o evento
+  `continuar`: `16h05 — continuação da grade de 11/12 desfeita`;
+- desfazer só antes de o primeiro item novo começar **e** antes do preparo dele (10 min antes). Depois, 409: `a grade de
+  sexta 11/12 já terminou e não pode mais ser editada` (o trecho acabou), `"Jornal" já começou e não pode mudar` (o
+  primeiro item já começou) ou `a continuação já está no preparo; para ela não ir ao ar, use Assumir manual` (o motor do
+  trecho novo já nasceu). Tirar só alguns itens novos no preparo é a edição de sempre, feita no motor em andamento.
+
+**Desarmar** continua recusado depois que a grade começou: a saída de uma continuação feita por engano é tirar os itens
+novos antes de começarem.
+
+#### Depois de um reinício
+
+O serviço guarda os `trechos` no banco e carrega só o trecho atual: o motor nasce dele (no preparo do primeiro item, ou
+no meio dele, como numa grade comum), nunca refaz a manhã. O evento `continuar` mais recente (da continuação ou do
+desfazer) é o que diz que o trecho atual começa no **automático**: o `manual` de antes dele não volta. E o resumo do fim
+da grade que saiu antes da continuação não conta como já emitido: o trecho atual manda o dele.
+
+#### Encerramento por trecho
+
+O runtime guarda, de cada data, **qual trecho** encerrou, e não só que a data encerrou. Um trecho que encerrou (o motor
+fechou, ou a grade dele não pôde ser usada) não volta a ter motor até o serviço reiniciar, nem com a grade editada. O
+trecho novo da mesma data tem. A tela **No ar**, a conferência (`POST /api/conferencia`) e a prévia olham só o trecho
+atual: o arquivo de um item de um trecho que terminou e saiu da pasta não é problema nem aviso.
+
 ### O que `GET /api/no-ar` diz
 
 É a rota que a tela **No ar** consulta a cada 0,5 s, por isso ela lê **só a memória** do serviço: nada de banco, disco,
@@ -356,9 +467,9 @@ este**).
 | Campo | O que é |
 | --- | --- |
 | `agora` | O relógio do serviço, em milissegundos desde a época (as telas mostram tudo em horário de Brasília). |
-| `fase` | `semGrade` (nem motor, nem grade armada hoje), `antes` (a grade de hoje ainda não está no preparo), `preparo` (do preparo, 10 min antes do primeiro item, até ele), `noAr`, ou `encerrada`. |
-| `data`, `inicioDaGrade`, `fimDaGrade` | A data da grade de hoje e o início e o fim dela; `null` em `semGrade`. |
-| `lista` | A grade de hoje: cada item (com o `desfecho` e o texto do `conflito` do plano) e a contingência entre itens, em ordem. Com a grade em andamento, é o que o motor fez de fato; sem ela, o plano previsto. |
+| `fase` | `semGrade` (nem motor, nem grade armada hoje), `antes` (a grade de hoje ainda não está no preparo), `preparo` (do preparo, 10 min antes do primeiro item, até ele), `noAr`, ou `encerrada`. Na grade continuada, a fase é a do **trecho atual**: continuar a grade volta a data de `encerrada` para `antes` (ou `preparo`, se o primeiro item novo começa em menos de 10 min). |
+| `data`, `inicioDaGrade`, `fimDaGrade` | A data da grade de hoje e o início e o fim dela (na continuada, os do trecho atual); `null` em `semGrade`. |
+| `lista` | A grade de hoje: cada item (com o `desfecho` e o texto do `conflito` do plano) e a contingência entre itens, em ordem. Com a grade em andamento, é o que o motor fez de fato; sem ela, o plano previsto. Na continuada, só o trecho atual: o dia inteiro está no **Registro** e no **Fim de semana**. |
 | `atual`, `proximo`, `noAr` | O trecho de agora (item, fonte, início e fim), o próximo item e o texto do aviso (`Missa no ar`, `contingência no ar até 11h05 ...`). |
 | `manual`, `manualDesde` | Se o operador assumiu o manual e desde quando (nesta execução do serviço); `null` fora do manual, e também no manual que veio de antes de um reinício. |
 | `sinais` | Para cada input SRT da grade em andamento, o último sinal observado (`true`, `false`, ou `null` se ainda não foi observado); vazio sem grade em andamento. |
