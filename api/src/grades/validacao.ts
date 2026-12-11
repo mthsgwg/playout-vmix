@@ -3,7 +3,11 @@ import { descreverProblema } from '../runtime/textos-da-grade';
 import { instante } from './horarios';
 import { GravacaoModelo, ItemModelo } from './tipos';
 
-/** O modelo não tem data nem duração de vídeo: a conferência usa uma data qualquer e uma duração qualquer (> 0). */
+/**
+ * O modelo não tem data nem duração de vídeo: a conferência usa uma data qualquer e uma duração qualquer (> 0). Os
+ * cortes do gravado não entram: sem a duração do vídeo, não há o que conferir neles (quem confere é o plano, e o armar
+ * recusa).
+ */
 const DATA_PROVISORIA = '2000-01-01';
 const DURACAO_PROVISORIA_MS = 60_000;
 

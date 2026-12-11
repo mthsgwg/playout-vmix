@@ -37,7 +37,7 @@ import { doBanco, semGrade } from './grades.service';
 import { dataDe, instante, textoDaData } from './horarios';
 import { paraGradeDoMotor } from './para-o-motor';
 import { congelar, ContextoDeResolucao, reescolherPastas, vemDePasta } from './resolucao';
-import { textoDoConflito, textoDoProblemaDeEdicao } from './textos';
+import { problemaDosCortes, textoDoConflito, textoDoProblemaDeEdicao } from './textos';
 import { CHAVE_DO_DESFAZER, gravacoesDeTrechosEncerrados, itensDeTrechosEncerrados, trechoAtual } from './trechos';
 import { Congelado, EstadoDaContinuacao, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
 import { gradeMudou, proximaVersao } from './versao';
@@ -83,8 +83,8 @@ const oQueCongelaLe = (item: ItemModelo): unknown =>
 
 /**
  * O congelado guardado, se o item novo tem o mesmo id, o mesmo tipo e o mesmo que o `congelar` lê (a origem do
- * gravado; o input e a reserva da live); senão `null`. Nome, início, limite e o resto mudam sem congelar de novo: o
- * episódio mais novo de uma pasta só entra pelo reescolher.
+ * gravado; o input e a reserva da live); senão `null`. Nome, início, limite, cortes e o resto mudam sem congelar de
+ * novo (o episódio é o mesmo): o episódio mais novo de uma pasta só entra pelo reescolher.
  */
 function congeladoQueServe(novo: ItemModelo, guardados: ReadonlyMap<string, ItemDia>): Congelado | null {
   const guardado = guardados.get(novo.id);
@@ -120,8 +120,8 @@ export class ArmadaService {
   /**
    * Congela todos os itens (o vMix é lido uma vez, só se a grade tem live) e arma, num comando só. Recusa: sem grade
    * 404; armada 409; sem itens 400; já começou 409; vMix fora ou item que não congela 422 (com todos os itens que
-   * falharam); grade que o motor não aceita 400. Devolve a grade e os conflitos do plano, em texto (avisam, não
-   * recusam).
+   * falharam); cortes que não deixam nada do episódio, ou grade que o motor não aceita, 400. Devolve a grade e os
+   * conflitos do plano, em texto (avisam, não recusam).
    */
   armar(data: string): Promise<{ grade: GradeSalva; conflitos: string[] }> {
     return this.umaPorVez(data, () => this.armarJa(data));
@@ -137,12 +137,12 @@ export class ArmadaService {
 
   /**
    * O PUT da grade armada, com os itens já conferidos (`problemasDosItens`). O item com o mesmo id e a mesma origem
-   * (a live: o mesmo input e a mesma reserva) do guardado fica com o congelado dele, mesmo com outro nome, início ou
-   * limite, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora. Com `versao` (a que a tela leu),
-   * outra versão na vez desta edição é 409, antes de congelar e de mexer no runtime. Desarmada antes da vez desta
-   * edição: 409. Na grade continuada, só o trecho atual muda: o que é dos trechos encerrados vem igual (409,
-   * `conferirTrechosEncerrados`), o trecho atual passa a começar no primeiro item depois deles, e a lista sem nenhum
-   * item do trecho atual desfaz a continuação (`desfazerContinuacao`).
+   * (a live: o mesmo input e a mesma reserva) do guardado fica com o congelado dele, mesmo com outro nome, início,
+   * limite ou outros cortes, sem ir ao disco, ao ffprobe nem ao vMix; os outros são congelados agora. Com `versao` (a
+   * que a tela leu), outra versão na vez desta edição é 409, antes de congelar e de mexer no runtime. Desarmada antes
+   * da vez desta edição: 409. Na grade continuada, só o trecho atual muda: o que é dos trechos encerrados vem igual
+   * (409, `conferirTrechosEncerrados`), o trecho atual passa a começar no primeiro item depois deles, e a lista sem
+   * nenhum item do trecho atual desfaz a continuação (`desfazerContinuacao`).
    */
   editar(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[], versao?: number): Promise<GradeSalva> {
     return this.umaPorVez(data, () => this.editarJa(data, itens, gravacoes, versao));
@@ -555,8 +555,17 @@ export class ArmadaService {
     }
   }
 
-  /** A grade do motor, se ele a aceita; senão 400 com o que o `validarGrade` achou. */
+  /**
+   * A grade do motor, se ele a aceita; senão 400. Antes do `validarGrade`, os cortes que não deixam nada do episódio
+   * congelado (`problemaDosCortes`): o operador lê esse texto, e não o genérico da duração zero que o motor daria.
+   * Depois, o que o `validarGrade` achou. Serve ao armar, à edição da armada (o PUT e o reescolher) e à continuação.
+   */
   private gradeValida(grade: GradeSalva): GradeDoDia {
+    const dosCortes = grade.itens.flatMap((item) => {
+      if (item.tipo !== 'gravado' || item.congelado?.tipo !== 'gravado') return [];
+      return problemaDosCortes(item.cortes, item.congelado.arquivo) ?? [];
+    });
+    if (dosCortes.length > 0) falhar(400, [...new Set(dosCortes)]);
     const doMotor = paraGradeDoMotor(grade);
     const problemas = [...new Set(validarGrade(doMotor).map(descreverProblema))];
     if (problemas.length > 0) falhar(400, problemas);

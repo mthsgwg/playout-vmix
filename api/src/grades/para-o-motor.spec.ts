@@ -167,6 +167,55 @@ describe('paraGradeDoMotor', () => {
   });
 });
 
+describe('cortes do gravado no arquivo do motor', () => {
+  const MIN = 60_000;
+  const EP = 'D:\\Programas\\Jornal\\ep-10.mp4';
+  const cortado = jornal({ cortes: { inicioMs: 10_000, fimMs: 20_000 } });
+  /** O arquivo do primeiro item (gravado) da grade do motor. */
+  const arquivoDe = (g: GradeDoDia): unknown => (g.itens[0].tipo === 'gravado' ? g.itens[0].arquivo : 'não é gravado');
+
+  it('o gravado de 30 min com cortes 10 s e 20 s vira arquivo de 29 min 30 s com inicioMs 10_000', () => {
+    const esperado = { caminho: EP, duracaoMs: 29 * MIN + 30_000, inicioMs: 10_000 };
+    // Armado: do congelado (o `episodio` de 30 min).
+    expect(arquivoDe(paraGradeDoMotor(grade([cortado])))).toStrictEqual(esperado);
+    // Previsto: do escolhido.
+    const escolhidos = new Map([['jornal', { item: episodio(EP, 30 * MIN), reserva: null }]]);
+    const doModelo = jornal({ cortes: { inicioMs: 10_000, fimMs: 20_000 }, congelado: null });
+    expect(arquivoDe(gradeDoMotorPrevista(DATA, [doModelo], [], escolhidos))).toStrictEqual(esperado);
+  });
+
+  it('sem cortes, o arquivo do motor é igual ao de hoje ({ caminho, duracaoMs }, sem inicioMs)', () => {
+    expect(arquivoDe(paraGradeDoMotor(grade([jornal()])))).toStrictEqual({ caminho: EP, duracaoMs: 30 * MIN });
+    const escolhidos = new Map([['jornal', { item: episodio(EP, 30 * MIN), reserva: null }]]);
+    expect(arquivoDe(gradeDoMotorPrevista(DATA, [jornal({ congelado: null })], [], escolhidos))).toStrictEqual({
+      caminho: EP,
+      duracaoMs: 30 * MIN,
+    });
+  });
+
+  it('só o corte do fim: a duração encurta, sem inicioMs', () => {
+    const soNoFim = jornal({ cortes: { inicioMs: 0, fimMs: 20_000 } });
+    expect(arquivoDe(paraGradeDoMotor(grade([soNoFim])))).toStrictEqual({ caminho: EP, duracaoMs: 29 * MIN + 40_000 });
+  });
+
+  it('cortes que não deixam nada do vídeo: duração 0 e sem inicioMs (não ocupa tempo)', () => {
+    const demais = jornal({ cortes: { inicioMs: 20 * MIN, fimMs: 10 * MIN }, congelado: null });
+    const escolhidos = new Map([['jornal', { item: episodio('D:\\a.mp4', 30 * MIN), reserva: null }]]);
+    expect(arquivoDe(gradeDoMotorPrevista(DATA, [demais], [], escolhidos))).toStrictEqual({
+      caminho: 'D:\\a.mp4',
+      duracaoMs: 0,
+    });
+    // Sem arquivo escolhido, como hoje.
+    expect(arquivoDe(gradeDoMotorPrevista(DATA, [demais], [], new Map()))).toStrictEqual({ caminho: '', duracaoMs: 0 });
+  });
+
+  it('mudar o corte muda o item do motor (a edição o compara inteiro)', () => {
+    const armada = paraGradeDoMotor(grade([jornal()]));
+    expect(isDeepStrictEqual(armada, paraGradeDoMotor(grade([cortado])))).toBe(false);
+    expect(isDeepStrictEqual(armada, paraGradeDoMotor(grade([jornal()])))).toBe(true);
+  });
+});
+
 describe('paraGradeDoMotor sem congelado', () => {
   it('erro, dizendo qual item', () => {
     expect(() => paraGradeDoMotor(grade([jornal(), missa({ congelado: null })]))).toThrow(

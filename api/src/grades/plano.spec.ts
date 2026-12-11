@@ -222,6 +222,49 @@ describe('plano previsto', () => {
       expect(hm(body.itens[1].inicio)).toBe('10:00');
     });
 
+    it('cortes encurtam o item: o seguinte começa na duração cortada; o arquivo mostra a duração dele', async () => {
+      await subir({ [B]: 20 * MIN });
+      await salvarModelo(6, [{ ...ITEM_A, cortes: { inicioMs: 10_000, fimMs: 20_000 } }, ITEM_B, ITEM_C]);
+      const { body } = await http.get('/api/modelos/6/plano').expect(200);
+      expect(horarioDe(body.itens[0].fim)).toBe('10:29:30');
+      expect(horarioDe(body.itens[1].inicio)).toBe('10:29:30');
+      expect(body.itens[0].arquivo).toMatchObject({ caminho: A1, duracaoMs: 30 * MIN });
+      expect(body.problemas).toEqual([]);
+    });
+
+    it('cortes que somam a duração do vídeo dão o problema e o item não ocupa tempo', async () => {
+      await subir({ [B]: 20 * MIN });
+      await salvarModelo(6, [{ ...ITEM_A, cortes: { inicioMs: 20 * MIN, fimMs: 10 * MIN } }, ITEM_B, ITEM_C]);
+      const { body } = await http.get('/api/modelos/6/plano').expect(200);
+      expect(body.problemas).toEqual([
+        { itemId: 'a', texto: 'os cortes somam 30:00 e o vídeo "a1.mp4" tem 30:00: não sobra nada para o ar' },
+      ]);
+      expect(body.itens[0].arquivo).toMatchObject({ caminho: A1, duracaoMs: 30 * MIN });
+      expect(janelas(body.itens)).toEqual([
+        ['a', '10:00', '10:00', 'ok'],
+        ['b', '10:00', '10:20', 'ok'],
+        ['c', '11:00', '11:30', 'ok'],
+      ]);
+    });
+
+    it('cortes de um vídeo de mais de 1 h: a duração no texto com as horas', async () => {
+      await subir({ [A1]: 3_725_000 });
+      await salvarModelo(6, [{ ...ITEM_A, cortes: { inicioMs: 3_600_000, fimMs: 125_000 } }]);
+      const { body } = await http.get('/api/modelos/6/plano').expect(200);
+      expect(body.problemas).toEqual([
+        { itemId: 'a', texto: 'os cortes somam 1:02:05 e o vídeo "a1.mp4" tem 1:02:05: não sobra nada para o ar' },
+      ]);
+    });
+
+    it('cortes com o ffprobe que falha: só o problema da duração, como sem cortes', async () => {
+      await subir({ [A1]: -1 });
+      await salvarModelo(6, [{ ...ITEM_A, cortes: { inicioMs: 20 * MIN, fimMs: 10 * MIN } }]);
+      const { body } = await http.get('/api/modelos/6/plano').expect(200);
+      expect(body.problemas).toEqual([
+        { itemId: 'a', texto: 'não deu para ler a duração de "a1.mp4": arquivo corrompido' },
+      ]);
+    });
+
     it('live: o input que não está no vMix', async () => {
       await subir();
       await salvarModelo(6, [live('l', 'L', '12:00', '13:00', 'SRT9', null)]);
@@ -336,6 +379,17 @@ describe('plano previsto', () => {
       expect(body.itens[0].arquivo).toEqual({ caminho: A1, modificadoEm: ANTES, tamanho: 1000, duracaoMs: 30 * MIN, antigo: true });
       expect(body.itens[2].reserva).toMatchObject({ caminho: 'D:\\P\\reserva.mp4', duracaoMs: 15 * MIN, antigo: false });
       expect(body.problemas).toEqual([]);
+    });
+
+    it('grade armada com cortes: o item dura a duração cortada; o arquivo, a dele', async () => {
+      await subir({ [B]: 20 * MIN });
+      await salvarModelo(6, [{ ...ITEM_A, cortes: { inicioMs: 10_000, fimMs: 5000 } }, ITEM_B]);
+      await gerarSabado();
+      await http.post(`/api/grades/${SABADO}/armar`).send({}).expect(200);
+      const { body } = await http.get(`/api/grades/${SABADO}/plano`).expect(200);
+      expect(horarioDe(body.itens[0].fim)).toBe('10:29:45');
+      expect(horarioDe(body.itens[1].inicio)).toBe('10:29:45');
+      expect(body.itens[0].arquivo).toMatchObject({ caminho: A1, duracaoMs: 30 * MIN });
     });
 
     it('não armada: o ffprobe roda uma vez por arquivo entre dois planos', async () => {

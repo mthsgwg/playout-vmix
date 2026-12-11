@@ -12,6 +12,7 @@ import { dataDe, nomeDoDiaDaSemana, proximaDataDoDia } from './horarios';
 import { ModelosService } from './modelos.service';
 import { Escolhido, gradeDoMotorPrevista, paraGradeDoMotor } from './para-o-motor';
 import { ArquivoPrevisto, arquivoPrevisto, ArquivosDoItem, juntarPlanos, montarPlano, PlanoPrevisto } from './plano';
+import { problemaDosCortes } from './textos';
 import { gerarGrade, GradeSalva, GravacaoModelo, ItemModelo } from './tipos';
 import { trechosDaGrade } from './trechos';
 
@@ -100,7 +101,11 @@ export class PlanoService {
     return montarPlano(grade, this.config.tempos, { arquivos, problemas });
   }
 
-  /** O vídeo (gravado) ou a reserva e o input (live) do item, e o texto de cada problema, na ordem em que aparecem. */
+  /**
+   * O vídeo (gravado) ou a reserva e o input (live) do item, e o texto de cada problema, na ordem em que aparecem. No
+   * gravado com a duração lida, os cortes que não deixam nada do vídeo também são um problema (e o item não ocupa tempo
+   * no plano: `gradeDoMotorPrevista`).
+   */
   private async achar(
     item: ItemModelo,
     data: string,
@@ -108,7 +113,12 @@ export class PlanoService {
   ): Promise<ArquivosDoItem & { textos: string[] }> {
     if (item.tipo === 'gravado') {
       const { arquivo, problema } = await this.acharOrigem(item.origem, data);
-      return { arquivo, reserva: null, textos: problema === null ? [] : [problema] };
+      const textos = problema === null ? [] : [problema];
+      if (arquivo !== null && arquivo.duracaoMs !== null) {
+        const dosCortes = problemaDosCortes(item.cortes, { caminho: arquivo.caminho, duracaoMs: arquivo.duracaoMs });
+        if (dosCortes !== null) textos.push(dosCortes);
+      }
+      return { arquivo, reserva: null, textos };
     }
     const textos: string[] = [];
     const problemaDoInput = this.conferirInput(item.input, estado);

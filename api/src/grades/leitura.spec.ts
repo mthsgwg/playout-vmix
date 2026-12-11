@@ -291,6 +291,54 @@ describe('lerItens', () => {
     });
   });
 
+  describe('cortes do gravado', () => {
+    const NAO_INTEIRO = 'deve ser um número inteiro maior ou igual a zero, não';
+
+    it('cortes válidos ficam no item', () => {
+      const [item, soNoFim] = lerItens(
+        [gravado({ cortes: { inicioMs: 10_000, fimMs: 20_000 } }), gravado({ cortes: { inicioMs: 0, fimMs: 5000 } })],
+        'itens',
+      );
+      expect(item).toMatchObject({ tipo: 'gravado', cortes: { inicioMs: 10_000, fimMs: 20_000 } });
+      expect(soNoFim).toMatchObject({ cortes: { inicioMs: 0, fimMs: 5000 } });
+    });
+
+    it('cortes 0 e 0 somem do item', () => {
+      const [zerados, sem] = lerItens([gravado({ cortes: { inicioMs: 0, fimMs: 0 } }), gravado()], 'itens');
+      // Sem a chave, nem `undefined`: a grade é comparada com `isDeepStrictEqual`.
+      expect(zerados).not.toHaveProperty('cortes');
+      expect(sem).not.toHaveProperty('cortes');
+      expect(Object.keys(zerados)).toEqual(Object.keys(sem));
+    });
+
+    it('cortes com fimMs negativo é erro no campo cortes.fimMs', () => {
+      expect(erroDe(() => lerItens([gravado({ cortes: { inicioMs: 0, fimMs: -1 } })], 'itens'))).toBe(
+        `itens[0].cortes.fimMs: ${NAO_INTEIRO} -1`,
+      );
+    });
+
+    it.each([
+      [{ fimMs: 0 }, 'itens[0].cortes.inicioMs: obrigatório'],
+      [{ inicioMs: 1.5, fimMs: 0 }, `itens[0].cortes.inicioMs: ${NAO_INTEIRO} 1.5`],
+      [{ inicioMs: '10', fimMs: 0 }, `itens[0].cortes.inicioMs: ${NAO_INTEIRO} "10"`],
+      [{ inicioMs: 0 }, 'itens[0].cortes.fimMs: obrigatório'],
+      [
+        { inicioMs: 0, fimMs: 0, meioMs: 0 },
+        'itens[0].cortes.meioMs: campo desconhecido (os aceitos aqui são: inicioMs, fimMs)',
+      ],
+      [null, 'itens[0].cortes: deve ser um objeto { ... }'],
+      [[0, 0], 'itens[0].cortes: deve ser um objeto { ... }'],
+    ])('%j: %s', (cortes, mensagem) => {
+      expect(erroDe(() => lerItens([gravado({ cortes })], 'itens'))).toBe(mensagem);
+    });
+
+    it('cortes na live é campo desconhecido', () => {
+      expect(erroDe(() => lerItens([live({ cortes: { inicioMs: 10_000, fimMs: 0 } })], 'itens'))).toMatch(
+        /^itens\[0\]\.cortes: campo desconhecido/,
+      );
+    });
+  });
+
   describe('erros com o caminho', () => {
     it('o caminho recebido é o prefixo (a PUT da grade do dia usa o mesmo leitor)', () => {
       expect(erroDe(() => lerItens([{}], 'itens'))).toBe('itens[0].tipo: obrigatório (use "gravado" ou "live")');
@@ -342,7 +390,7 @@ describe('lerItens', () => {
 
     it('campo desconhecido, com o que o item aceita', () => {
       expect(erroDe(() => lerItens([gravado({ trasicao: { tipo: 'corte' } })], 'itens'))).toBe(
-        'itens[0].trasicao: campo desconhecido (os aceitos aqui são: id, nome, tipo, inicio, transicao, gravar, gcs, congelado, origem)',
+        'itens[0].trasicao: campo desconhecido (os aceitos aqui são: id, nome, tipo, inicio, transicao, gravar, gcs, congelado, origem, cortes)',
       );
     });
 

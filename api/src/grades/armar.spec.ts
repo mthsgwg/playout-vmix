@@ -285,6 +285,42 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(await textosDosEventos(servico)).toEqual([]);
     });
 
+    it('cortes maiores que o episódio congelado: 400 com o texto do problema', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4')];
+      const cortes = { inicioMs: 25 * MIN, fimMs: 10 * MIN };
+      await rascunho(servico, [{ ...gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal')), cortes }]);
+      const antes = await guardada(servico);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
+      expect(res.status).toBe(400);
+      // O texto dos cortes, e não o genérico do `validarGrade` ("a duração do arquivo precisa ser maior que zero").
+      expect(res.body).toEqual({
+        statusCode: 400,
+        message: ['os cortes somam 35:00 e o vídeo "ep-1.mp4" tem 30:00: não sobra nada para o ar'],
+      });
+      expect(await guardada(servico)).toEqual(antes);
+      expect(await textosDosEventos(servico)).toEqual([]);
+    });
+
+    it('armar com cortes que cabem: o item guarda os cortes e o motor recebe a duração cortada', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\jornal.mp4')];
+      const cortes = { inicioMs: 10_000, fimMs: 5000 };
+      await rascunho(servico, [{ ...gravado('jornal', 'Jornal', '06:00', arquivo('D:\\jornal.mp4')), cortes }]);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
+      expect(res.status).toBe(200);
+      expect(res.body.grade.itens[0]).toMatchObject({
+        cortes,
+        congelado: { tipo: 'gravado', arquivo: { caminho: 'D:\\jornal.mp4', duracaoMs: 30 * MIN } },
+      });
+      expect((await servico.teste.http.get(`/api/grades/${SABADO}`)).body.grade.itens[0].cortes).toEqual(cortes);
+      await servico.ciclo(t('05:50'));
+      expect(servico.playout.runtime.motor?.grade.itens[0]).toMatchObject({
+        arquivo: { caminho: 'D:\\jornal.mp4', duracaoMs: 30 * MIN - 15_000, inicioMs: 10_000 },
+      });
+    });
+
     it('armar sem live não lê o vMix', async () => {
       const servico = await subir();
       soltos = [arq('D:\\abertura.mp4')];
@@ -573,6 +609,60 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(await guardada(servico)).toEqual(antes);
       expect(servico.playout.runtime.motor?.grade.itens[0]).toMatchObject({ arquivo: { caminho: 'D:\\abertura.mp4' } });
       expect((await textosDosEventos(servico)).at(-1)).toMatch(/^armar:/);
+    });
+
+    it('mudar o corte do item no ar é 409 (o que já começou)', async () => {
+      const { servico, grade } = await noAr();
+      const antes = await guardada(servico);
+      const res = await editar(servico, {
+        ...grade,
+        itens: [{ ...grade.itens[0], cortes: { inicioMs: 10_000, fimMs: 0 } }, grade.itens[1]],
+      });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ statusCode: 409, message: ['"Abertura" já começou e não pode mudar'] });
+      expect(await guardada(servico)).toEqual(antes);
+      expect(servico.playout.runtime.motor?.grade.itens[0]).toMatchObject({
+        arquivo: { caminho: 'D:\\abertura.mp4', duracaoMs: 30 * MIN },
+      });
+    });
+
+    it('editar a armada: o corte de um item futuro fica com o episódio (sem ffprobe) e vai ao motor', async () => {
+      const { servico, grade } = await noAr();
+      const cortes = { inicioMs: 10_000, fimMs: 5000 };
+      const res = await editar(servico, { ...grade, itens: [grade.itens[0], { ...grade.itens[1], cortes }] });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[1]).toMatchObject({ cortes, congelado: grade.itens[1].congelado });
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect(arquivos.info).not.toHaveBeenCalled();
+      /** O arquivo do Jornal no motor em andamento. */
+      const noMotor = (): unknown => {
+        const item = servico.playout.runtime.motor?.grade.itens[1];
+        return item?.tipo === 'gravado' ? item.arquivo : undefined;
+      };
+      expect(noMotor()).toStrictEqual({ caminho: 'D:\\jornal-1.mp4', duracaoMs: 30 * MIN - 15_000, inicioMs: 10_000 });
+
+      // Tirar os cortes (mandar sem eles) volta ao arquivo inteiro, sem a chave `cortes` no item.
+      const semCortes = await editar(servico, { ...grade, itens: [grade.itens[0], grade.itens[1]] });
+      expect(semCortes.status).toBe(200);
+      expect(semCortes.body.itens[1]).not.toHaveProperty('cortes');
+      expect(noMotor()).toStrictEqual({ caminho: 'D:\\jornal-1.mp4', duracaoMs: 30 * MIN });
+    });
+
+    it('editar a armada: cortes que somam o episódio de um item futuro: 400 com o texto do problema', async () => {
+      const { servico, grade } = await noAr();
+      const antes = await guardada(servico);
+      const res = await editar(servico, {
+        ...grade,
+        itens: [grade.itens[0], { ...grade.itens[1], cortes: { inicioMs: 20 * MIN, fimMs: 10 * MIN } }],
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.message).toEqual([
+        'os cortes somam 30:00 e o vídeo "jornal-1.mp4" tem 30:00: não sobra nada para o ar',
+      ]);
+      expect(await guardada(servico)).toEqual(antes);
+      expect(servico.playout.runtime.motor?.grade.itens[1]).toMatchObject({
+        arquivo: { caminho: 'D:\\jornal-1.mp4', duracaoMs: 30 * MIN },
+      });
     });
 
     it('editar a armada: item futuro que passaria a começar no passado dá 409', async () => {
@@ -1160,6 +1250,23 @@ describe('armar, desarmar e editar a grade armada', () => {
         reserva: { caminho: 'D:\\Reprise\\r-2.mp4', modificadoEm: RECENTE, tamanho: 8888, duracaoMs: 40 * MIN },
       });
       expect(vmixEstado).not.toHaveBeenCalled();
+    });
+
+    it('reescolher um episódio mais curto que os cortes: 400 com o texto do problema, e fica o de antes', async () => {
+      const servico = await subir();
+      pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4', ANTES)];
+      const cortes = { inicioMs: 20 * MIN, fimMs: 5 * MIN };
+      await armada(servico, [{ ...gravado('jornal', 'Jornal', '06:00', pasta('D:\\Jornal')), cortes }]);
+      const antes = await guardada(servico);
+      pastas['D:\\Jornal'].push(arq('D:\\Jornal\\ep-2.mp4', RECENTE));
+      duracoes = { 'D:\\Jornal\\ep-2.mp4': 20 * MIN };
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/itens/jornal/reescolher`).send({});
+      expect(res.status).toBe(400);
+      expect(res.body.message).toEqual([
+        'os cortes somam 25:00 e o vídeo "ep-2.mp4" tem 20:00: não sobra nada para o ar',
+      ]);
+      expect(await guardada(servico)).toEqual(antes);
     });
 
     it('reescolher: item sem pasta 400; item que não existe 404; grade não armada 409; pasta vazia 422', async () => {

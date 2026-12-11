@@ -1,8 +1,11 @@
+import { nomeDe as nomeDoArquivo } from '../midia/episodio';
 import { Conflito, GradeDoDia, hora, Instante, Item, ProblemaEdicao } from '../motor';
+import { Cortes } from './tipos';
 
 /**
- * Os textos que o operador lê sobre a grade armada: os conflitos do plano (ao armar e na conferência) e os motivos de
- * uma edição recusada. Toda hora sai como `HHhMM` (`hora` do motor, em Brasília).
+ * Os textos que o operador lê sobre a grade armada: os conflitos do plano (ao armar e na conferência), os motivos de
+ * uma edição recusada e os cortes que não deixam nada do vídeo. Toda hora sai como `HHhMM` (`hora` do motor, em
+ * Brasília); toda duração, como `mm:ss` ou `h:mm:ss` (`duracaoEmTexto`).
  */
 
 /** O nome do item da grade; o id, se ele não está nela. */
@@ -54,4 +57,31 @@ export function textoDoProblemaDeEdicao(p: ProblemaEdicao, antiga: GradeDoDia, n
     case 'mudaGravacaoPassada':
       return `a gravação das ${hora(p.horario)} já passou e não pode mudar`;
   }
+}
+
+const dois = (n: number): string => String(n).padStart(2, '0');
+
+/** A duração como a tela a mostra: `mm:ss` ou, de 1 h em diante, `h:mm:ss` (em segundos inteiros, para baixo). */
+export function duracaoEmTexto(ms: number): string {
+  const segundos = Math.floor(ms / 1000);
+  const horas = Math.floor(segundos / 3600);
+  const mmss = `${dois(Math.floor((segundos % 3600) / 60))}:${dois(segundos % 60)}`;
+  return horas > 0 ? `${horas}:${mmss}` : mmss;
+}
+
+/**
+ * Os cortes que não deixam nada do vídeo para o ar (`inicioMs + fimMs` maior ou igual à duração do arquivo), em texto;
+ * `null` se sobra vídeo, ou sem cortes. O plano o mostra no item; armar e editar a grade armada recusam com ele (400).
+ */
+export function problemaDosCortes(
+  cortes: Cortes | undefined,
+  arquivo: { caminho: string; duracaoMs: number },
+): string | null {
+  if (cortes === undefined) return null;
+  const soma = cortes.inicioMs + cortes.fimMs;
+  if (soma < arquivo.duracaoMs) return null;
+  return (
+    `os cortes somam ${duracaoEmTexto(soma)} e o vídeo "${nomeDoArquivo(arquivo.caminho)}" tem ` +
+    `${duracaoEmTexto(arquivo.duracaoMs)}: não sobra nada para o ar`
+  );
 }

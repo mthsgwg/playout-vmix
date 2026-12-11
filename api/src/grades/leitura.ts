@@ -13,7 +13,7 @@ import {
   valorEm,
 } from '../runtime/campos';
 import { Horario } from './horarios';
-import { GravacaoModelo, ItemModelo } from './tipos';
+import { Cortes, GravacaoModelo, ItemModelo } from './tipos';
 
 /**
  * Leitura do JSON da grade modelo (e, nas tarefas seguintes, do rascunho da grade do dia): o formato é o dos tipos de
@@ -25,7 +25,7 @@ import { GravacaoModelo, ItemModelo } from './tipos';
  */
 
 const CAMPOS_COMUNS = ['id', 'nome', 'tipo', 'inicio', 'transicao', 'gravar', 'gcs', 'congelado'];
-const CAMPOS_GRAVADO = [...CAMPOS_COMUNS, 'origem'];
+const CAMPOS_GRAVADO = [...CAMPOS_COMUNS, 'origem', 'cortes'];
 const CAMPOS_LIVE = [...CAMPOS_COMUNS, 'input', 'limite', 'reserva'];
 
 /** `"a"`, `"b"` ou `"c"` (sempre há duas ou mais opções). */
@@ -121,6 +121,16 @@ function lerOrigem(valor: unknown, caminho: string): Origem {
   return { tipo, caminho: texto(o.caminho, juntar(caminho, 'caminho')) };
 }
 
+/** `{ inicioMs, fimMs }`, os dois inteiros ≥ 0; sem o campo, ou com os dois 0, `undefined` (o item fica sem cortes). */
+function lerCortes(valor: unknown, caminho: string): Cortes | undefined {
+  if (valor === undefined) return undefined;
+  const o = objeto(valor, caminho);
+  somenteCampos(o, caminho, ['inicioMs', 'fimMs']);
+  const inicioMs = inteiro(o.inicioMs, juntar(caminho, 'inicioMs'), 0);
+  const fimMs = inteiro(o.fimMs, juntar(caminho, 'fimMs'), 0);
+  return inicioMs === 0 && fimMs === 0 ? undefined : { inicioMs, fimMs };
+}
+
 /** `true` ou `false`; sem o campo, `false`. */
 function lerBooleano(valor: unknown, caminho: string): boolean {
   if (valor === undefined) return false;
@@ -155,7 +165,12 @@ function lerItem(valor: unknown, caminho: string, usados: Set<string>): ItemMode
     gcs: o.gcs === undefined ? [] : lista(o.gcs, campo('gcs')).map((gc, i) => lerGc(gc, `${campo('gcs')}[${i}]`)),
   };
 
-  if (tipo === 'gravado') return { ...base, tipo, origem: lerOrigem(o.origem, campo('origem')) };
+  if (tipo === 'gravado') {
+    const origem = lerOrigem(o.origem, campo('origem'));
+    const cortes = lerCortes(o.cortes, campo('cortes'));
+    // Sem cortes, sem a chave (nem `undefined`): a grade é comparada com `isDeepStrictEqual`.
+    return cortes === undefined ? { ...base, tipo, origem } : { ...base, tipo, origem, cortes };
+  }
 
   const input = textoOuNumero(o.input, campo('input'));
   const limite = lerHorario(o.limite, campo('limite'));

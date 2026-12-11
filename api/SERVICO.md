@@ -357,6 +357,32 @@ não pôde ser lido: a conferência da grade então avisa, em observação, que 
 em toda grade que não está armada. Para trocar, use `POST /api/grades/:data/itens/:id/reescolher` (na tela, **Trocar para
 este**).
 
+### Cortes do item gravado
+
+Um item **gravado** (no modelo e na grade de uma data) pode tirar o começo e o fim do vídeo sem editar o arquivo, com o
+campo `cortes`, em milissegundos inteiros, maiores ou iguais a zero:
+
+```
+{ "id": "jornal", "nome": "Jornal", "tipo": "gravado", "inicio": { "tipo": "fixo", "horario": "10:00" },
+  "origem": { "tipo": "pasta", "caminho": "D:\\Programas\\Jornal" },
+  "cortes": { "inicioMs": 10000, "fimMs": 5000 } }
+```
+
+- `inicioMs` é quanto pular no começo do vídeo; `fimMs`, quanto cortar no fim. O vídeo entra no ar já em `inicioMs`, e o
+  item dura `duração do arquivo − inicioMs − fimMs`: os horários do plano, o "em seguida", os GCs contados do fim e o fim
+  da grade usam essa duração.
+- O corte é do **item**, não do arquivo: num item de pasta, vale para o episódio da semana, qualquer que seja.
+- Os dois campos são obrigatórios dentro de `cortes`, e nada mais é aceito nele (`itens[0].cortes.fimMs: deve ser um
+  número inteiro maior ou igual a zero, não -1`). **Sem cortes**, o item não tem o campo: os dois `0` (ou o campo
+  ausente) somem do que se grava e do que se lê. Só o gravado tem cortes: na live, `cortes` é campo desconhecido.
+- **Cortes que não deixam nada do vídeo** (`inicioMs + fimMs` maior ou igual à duração do arquivo): o plano mostra no
+  item `os cortes somam 30:00 e o vídeo "ep-1.mp4" tem 30:00: não sobra nada para o ar` (as durações em `mm:ss`, ou
+  `h:mm:ss` de 1 h em diante), e o item não ocupa tempo no plano. Armar a grade, ou mudar a grade armada para isso
+  (`PUT`, reescolher um episódio mais curto), responde **400** com o mesmo texto, e nada muda. Sem a duração (o
+  `ffprobe` não leu o vídeo), o plano só diz isso, como sem cortes.
+- Na grade armada, mudar os cortes de um item que **ainda não começou** fica com o episódio congelado (sem disco nem
+  `ffprobe`) e vale no ar. Mudar os cortes do item que **já começou** é recusado (409), como qualquer mudança nele.
+
 ### Continuar a grade
 
 A grade armada de hoje que **já terminou** pode seguir no mesmo dia: o operador acrescenta programas depois do último, e

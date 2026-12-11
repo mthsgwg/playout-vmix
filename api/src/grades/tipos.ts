@@ -12,10 +12,22 @@ interface ItemModeloBase {
   gcs: AcaoGc[];
 }
 
+/**
+ * Os cortes de um item gravado, em ms inteiros ≥ 0: quanto pular no começo do vídeo e quanto cortar no fim. O item dura
+ * `duração do arquivo − inicioMs − fimMs`. Valem para o arquivo que o item tocar (num item de pasta, o episódio da
+ * semana, qualquer que seja).
+ */
+export interface Cortes {
+  inicioMs: number;
+  fimMs: number;
+}
+
 /** Um vídeo gravado: o arquivo vem da `origem` (um arquivo fixo, ou o episódio mais recente de uma pasta). */
 export interface ItemModeloGravado extends ItemModeloBase {
   tipo: 'gravado';
   origem: Origem;
+  /** Só com algum corte: sem cortes (ou os dois 0), o item não tem a chave. */
+  cortes?: Cortes;
 }
 
 /** Uma transmissão ao vivo (uma entrada do vMix, SRT ou SDI), com a `reserva` que entra se o sinal não vier. */
