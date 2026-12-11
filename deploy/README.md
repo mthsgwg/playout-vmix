@@ -303,8 +303,9 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
 
 1. **Instalar do zero.** Antes, ponha um atalho do vMix na pasta Inicializar do usuário do vMix (para ver o setup
    movê-lo) e, se der, use um preset com espaço e acento no caminho (`D:\Presets\Programação.vmix`). Clone e rode o
-   setup como em [Instalar](#instalar). *Deve acontecer:* os 14 passos sem erro, e a conferência sem `ATENÇÃO`, fora
-   dos segredos, do login automático e dos dois lembretes. Olhe também:
+   setup como em [Instalar](#instalar). *Deve acontecer:* os 14 passos sem erro, a conferência sem `ATENÇÃO`, fora
+   dos segredos, do login automático e dos dois lembretes, e o fim "Instalado." em verde (com uma `ATENÇÃO` do próprio
+   setup, "Instalado, com atenção (veja acima)" em amarelo: anote qual). Olhe também:
    - a linha da suspensão na conferência diz "suspensão e hibernação desligadas na tomada", e não "não deu para ler";
      confira também com a hibernação desligada no Windows (`powercfg /hibernate off` e rode o `conferir.ps1` de novo);
    - `.\bin\nssm.exe get NTV-Playout AppParameters` mostra

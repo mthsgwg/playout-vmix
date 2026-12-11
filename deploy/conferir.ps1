@@ -198,10 +198,13 @@ Conferir-Parte 'as telas' {
 
 # --- A configuração (conferir-config.js) -------------------------------------------------------------------------------
 
-# Fora do Conferir-Parte: um código diferente de 0 é defeito deste script (argumentos errados), não da instalação.
-if (-not (Test-Path -LiteralPath $ConferirConfigJs -PathType Leaf)) {
-  Anotar $false ('a configuração não foi conferida: falta {0} (rode o setup.ps1, que compila a API)' -f $ConferirConfigJs)
-} else {
+# O conferir-config.js sai com 0 sempre que conferiu (as linhas dele dizem o que falta). Outro código (um build quebrado,
+# um erro inesperado) vira uma linha ATENÇÃO, e a conferência segue: no fim do setup, ela não pode parar a instalação.
+Conferir-Parte 'a configuração' {
+  if (-not (Test-Path -LiteralPath $ConferirConfigJs -PathType Leaf)) {
+    Anotar $false ('a configuração não foi conferida: falta {0} (rode o setup.ps1, que compila a API)' -f $ConferirConfigJs)
+    return
+  }
   $node = Exigir-Programa 'node'
   Invocar-Conferido 'node conferir-config.js' { & $node $ConferirConfigJs --config $ArquivoDeConfig } |
     ForEach-Object { Repassar $_ }

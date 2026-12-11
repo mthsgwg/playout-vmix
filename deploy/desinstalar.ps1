@@ -36,6 +36,8 @@ $Utf8SemBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
 $AtalhosDoPlayout = @('Playout.url', 'Atualizar Playout.lnk')
 
 $script:Falhas = 0
+# As linhas ATENÇÃO (o Escrever-Linha do comum.ps1 conta): um atalho que não voltou não é falha, mas não termina verde.
+$script:LinhasDeAtencao = 0
 
 # Uma parte da desinstalação. Se ela quebra, vira ATENÇÃO e a desinstalação segue com as outras.
 function Desfazer($assunto, [scriptblock]$bloco) {
@@ -217,16 +219,23 @@ Escrever-Comando 'reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUp
 Escrever-Resultado '- a janela "parou de funcionar" do Windows:'
 Escrever-Comando 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting" /v DontShowUI /f'
 Escrever-Resultado '- as permissões: a pasta do código e a de dados continuam trancadas (só SYSTEM e Administradores escrevem).'
-Escrever-Resultado '  Para voltarem a herdar as da pasta de cima (o da pasta de dados deixa a configuração, com os segredos, legível'
-Escrever-Resultado '  por qualquer usuário desta máquina):'
+Escrever-Resultado '  Para voltarem a herdar as da pasta de cima:'
 Escrever-Comando ('icacls "{0}" /reset /T' -f $Raiz)
-Escrever-Comando ('icacls "{0}" /reset /T' -f $PastaDeDados)
+Escrever-Comando ('icacls "{0}" /reset' -f $PastaDeDados)
+Escrever-Resultado '  Na pasta de dados, sem o /T: o usuário do vMix escreve em logs\tarefa e em snapshots e pode ter posto ali um link,'
+Escrever-Resultado '  que o /T seguiria. As pastas de dentro voltam a herdar dela; a configuração (com os segredos) e o'
+Escrever-Resultado '  snapshots\.nao-apagar ficam com as permissões deles.'
 Escrever-Resultado '- o login automático foi ligado à mão (Autologon): para desligar, abra o Autologon64.exe e clique em Disable.'
 
 Write-Host ''
-if ($script:Falhas -eq 0) {
-  Write-Host 'Desinstalado.' -ForegroundColor Green
+if ($script:Falhas -gt 0) {
+  Write-Host ('Faltou desfazer {0} coisa(s): veja as linhas ATENÇÃO acima e rode o desinstalar.ps1 de novo.' -f $script:Falhas) -ForegroundColor Yellow
+  exit 1
+}
+if ($script:LinhasDeAtencao -gt 0) {
+  # Um atalho do vMix que não voltou, um link na pasta de dados: desinstalado, com o que fazer à mão acima.
+  Write-Host 'Desinstalado, com atenção (veja acima).' -ForegroundColor Yellow
   exit 0
 }
-Write-Host ('Faltou desfazer {0} coisa(s): veja as linhas ATENÇÃO acima e rode o desinstalar.ps1 de novo.' -f $script:Falhas) -ForegroundColor Yellow
-exit 1
+Write-Host 'Desinstalado.' -ForegroundColor Green
+exit 0

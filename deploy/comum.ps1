@@ -91,10 +91,13 @@ function Baixar-Conferido($url, $sha256, $destino, $arquivoLocal) {
 }
 
 # Uma linha da conferência, com as mesmas marcas e a mesma coluna do conferir-config.js: OK em verde, ATENÇÃO em amarelo.
+# Cada ATENÇÃO conta em $script:LinhasDeAtencao do script que chama (como o Parar-OServico marca o ServicoParado; um
+# script rodado com & tem a conta dele): o setup.ps1 e o desinstalar.ps1 terminam em amarelo se houve alguma.
 function Escrever-Linha($ok, $texto) {
   if ($ok) {
     Write-Host 'OK       ' -ForegroundColor Green -NoNewline
   } else {
+    $script:LinhasDeAtencao++
     Write-Host 'ATENÇÃO  ' -ForegroundColor Yellow -NoNewline
   }
   Write-Host $texto

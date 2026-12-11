@@ -81,6 +81,8 @@ $script:ServicoParado = $false
 $script:ServicoRemovido = $false
 $script:ServicoInstalado = $false
 $script:Concluido = $false
+# As linhas ATENÇÃO do setup (o Escrever-Linha do comum.ps1 conta; as da conferência, que roda à parte, não).
+$script:LinhasDeAtencao = 0
 $codigoDeSaida = 0
 
 # Um ajuste do Windows (lançadores, energia, Windows Update, janela de erro, firewall): se falha, vira ATENÇÃO e a
@@ -576,7 +578,13 @@ try {
   & "$PSScriptRoot\conferir.ps1" -UsuarioVmix $UsuarioVmix
 
   Write-Host ''
-  Write-Host ('Instalado. Telas: http://localhost:{0} (ou http://{1}:{0} na rede).' -f $Porta, $env:COMPUTERNAME.ToLower()) -ForegroundColor Green
+  $telas = 'Telas: http://localhost:{0} (ou http://{1}:{0} na rede).' -f $Porta, $env:COMPUTERNAME.ToLower()
+  if ($script:LinhasDeAtencao -gt 0) {
+    # Um serviço que não subiu, um ajuste do Windows que não deu: a instalação terminou, mas não está toda certa.
+    Write-Host ('Instalado, com atenção (veja acima). {0}' -f $telas) -ForegroundColor Yellow
+  } else {
+    Write-Host ('Instalado. {0}' -f $telas) -ForegroundColor Green
+  }
   $script:Concluido = $true
 } catch {
   $codigoDeSaida = 1

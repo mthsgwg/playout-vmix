@@ -198,6 +198,21 @@ describe('scripts do Windows (deploy/)', () => {
       expect(codigo('reabrir-vmix.ps1')).toMatch(/^\$AindaAbrindoS = 90$/m);
     });
 
+    it('o conferir-config.js roda dentro de um Conferir-Parte: um código diferente de 0 vira ATENÇÃO, não para a conferência', () => {
+      const conferir = codigo('conferir.ps1');
+      const parte = posicao(conferir, "Conferir-Parte 'a configuração' {");
+      const fim = conferir.indexOf('\n}\n', parte);
+      expect(conferir.slice(parte, fim)).toContain("Invocar-Conferido 'node conferir-config.js'");
+    });
+
+    it('setup e desinstalar terminam em amarelo com uma ATENÇÃO; o desinstalar não sugere /T na pasta de dados', () => {
+      expect(codigo('comum.ps1')).toContain('$script:LinhasDeAtencao++');
+      expect(codigo('setup.ps1')).toContain("'Instalado, com atenção (veja acima). {0}'");
+      const desinstalar = codigo('desinstalar.ps1');
+      expect(desinstalar).toContain("'Desinstalado, com atenção (veja acima).'");
+      expect(desinstalar).toContain(`Escrever-Comando ('icacls "{0}" /reset' -f $PastaDeDados)`);
+      expect(desinstalar).not.toContain(`'icacls "{0}" /reset /T' -f $PastaDeDados`);
+    });
   });
 
   it('deploy/bin está no .gitignore', () => {
