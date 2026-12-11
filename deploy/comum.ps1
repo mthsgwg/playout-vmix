@@ -142,6 +142,21 @@ function Ler-GradeNoAr([int]$timeoutS = 5) {
   return $grade
 }
 
+# Espera GET /api/saude responder, por até $prazoS segundos (atualizar.ps1 e reiniciar.ps1). Devolve a resposta
+# ({ ok, versao }) ou $null.
+function Esperar-Saude([int]$prazoS) {
+  $endereco = 'http://localhost:{0}/api/saude' -f $Porta
+  $relogio = [System.Diagnostics.Stopwatch]::StartNew()
+  while ($true) {
+    try {
+      return (Invoke-RestMethod -Uri $endereco -UseBasicParsing -TimeoutSec 5)
+    } catch {
+      if ($relogio.Elapsed.TotalSeconds -ge $prazoS) { return $null }
+      Start-Sleep -Seconds 1
+    }
+  }
+}
+
 # Para se o serviço diz que há uma grade em andamento (preparo ou no ar), a não ser com $forcar. Um serviço instalado que
 # não responde vira ATENÇÃO, e segue (serviço quebrado: é quando mais se precisa instalar ou atualizar); sem o serviço
 # instalado, não há grade nenhuma.

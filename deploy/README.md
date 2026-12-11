@@ -68,7 +68,8 @@ O setup tem 14 passos, e cada um diz o que fez:
 11. Windows Update: não reinicia sozinho com o usuário logado;
 12. sem a janela "parou de funcionar" do Windows (um vMix que quebra fecha e é reaberto);
 13. firewall: a regra `NTV-Playout 3200` (TCP 3200, perfis Domínio e Privado, só da sub-rede local);
-14. os atalhos **Playout** e **Atualizar Playout** na área de trabalho pública e a conferência da instalação.
+14. os atalhos **Playout**, **Atualizar Playout** e **Reiniciar Playout** na área de trabalho pública e a conferência da
+    instalação.
 
 No fim, acesse **http://localhost:3200** nesta máquina, ou `http://<nome-da-máquina>:3200` de outro computador da rede.
 
@@ -115,7 +116,8 @@ notepad C:\ProgramData\NTV-Playout\playout.config.json
 ```
 
 Salve em UTF-8 (o Bloco de Notas do Windows 10 e 11 já salva assim). Depois, **fora de uma grade**, reinicie o serviço
-(ele só lê a configuração quando sobe) e confira:
+(ele só lê a configuração quando sobe: o ícone **Reiniciar Playout**, veja [Reiniciar](#reiniciar), ou o comando abaixo)
+e confira:
 
 ```powershell
 Restart-Service NTV-Playout
@@ -157,6 +159,8 @@ conferência lembra disso e confere o login automático.
 - **Para fechar o vMix de propósito no meio de uma grade**, aperte antes **Assumir manual**: no manual, o playout não o
   reabre (só avisa).
 - **Não pare o serviço** (`services.msc`) no meio de uma grade: parado, nada comanda o vMix.
+- **Reiniciar o serviço** (depois de mudar a configuração, ou se as telas pararem de responder): ícone **Reiniciar
+  Playout** na área de trabalho (veja [Reiniciar](#reiniciar)).
 - **Conferir a instalação**, a qualquer hora: `conferir.ps1` (veja [Instalar](#instalar)).
 
 ## Atualizar
@@ -193,6 +197,33 @@ powershell -ExecutionPolicy Bypass -File .\atualizar.ps1
 - O atualizar não troca o serviço, as tarefas nem o ffmpeg, e roda a versão dele que já estava na máquina (a nova vale
   da próxima vez). Quando a versão nova mexer na instalação (o `setup.ps1`), rode o setup de novo por cima, sem
   `-Preset` (a configuração fica).
+
+## Reiniciar
+
+**Um clique:** ícone **Reiniciar Playout** na área de trabalho. Ele pede confirmação de administrador: clique "Sim".
+Ele:
+
+1. confere a grade: com uma em andamento (preparo ou no ar), **pergunta** antes de reiniciar e diz até quando ela vai.
+   Digite `S` e Enter para reiniciar; qualquer outra resposta cancela, e nada muda;
+2. para o serviço e liga de novo (alguns segundos);
+3. espera ele responder (até 60 s) e mostra a versão.
+
+Reiniciado no meio de uma grade, o serviço a retoma de onde parou (pelo relógio, com o manual e os avisos que já tinham
+saído). Enquanto ele volta, nada comanda o vMix, e os avisos do Telegram ainda na fila se perdem. Não muda o código
+nem a instalação: para a versão nova, use o **Atualizar Playout**.
+
+- Se o serviço não responde (travou), o reiniciar segue, com `ATENÇÃO`: é quando mais se precisa reiniciar.
+- Se o reiniciar parar no meio (um erro, Ctrl+C) com o serviço parado, ele liga o serviço de volta.
+
+> O atalho roda `deploy\reiniciar.bat`. Sem o atalho na área de trabalho, dois cliques nesse arquivo fazem o mesmo.
+
+**Equivalente manual** (PowerShell como administrador); com `-Forcar`, reinicia sem perguntar, mesmo com uma grade em
+andamento:
+
+```powershell
+cd C:\ntv\playout-vmix\deploy
+powershell -ExecutionPolicy Bypass -File .\reiniciar.ps1
+```
 
 ## Onde estão as coisas
 
@@ -241,8 +272,8 @@ powershell -ExecutionPolicy Bypass -File .\desinstalar.ps1
 ```
 
 - **Tira** o serviço `NTV-Playout` (ele para na hora, mesmo no meio de uma grade; o vMix fica como está), as tarefas
-  `PlayoutReabrirVmix` e `PlayoutAbrirVmix`, os atalhos **Playout** e **Atualizar Playout** da área de trabalho e a regra
-  do firewall `NTV-Playout 3200`, e devolve às pastas Inicializar os atalhos do vMix que o setup tinha movido (o vMix
+  `PlayoutReabrirVmix` e `PlayoutAbrirVmix`, os atalhos **Playout**, **Atualizar Playout** e **Reiniciar Playout** da
+  área de trabalho e a regra do firewall `NTV-Playout 3200`, e devolve às pastas Inicializar os atalhos do vMix que o setup tinha movido (o vMix
   volta a abrir no logon como antes da instalação).
 - **Mantém** `C:\ProgramData\NTV-Playout` (a configuração, o banco, os logs: nada ali é apagado), o código, os ajustes de
   energia, do Windows Update e da janela de erro, e as permissões trancadas da pasta do código e da pasta de dados. No
@@ -301,8 +332,9 @@ avisou, apague antes cada link com `rmdir "<link>"` (sem o `/s`: apaga só o lin
 - **Uma janela do PowerShell aparece por cima do vMix no logon:** no Windows 11, com o Terminal do Windows como
   terminal padrão, o `-WindowStyle Hidden` da tarefa pode não esconder a janela. Na conta do vMix, abra o Terminal,
   Configurações > Inicialização > "Aplicativo de terminal padrão" e escolha "Host da Janela de Console do Windows".
-- **O atalho Atualizar Playout pisca e some:** a confirmação de administrador foi recusada (ou fechada). Clique de novo
-  e responda "Sim" (ou, com o usuário do vMix sem ser administrador, o usuário e a senha de um administrador).
+- **O atalho Atualizar Playout (ou Reiniciar Playout) pisca e some:** a confirmação de administrador foi recusada (ou
+  fechada). Clique de novo e responda "Sim" (ou, com o usuário do vMix sem ser administrador, o usuário e a senha de um
+  administrador).
 
 ## Roteiro da máquina de teste
 
@@ -389,8 +421,14 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
    no build da API (a tela **No ar** mostra a faixa "O serviço do playout não responde"), volta e retoma pelo relógio;
    anote quanto tempo o ar ficou sem comando e se algo piscou. Com Ctrl+C depois de "parando o serviço", a linha amarela
    "O serviço NTV-Playout, que o atualizar tinha parado, foi ligado de novo".
-7. **Desinstalar e conferir o que ficou.** Rode o `desinstalar.ps1`. *Deve acontecer:* o serviço sumiu de
-   `services.msc`, as duas tarefas sumiram do Agendador, os dois atalhos sumiram da área de trabalho, a regra do firewall
+7. **Reiniciar fora e durante uma grade.** Fora de uma grade, clique em **Reiniciar Playout**. *Deve acontecer:* os 3
+   passos sem erro, "nenhuma grade em andamento", o serviço de volta em segundos e "Reiniciado.". Durante uma grade,
+   clique de novo. *Deve acontecer:* a pergunta "Há uma grade em andamento até HH:MM"; responda `N`: "Cancelado: o
+   serviço não foi reiniciado." e nada muda. Clique de novo e responda `S`: o serviço para e volta, a tela **No ar**
+   mostra por alguns segundos a faixa "O serviço do playout não responde" e a grade segue de onde estava; anote quanto
+   tempo o ar ficou sem comando e se algo piscou.
+8. **Desinstalar e conferir o que ficou.** Rode o `desinstalar.ps1`. *Deve acontecer:* o serviço sumiu de
+   `services.msc`, as duas tarefas sumiram do Agendador, os três atalhos sumiram da área de trabalho, a regra do firewall
    sumiu, o atalho do vMix do passo 1 voltou à pasta Inicializar, e `C:\ProgramData\NTV-Playout` ficou inteira
    (configuração, banco, logs), com os comandos para desfazer o resto escritos no fim. Para seguir usando a máquina de
    teste, instale de novo (sem `-Preset`: a configuração ficou); o setup move de novo o atalho devolvido.

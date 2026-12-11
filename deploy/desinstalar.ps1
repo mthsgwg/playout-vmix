@@ -7,7 +7,7 @@
   Tira:
     - o serviço NTV-Playout (para e remove, pelo deploy\bin\nssm.exe);
     - as tarefas PlayoutReabrirVmix e PlayoutAbrirVmix;
-    - os atalhos Playout e Atualizar Playout da área de trabalho pública;
+    - os atalhos Playout, Atualizar Playout e Reiniciar Playout da área de trabalho pública;
     - a regra do firewall 'NTV-Playout 3200';
   e devolve às pastas de origem os atalhos do vMix que o setup.ps1 tinha movido para atalhos-antigos (o vMix volta a
   abrir no logon como antes da instalação).
@@ -32,8 +32,8 @@ $Nssm = Join-Path $PSScriptRoot 'bin\nssm.exe'
 $PastaAtalhosAntigos = Join-Path $PastaDeDados 'atalhos-antigos'
 $OrigemDosAtalhos = Join-Path $PastaAtalhosAntigos 'origem.txt'
 $Utf8SemBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
-# Os dois atalhos que o criar-atalhos.ps1 põe na área de trabalho pública.
-$AtalhosDoPlayout = @('Playout.url', 'Atualizar Playout.lnk')
+# Os três atalhos que o criar-atalhos.ps1 põe na área de trabalho pública.
+$AtalhosDoPlayout = @('Playout.url', 'Atualizar Playout.lnk', 'Reiniciar Playout.lnk')
 
 $script:Falhas = 0
 # As linhas ATENÇÃO (o Escrever-Linha do comum.ps1 conta): um atalho que não voltou não é falha, mas não termina verde.
@@ -103,7 +103,7 @@ foreach ($nomeDaTarefa in @($TarefaReabrir, $TarefaAbrir)) {
 
 # --- 3. Atalhos da área de trabalho ------------------------------------------------------------------------------------
 
-Escrever-Passo 3 'Atalhos Playout e Atualizar Playout da área de trabalho pública'
+Escrever-Passo 3 'Atalhos Playout, Atualizar Playout e Reiniciar Playout da área de trabalho pública'
 Desfazer 'os atalhos da área de trabalho' {
   $areaDeTrabalho = [Environment]::GetFolderPath('CommonDesktopDirectory')
   foreach ($nomeDoAtalho in $AtalhosDoPlayout) {

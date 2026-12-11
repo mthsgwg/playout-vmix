@@ -48,20 +48,6 @@ function Commit-Atual($git) {
   return (@(Invocar-Conferido 'git rev-parse' { & $git rev-parse --short HEAD }) -join '').Trim()
 }
 
-# Espera GET /api/saude responder, por até $prazoS segundos. Devolve a resposta ({ ok, versao }) ou $null.
-function Esperar-Saude([int]$prazoS) {
-  $endereco = 'http://localhost:{0}/api/saude' -f $Porta
-  $relogio = [System.Diagnostics.Stopwatch]::StartNew()
-  while ($true) {
-    try {
-      return (Invoke-RestMethod -Uri $endereco -UseBasicParsing -TimeoutSec 5)
-    } catch {
-      if ($relogio.Elapsed.TotalSeconds -ge $prazoS) { return $null }
-      Start-Sleep -Seconds 1
-    }
-  }
-}
-
 try {
   # --- 1. Pré-requisitos ---------------------------------------------------------------------------------------------
 

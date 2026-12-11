@@ -15,7 +15,7 @@ const BIN = join(DEPLOY, 'bin');
 const SCRIPTS_DESTA_TAREFA = ['comum.ps1', 'conferir.ps1', 'reabrir-vmix.ps1', 'testes/sintaxe.ps1'];
 
 /** Os que mexem no Windows inteiro e só rodam como administrador. */
-const DE_ADMINISTRADOR = ['setup.ps1', 'atualizar.ps1', 'desinstalar.ps1', 'conferir.ps1'];
+const DE_ADMINISTRADOR = ['setup.ps1', 'atualizar.ps1', 'reiniciar.ps1', 'desinstalar.ps1', 'conferir.ps1'];
 
 /** Os arquivos com a extensão, em `deploy/` e abaixo, menos `deploy/bin`. */
 function arquivosDe(extensao: string, pasta = DEPLOY): string[] {
@@ -151,13 +151,34 @@ describe('scripts do Windows (deploy/)', () => {
     expect(faltando).toEqual([]);
   });
 
-  it('setup, atualizar, desinstalar e conferir têm #Requires -RunAsAdministrator', () => {
+  it('setup, atualizar, reiniciar, desinstalar e conferir têm #Requires -RunAsAdministrator', () => {
     const existentes = DE_ADMINISTRADOR.filter((arquivo) => existsSync(join(DEPLOY, arquivo)));
-    expect(existentes).toContain('conferir.ps1');
+    expect(existentes).toEqual(DE_ADMINISTRADOR);
     const sem = existentes.filter(
       (arquivo) => !/^#Requires\s+-RunAsAdministrator\s*$/im.test(lerScript(join(DEPLOY, arquivo))),
     );
     expect(sem).toEqual([]);
+  });
+
+  it('cada .bat do operador chama o .ps1 de mesmo nome, que existe', () => {
+    const bats = arquivosDe('.bat').map(nome);
+    expect(bats).toEqual(expect.arrayContaining(['atualizar.bat', 'reiniciar.bat']));
+    const semPs1 = bats.filter((bat) => {
+      const ps1 = bat.replace(/\.bat$/, '.ps1');
+      const texto = readFileSync(join(DEPLOY, bat), 'utf8');
+      return !existsSync(join(DEPLOY, ps1)) || !texto.includes(`%~dp0${ps1}`);
+    });
+    expect(semPs1).toEqual([]);
+  });
+
+  it('o desinstalar apaga todos os atalhos que o criar-atalhos põe na área de trabalho', () => {
+    const criados = [...lerScript(join(DEPLOY, 'criar-atalhos.ps1')).matchAll(/Join-Path \$AreaDeTrabalho '([^']+)'/g)].map(
+      (m) => m[1],
+    );
+    expect(criados).toEqual(['Playout.url', 'Atualizar Playout.lnk', 'Reiniciar Playout.lnk']);
+    const lista = /\$AtalhosDoPlayout = @\(([^)]*)\)/.exec(lerScript(join(DEPLOY, 'desinstalar.ps1')))?.[1] ?? '';
+    const apagados = [...lista.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(apagados).toEqual(criados);
   });
 
   it('todo deploy/*.bat é ASCII', () => {
