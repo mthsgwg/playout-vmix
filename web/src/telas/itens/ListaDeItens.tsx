@@ -275,7 +275,7 @@ export function ListaDeItens({
                 <div>
                   <span className="font-semibold">{item.nome}</span>{' '}
                   <span className="text-xs text-muted-foreground">
-                    {`· ${item.tipo === 'live' ? 'Live SRT' : 'Gravado'} · ${descreverTransicao(item.transicao)}`}
+                    {`· ${item.tipo === 'live' ? 'Ao vivo' : 'Gravado'} · ${descreverTransicao(item.transicao)}`}
                   </span>
                 </div>
                 <Fonte item={item} previsto={previsto} modo={modo} armada={armada} />

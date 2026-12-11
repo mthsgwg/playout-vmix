@@ -24,7 +24,7 @@ describe('validarItem', () => {
     [{ horario: '' }, 'Horário de início inválido (use HH:MM ou HH:MM:SS).'],
     [{ origem: { tipo: 'pasta', caminho: '  ' } }, 'Escolha a pasta do programa.'],
     [{ origem: { tipo: 'arquivo', caminho: '' } }, 'Escolha o arquivo.'],
-    [{ ...LIVE, input: '' }, 'Escolha o input SRT.'],
+    [{ ...LIVE, input: '' }, 'Escolha a entrada do vMix.'],
     [{ ...LIVE, limite: '' }, 'A live precisa de horário limite (HH:MM).'],
     [{ ...LIVE, limite: '11h' }, 'A live precisa de horário limite (HH:MM).'],
     [{ ...LIVE, limite: '10:00' }, 'O limite precisa ser depois do início.'],

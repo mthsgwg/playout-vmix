@@ -70,7 +70,7 @@ export interface ItemModeloGravado extends ItemModeloBase {
   origem: Origem;
 }
 
-/** `api/src/grades/tipos.ts`: uma live (input SRT do vMix), com a `reserva` que entra se o sinal não vier. */
+/** `api/src/grades/tipos.ts`: uma live (uma entrada do vMix, SRT ou SDI), com a `reserva` que entra se o sinal não vier. */
 export interface ItemModeloLive extends ItemModeloBase {
   tipo: 'live';
   input: string;

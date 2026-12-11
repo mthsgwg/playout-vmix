@@ -120,6 +120,7 @@ describe('ListaDeItens — modo data', () => {
     expect(within(linha('Missa')).getByText('vai entrar')).toBeInTheDocument();
     expect(within(linha('Missa')).getByText('ep2.mp4')).toBeInTheDocument();
     expect(within(linha('Missa')).getByText('· 30 min · 11/12 08:00')).toBeInTheDocument();
+    expect(within(linha('Culto')).getByText('· Ao vivo · corte')).toBeInTheDocument();
     expect(linha('Culto')).toHaveTextContent('Input SRT-1 · limite 12:00');
     expect(linha('Culto')).toHaveTextContent('Reserva: pasta Culto → r1.mp4 (11/12 09:00)');
     expect(screen.getByText('contingência · 10 min')).toBeInTheDocument();

@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { enviar } from '@/api/cliente';
-import type { ConteudoDePasta, GcPadrao, InputDoVmix, ItemModelo, PreviaDeOrigem } from '@/api/tipos';
+import type { ConteudoDePasta, GcPadrao, InputDoVmix, InputFixo, ItemModelo, PapelFixo, PreviaDeOrigem } from '@/api/tipos';
 import { instante } from '@/lib/tempo';
 import { falhaDaApi, instalarApiFalsa, type RotaFalsa } from '@/testes/api-falsa';
 import { renderizar } from '@/testes/renderizar';
@@ -21,6 +21,25 @@ const INPUTS: InputDoVmix[] = [
   { numero: 2, key: 'k2', titulo: 'SRT-1', tipo: 'SRT' },
   { numero: 3, key: 'k3', titulo: 'SRT-2', tipo: 'SRT' },
 ];
+
+/**
+ * `GET /api/vmix/fixos` como o `VmixController.fixos` o responde: os três papéis, cada um com o número que o vMix tem
+ * (`null` se não tem). Estes não são de nenhuma entrada de `INPUTS`.
+ */
+const fixosNos = (redeMinas: number | null, contingencia: number | null, telaSeguranca: number | null): InputFixo[] =>
+  (
+    [
+      ['redeMinas', 'Rede Minas', redeMinas],
+      ['contingencia', 'Contingência', contingencia],
+      ['telaSeguranca', 'Tela', telaSeguranca],
+    ] satisfies [PapelFixo, string, number | null][]
+  ).map(([papel, titulo, numero]) => ({
+    papel,
+    ref: titulo,
+    numero,
+    titulo: numero === null ? null : titulo,
+    problema: null,
+  }));
 
 const PREVIA: PreviaDeOrigem = {
   arquivo: { caminho: 'D:\\P\\Missa\\ep2.mp4', modificadoEm: instante(DATA, '08:00:00'), tamanho: 850 * 1024 * 1024 },
@@ -67,6 +86,7 @@ function abrir({
   const falsa = instalarApiFalsa({
     'GET /gcs': () => GCS,
     'GET /vmix/inputs': () => INPUTS,
+    'GET /vmix/fixos': () => fixosNos(101, 102, 103),
     'GET /arquivos/origem': () => PREVIA,
     ...rotas,
   });
@@ -248,11 +268,18 @@ describe('DialogoItem', () => {
     expect(screen.getByRole('dialog', { name: 'Novo item' })).toBeInTheDocument();
   });
 
-  it('live: só os inputs SRT; o input do item fica na lista mesmo se o vMix não o tem', async () => {
+  it('live: as entradas do vMix com o tipo; a do item fica na lista mesmo se o vMix não a tem', async () => {
     const { user, onSalvar } = abrir({ inicial: LIVE });
-    const input = await screen.findByLabelText('Input SRT do vMix');
-    await waitFor(() => expect(opcoes(input)).toContain('SRT-1'));
-    expect(opcoes(input)).toEqual(['— escolha o input —', 'SRT-1', 'SRT-2', 'SRT-9 (não está no vMix)']);
+    const input = await screen.findByLabelText('Entrada do vMix');
+    expect(screen.getByText('Uma entrada SRT ou SDI do vMix.')).toBeInTheDocument();
+    await waitFor(() => expect(opcoes(input)).toContain('SRT-1 (SRT)'));
+    expect(opcoes(input)).toEqual([
+      '— escolha o input —',
+      'Câmera 1 (Capture)',
+      'SRT-1 (SRT)',
+      'SRT-2 (SRT)',
+      'SRT-9 (não está no vMix)',
+    ]);
     expect(input).toHaveValue('SRT-9');
     expect(screen.getByLabelText('Horário limite')).toHaveValue('21:00:00');
     expect(screen.getByLabelText('Duração do fade (s)')).toHaveValue(1);
@@ -264,31 +291,145 @@ describe('DialogoItem', () => {
     expect(onSalvar).toHaveBeenCalledWith({ ...LIVE, input: 'SRT-2' });
   });
 
-  it('nenhum input SRT no vMix: mostra todos, com a nota', async () => {
+  describe('com as três fixas no vMix', () => {
+    /** O vMix do playout: as fixas nos números 1, 2 e 3, e depois um SRT, uma placa SDI e uma vinheta; fora de ordem. */
+    const NO_VMIX: InputDoVmix[] = [
+      { numero: 21, key: 'k21', titulo: 'Vinheta', tipo: 'Video' },
+      { numero: 3, key: 'k3', titulo: 'Tela', tipo: 'Image' },
+      { numero: 19, key: 'k19', titulo: 'SRT 5000', tipo: 'SRT' },
+      { numero: 1, key: 'k1', titulo: 'Rede Minas', tipo: 'Colour' },
+      { numero: 20, key: 'k20', titulo: 'Sinal do ar', tipo: 'Capture' },
+      { numero: 2, key: 'k2', titulo: 'Contingência', tipo: 'Video' },
+    ];
+    const SEM_ENTRADA: ItemModelo = { ...LIVE, input: '' };
+    const rotas = (fixos: RotaFalsa): Record<string, RotaFalsa> => ({
+      'GET /vmix/inputs': () => NO_VMIX,
+      'GET /vmix/fixos': fixos,
+    });
+
+    it('a lista da live tem as entradas SRT e SDI com o tipo, sem as fixas', async () => {
+      abrir({ inicial: SEM_ENTRADA, rotas: rotas(() => fixosNos(1, 2, 3)) });
+      const input = await screen.findByLabelText('Entrada do vMix');
+      await waitFor(() =>
+        expect(opcoes(input)).toEqual([
+          '— escolha o input —',
+          'SRT 5000 (SRT)',
+          'Sinal do ar (Capture)',
+          'Vinheta (Video)',
+        ]),
+      );
+      expect(screen.queryByText(/nenhum input SRT achado/)).toBeNull();
+    });
+
+    it('a fixa que o vMix não tem (número nulo) não tira nenhuma entrada', async () => {
+      abrir({ inicial: SEM_ENTRADA, rotas: rotas(() => fixosNos(1, null, 3)) });
+      const input = await screen.findByLabelText('Entrada do vMix');
+      await waitFor(() =>
+        expect(opcoes(input)).toEqual([
+          '— escolha o input —',
+          'Contingência (Video)',
+          'SRT 5000 (SRT)',
+          'Sinal do ar (Capture)',
+          'Vinheta (Video)',
+        ]),
+      );
+    });
+
+    it('sem a resposta dos fixos, a lista não tira nenhuma', async () => {
+      const TODAS = [
+        '— escolha o input —',
+        'Rede Minas (Colour)',
+        'Contingência (Video)',
+        'Tela (Image)',
+        'SRT 5000 (SRT)',
+        'Sinal do ar (Capture)',
+        'Vinheta (Video)',
+      ];
+      // Carregando: os fixos só respondem quando o teste solta (com o vMix fora, a API responde 422).
+      let soltar!: () => void;
+      const solto = new Promise<void>((resolve) => {
+        soltar = resolve;
+      });
+      const { pedidos } = abrir({
+        inicial: SEM_ENTRADA,
+        rotas: rotas(async () => {
+          await solto;
+          return fixosNos(1, 2, 3);
+        }),
+      });
+      const input = await screen.findByLabelText('Entrada do vMix');
+      await waitFor(() => expect(opcoes(input)).toEqual(TODAS));
+      expect(pedidos('/vmix/fixos')).toHaveLength(1);
+      // Respondeu: agora tira as três.
+      soltar();
+      await waitFor(() => expect(opcoes(input)).toHaveLength(4));
+    });
+
+    it('com erro nos fixos, a lista não tira nenhuma', async () => {
+      const { pedidos } = abrir({
+        inicial: SEM_ENTRADA,
+        rotas: rotas(() => {
+          throw falhaDaApi(422, ['vMix não respondeu (tempo esgotado)']);
+        }),
+      });
+      const input = await screen.findByLabelText('Entrada do vMix');
+      await waitFor(() => expect(pedidos('/vmix/fixos')).toHaveLength(1));
+      // Deixa a consulta dos fixos assentar no erro antes de conferir.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(opcoes(input)).toEqual([
+        '— escolha o input —',
+        'Rede Minas (Colour)',
+        'Contingência (Video)',
+        'Tela (Image)',
+        'SRT 5000 (SRT)',
+        'Sinal do ar (Capture)',
+        'Vinheta (Video)',
+      ]);
+    });
+
+    it('o item cuja entrada é uma fixa continua com ela no campo', async () => {
+      const { user, onSalvar } = abrir({
+        inicial: { ...LIVE, input: 'Contingência' },
+        rotas: rotas(() => fixosNos(1, 2, 3)),
+      });
+      const input = await screen.findByLabelText('Entrada do vMix');
+      await waitFor(() => expect(opcoes(input)).toContain('Vinheta (Video)'));
+      expect(opcoes(input)).toEqual([
+        '— escolha o input —',
+        'SRT 5000 (SRT)',
+        'Sinal do ar (Capture)',
+        'Vinheta (Video)',
+        'Contingência',
+      ]);
+      expect(input).toHaveValue('Contingência');
+      await salvar(user);
+      expect(onSalvar).toHaveBeenCalledWith({ ...LIVE, input: 'Contingência' });
+    });
+  });
+
+  it('sem nenhum SRT no vMix, a lista mostra as entradas que há, sem nota', async () => {
     abrir({ inicial: LIVE, rotas: { 'GET /vmix/inputs': () => [INPUTS[0]] } });
-    expect(await screen.findByText('nenhum input SRT achado; mostrando todos')).toBeInTheDocument();
-    expect(opcoes(screen.getByLabelText('Input SRT do vMix'))).toEqual([
-      '— escolha o input —',
-      'Câmera 1 (Capture)',
-      'SRT-9 (não está no vMix)',
-    ]);
+    const input = await screen.findByLabelText('Entrada do vMix');
+    await waitFor(() => expect(opcoes(input)).toContain('Câmera 1 (Capture)'));
+    expect(opcoes(input)).toEqual(['— escolha o input —', 'Câmera 1 (Capture)', 'SRT-9 (não está no vMix)']);
+    expect(screen.queryByText(/nenhum input SRT achado/)).toBeNull();
   });
 
   it('vMix fora: o input do item continua, com o aviso', async () => {
     abrir({ inicial: LIVE, rotas: { 'GET /vmix/inputs': () => { throw falhaDaApi(422, ['vMix não respondeu (tempo esgotado)']); } } });
     expect(await screen.findByText('vMix não respondeu; a lista mostra só o input que o item já tem.')).toBeInTheDocument();
-    expect(opcoes(screen.getByLabelText('Input SRT do vMix'))).toEqual(['— escolha o input —', 'SRT-9']);
-    expect(screen.getByLabelText('Input SRT do vMix')).toHaveValue('SRT-9');
+    expect(opcoes(screen.getByLabelText('Entrada do vMix'))).toEqual(['— escolha o input —', 'SRT-9']);
+    expect(screen.getByLabelText('Entrada do vMix')).toHaveValue('SRT-9');
   });
 
   it('live nova: input, limite e sem reserva', async () => {
     const { user, onSalvar, pedidos } = abrir();
     await user.type(screen.getByLabelText('Nome'), 'Culto');
-    await user.click(screen.getByLabelText('Live SRT'));
+    await user.click(screen.getByLabelText('Ao vivo'));
     await user.click(screen.getByLabelText('Horário fixo'));
     await user.type(screen.getByLabelText('Horário de início'), '19:00');
-    const input = screen.getByLabelText('Input SRT do vMix');
-    await waitFor(() => expect(opcoes(input)).toContain('SRT-1'));
+    const input = screen.getByLabelText('Entrada do vMix');
+    await waitFor(() => expect(opcoes(input)).toContain('SRT-1 (SRT)'));
     await user.selectOptions(input, 'SRT-1');
     await user.type(screen.getByLabelText('Horário limite'), '21:00');
     expect(screen.getByLabelText('Sem reserva')).toBeChecked();
@@ -383,9 +524,16 @@ describe('DialogoItem', () => {
     expect(onSalvar).toHaveBeenCalledWith(GRAVADO);
   });
 
+  it('a escolha do tipo diz Ao vivo', () => {
+    abrir();
+    expect(screen.getByLabelText('Vídeo gravado')).toBeChecked();
+    expect(screen.getByLabelText('Ao vivo')).not.toBeChecked();
+    expect(screen.queryByLabelText('Live SRT')).toBeNull();
+  });
+
   it('trocar de tipo e voltar não perde o que foi preenchido', async () => {
     const { user, onSalvar } = abrir({ inicial: GRAVADO });
-    await user.click(screen.getByLabelText('Live SRT'));
+    await user.click(screen.getByLabelText('Ao vivo'));
     expect(screen.queryByLabelText('Vídeo')).toBeNull();
     await user.click(screen.getByLabelText('Vídeo gravado'));
     expect(screen.getByLabelText('Vídeo')).toHaveValue('D:\\P\\Missa');

@@ -248,7 +248,7 @@ function servidor({
         .map(resumo),
     'POST /conferencia': ({ corpo }) => ({ data: (corpo as { data: string }).data, em: Date.now(), ...conferencia }),
     'GET /gcs': () => [],
-    'GET /vmix/inputs': () => [],
+    'GET /vmix/inputs': () => [{ numero: 5, key: 'KEY-SRT-1', titulo: 'SRT-1', tipo: 'SRT' }],
     'GET /arquivos/origem': () => PREVIA_DE_ORIGEM,
   };
 
@@ -1079,6 +1079,27 @@ describe('Tela Fim de semana — continuar a grade', () => {
     expect(await botaoContinuar()).toBeEnabled();
     expect(chamadas(`POST /grades/${SABADO}/continuar`)).toHaveLength(0);
     expect(chamadas(`PUT /grades/${SABADO}`)).toHaveLength(0);
+  });
+
+  it('um item novo ao vivo aparece como "Ao vivo" no painel', async () => {
+    const { user } = abrir({ grades: [terminada()] });
+    await user.click(await botaoContinuar());
+    await user.click(painel().getByRole('button', { name: '+ Incluir item' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Incluir item em 12/12/2026' });
+    await user.type(within(dialogo).getByLabelText('Nome'), 'Jornal da tarde');
+    await user.click(within(dialogo).getByLabelText('Ao vivo'));
+    await user.type(within(dialogo).getByLabelText('Horário de início'), '16:00');
+    const entrada = within(dialogo).getByLabelText('Entrada do vMix');
+    await waitFor(() => expect(within(entrada).getByRole('option', { name: 'SRT-1 (SRT)' })).toBeInTheDocument());
+    await user.selectOptions(entrada, 'SRT-1');
+    await user.type(within(dialogo).getByLabelText('Horário limite'), '17:00');
+    await user.click(within(dialogo).getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    expect(itensNovos()).toEqual(['Jornal da tarde']);
+    expect(within(painel().getByRole('list', { name: 'Itens novos' })).getByRole('listitem')).toHaveTextContent(
+      'Jornal da tarde (novo) · Ao vivo',
+    );
   });
 
   it('fora disso, o botão não aparece', async () => {

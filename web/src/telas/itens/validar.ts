@@ -14,7 +14,7 @@ export function validarItem(f: ItemFormulario): string | null {
     return f.origem.tipo === 'pasta' ? 'Escolha a pasta do programa.' : 'Escolha o arquivo.';
   }
   if (f.tipo === 'live') {
-    if (!f.input.trim()) return 'Escolha o input SRT.';
+    if (!f.input.trim()) return 'Escolha a entrada do vMix.';
     const limite = lerHorario(f.limite);
     if (limite === null) return 'A live precisa de horário limite (HH:MM).';
     // 'HH:MM:SS' tem sempre o mesmo tamanho: a ordem do texto é a do horário.

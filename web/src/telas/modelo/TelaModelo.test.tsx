@@ -286,7 +286,7 @@ describe('Tela Grade modelo — a lista', () => {
     expect(within(novela).getByText('● gravar')).toBeInTheDocument();
 
     const jornal = linha('Jornal');
-    expect(within(jornal).getByText('· Live SRT · corte')).toBeInTheDocument();
+    expect(within(jornal).getByText('· Ao vivo · corte')).toBeInTheDocument();
     expect(jornal).toHaveTextContent('Input SRT-1 · limite 12:00');
     expect(jornal).toHaveTextContent('Reserva: pasta Jornal');
     expect(within(jornal).getByText('✕ não achei o input "SRT-1" no vMix')).toBeInTheDocument();

@@ -1,6 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 import { mensagensDoErro } from '@/api/cliente';
-import { useGcs, useInputsDoVmix } from '@/api/consultas';
+import { useGcs, useInputsDoVmix, useInputsFixos } from '@/api/consultas';
 import type { ItemModelo, Transicao } from '@/api/tipos';
 import { Button } from '@/componentes/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/componentes/ui/dialog';
@@ -34,23 +34,24 @@ function Campo({ id, rotulo, dica, children }: { id: string; rotulo: string; dic
 const Nota = ({ children }: { children: ReactNode }) => <p className="mt-1 text-xs text-amber-900">{children}</p>;
 
 /**
- * Input, limite e reserva da live. Os inputs são os SRT do vMix (sem nenhum SRT, todos, com a nota); o do item fica na
- * lista mesmo que o vMix não o tenha (ou não responda).
+ * Entrada, limite e reserva da live. A entrada é qualquer uma do vMix (SRT, a placa SDI...), com o tipo ao lado, menos as
+ * três fixas do playout (Rede Minas, contingência, tela de segurança), que se acham pelo número; sem a resposta dos fixos
+ * nenhuma é tirada. A do item fica na lista mesmo que seja uma fixa, ou que o vMix não a tenha (ou não responda).
  */
 function CamposDaLive({ f, data, mudar }: { f: ItemFormulario; data: string; mudar: Mudar }) {
   const id = useId();
   const inputs = useInputsDoVmix();
+  const fixos = useInputsFixos();
   const doVmix = inputs.data ?? [];
-  const srt = doVmix.filter((input) => input.tipo === 'SRT');
-  const semSrt = inputs.isSuccess && srt.length === 0;
-  const mostrados = semSrt ? doVmix : srt;
+  const numerosFixos = new Set((fixos.data ?? []).flatMap((fixo) => (fixo.numero === null ? [] : [fixo.numero])));
+  const mostrados = doVmix.filter((input) => !numerosFixos.has(input.numero)).sort((a, b) => a.numero - b.numero);
   // O item pode chamar o input pelo título, pela key ou pelo número, como o playout aceita.
   const vmixTem = doVmix.some((i) => i.titulo === f.input || i.key === f.input || String(i.numero) === f.input);
   const atualFora = f.input !== '' && !mostrados.some((i) => i.titulo === f.input);
 
   return (
     <div className="grid grid-cols-2 gap-4">
-      <Campo id={`${id}-input`} rotulo="Input SRT do vMix">
+      <Campo id={`${id}-input`} rotulo="Entrada do vMix" dica="Uma entrada SRT ou SDI do vMix.">
         <select
           id={`${id}-input`}
           className={cn(CLASSE_DA_LISTA, 'w-full')}
@@ -60,14 +61,13 @@ function CamposDaLive({ f, data, mudar }: { f: ItemFormulario; data: string; mud
           <option value="">— escolha o input —</option>
           {mostrados.map((input) => (
             <option key={input.key} value={input.titulo}>
-              {semSrt ? `${input.titulo} (${input.tipo})` : input.titulo}
+              {`${input.titulo} (${input.tipo})`}
             </option>
           ))}
           {atualFora && (
             <option value={f.input}>{inputs.isSuccess && !vmixTem ? `${f.input} (não está no vMix)` : f.input}</option>
           )}
         </select>
-        {semSrt && <Nota>nenhum input SRT achado; mostrando todos</Nota>}
         {inputs.isError && <Nota>vMix não respondeu; a lista mostra só o input que o item já tem.</Nota>}
       </Campo>
       <Campo id={`${id}-limite`} rotulo="Horário limite" dica="A live sai do ar neste horário, mesmo com sinal.">
@@ -235,7 +235,7 @@ export function DialogoItem({
                 Vídeo gravado
               </Opcao>
               <Opcao name={`${id}-tipo`} checked={f.tipo === 'live'} onChange={() => mudar({ tipo: 'live' })}>
-                Live SRT
+                Ao vivo
               </Opcao>
             </div>
           </div>

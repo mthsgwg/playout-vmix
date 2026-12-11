@@ -18,7 +18,7 @@ vMix.
 - Lê a **grade** (um arquivo `grade.json` com os programas do dia) e a **configuração** (`playout.config.json`, com os
   endereços e os inputs fixos do vMix).
 - **Antes** de começar, olha o vMix **uma vez** para achar os inputs que você citou (Rede Minas, contingência, tela de
-  segurança e os SRT das lives). Se algum não existir, ele para e lista todos os inputs do vMix.
+  segurança e os inputs das lives, SRT ou SDI). Se algum não existir, ele para e lista todos os inputs do vMix.
 - A partir de **10 minutos antes do primeiro item** da grade, ele trabalha: carrega os arquivos, corta nos horários,
   liga os GCs, grava e vigia o sinal das lives. Antes disso ele fica quieto (não chama o vMix nem o NTV-GC).
 - Quando a grade acaba, ele fecha a grade: Rede Minas no ar, GCs fora do ar e gravação parada. Com os três feitos, ele
@@ -28,7 +28,7 @@ vMix.
   com o começo `Aviso:` e, se o Telegram estiver configurado, vão também para o Telegram.
 
 O ensaio **só mexe em inputs com título `PO·...`**, que ele mesmo cria. Nos seus inputs (Rede Minas, contingência,
-tela de segurança, SRT) ele só dá Play, corte e tira fotos (snapshots). Nunca apaga nem renomeia nada seu.
+tela de segurança, inputs das lives) ele só dá Play, corte e tira fotos (snapshots). Nunca apaga nem renomeia nada seu.
 
 ## 1. Instalar
 
@@ -55,7 +55,7 @@ Repita o `npm run build` toda vez que receber uma versão nova do código.
      vai ao ar **sem som**.
 3. **Não dê a nenhum input título começando com `PO·`.** Esse prefixo é só dos inputs que o playout cria e apaga. O
    ensaio recusa partir se um input fixo tiver esse prefixo.
-4. **Pasta dos snapshots.** O detector de sinal tira fotos dos inputs SRT para saber se a imagem está parada. Escolha
+4. **Pasta dos snapshots.** O detector de sinal tira fotos dos inputs das lives para saber se a imagem está parada. Escolha
    uma pasta:
    - **no disco da própria máquina do vMix** (não use pasta de rede nem de outra máquina);
    - **só do playout**: não guarde mais nada nela. O playout **apaga** os arquivos `<chave>-<número>.jpg` que
@@ -189,9 +189,9 @@ Os campos:
 | `id` | item | Nome curto e **único** de cada item. |
 | `nome` | item | Como o item aparece nos avisos. Se faltar, usa o `id`. |
 | `inicio` | item | `"14:00"` (horário fixo) ou `"emSeguida"` (logo depois do item anterior). **O primeiro item precisa ter horário fixo.** |
-| `tipo` | item | `"gravado"` (um arquivo) ou `"live"` (um input SRT). |
+| `tipo` | item | `"gravado"` (um arquivo) ou `"live"` (um input do vMix, SRT ou SDI). |
 | `arquivo`, `duracao` | gravado | O caminho do arquivo **na máquina do vMix** e a duração dele, `HH:MM:SS`. Use a duração **real** do arquivo: se a `duracao` for maior, o vídeo acaba antes e o **último quadro fica parado e mudo no ar** até o próximo item. |
-| `input`, `limite` | live | O input SRT (número, título ou key) e o horário limite da live. |
+| `input`, `limite` | live | O input do vMix (SRT ou SDI; número, título ou key) e o horário limite da live. |
 | `reserva` | live | Opcional: `{ "arquivo": "...", "duracao": "HH:MM:SS" }`, o programa que entra se a live não chegar. |
 | `transicao` | item | `"corte"` (padrão), `"fade:1000"` (fade de 1000 ms) ou `"stinger:2"` (stinger de 1 a 4). |
 | `gravar` | item | `true` grava o vMix enquanto o item está no ar. Padrão `false`. |
@@ -447,11 +447,11 @@ grade armada, o serviço **corta, grava, dá Play e mexe nos inputs `PO·`** do 
    embaixo do campo, "Hoje entraria: ep2.mp4 · duração · data"; ao **Salvar**, o aviso "Modelo de sábado salvo" e o
    item na lista, com `● gravar`, o GC e "hoje seria ep2.mp4".
 3. **Um em seguida e uma live.** **+ Item**: "Programa B", vídeo gravado, início **Em seguida**, **Arquivo fixo** com
-   **Escolher…** (aqui o clique no vídeo escolhe) e transição fade de 3 s. **+ Item**: "Live", tipo Live SRT, o input
-   SRT (o mesmo do vMix), início fixo uns 5 minutos depois do fim previsto do B, horário limite 30 minutos depois, e
-   um programa reserva (um arquivo). *Deve aparecer:* o B com "EM SEGUIDA" e `≈ HH:MM` (o horário que o plano prevê),
-   com a duração real do vídeo; entre o B e a live, uma linha cinza "contingência · 5 min" (a duração da folga); a
-   live com "Input ... · limite ..." e "Reserva: arquivo r.mp4". Os botões ↑ e ↓ trocam a ordem, e os horários "em
+   **Escolher…** (aqui o clique no vídeo escolhe) e transição fade de 3 s. **+ Item**: "Live", tipo Ao vivo, a entrada
+   do vMix (o input SRT do preset), início fixo uns 5 minutos depois do fim previsto do B, horário limite 30 minutos
+   depois, e um programa reserva (um arquivo). *Deve aparecer:* o B com "EM SEGUIDA" e `≈ HH:MM` (o horário que o plano
+   prevê), com a duração real do vídeo; entre o B e a live, uma linha cinza "contingência · 5 min" (a duração da folga);
+   a live com "Input ... · limite ..." e "Reserva: arquivo r.mp4". Os botões ↑ e ↓ trocam a ordem, e os horários "em
    seguida" se recalculam. (Opcional: aponte um item gravado para uma pasta vazia ou um arquivo que não existe; ele
    ganha o selo vermelho "✕ ...: será pulado". Conserte antes de seguir.)
 4. **Gerar o sábado.** Aba **Fim de semana**, a data do próximo sábado na lista "Próximas datas" (com o selo "não

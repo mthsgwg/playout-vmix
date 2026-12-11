@@ -18,7 +18,7 @@ export interface ItemModeloGravado extends ItemModeloBase {
   origem: Origem;
 }
 
-/** Uma transmissão ao vivo (input SRT do vMix), com a `reserva` que entra se o sinal não vier. */
+/** Uma transmissão ao vivo (uma entrada do vMix, SRT ou SDI), com a `reserva` que entra se o sinal não vier. */
 export interface ItemModeloLive extends ItemModeloBase {
   tipo: 'live';
   input: string;

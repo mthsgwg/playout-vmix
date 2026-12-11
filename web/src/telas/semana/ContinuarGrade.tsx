@@ -143,7 +143,7 @@ export function ContinuarGrade({
               <div className="min-w-0 flex-1">
                 <span className="font-semibold">{item.nome}</span>{' '}
                 <span className="text-xs text-muted-foreground">
-                  {`(novo) · ${item.tipo === 'live' ? 'Live SRT' : 'Gravado'}`}
+                  {`(novo) · ${item.tipo === 'live' ? 'Ao vivo' : 'Gravado'}`}
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-1">
