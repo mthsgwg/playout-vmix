@@ -219,6 +219,12 @@ O vigia guarda o número do processo (PID) do vMix que responde. Se o vMix volta
 (alguém o reabriu à mão, ou ele reiniciou sozinho, ou abriu depois de uma queda de energia), o vigia faz o mesmo que
 depois de uma reabertura sua: religa a saída SDI e retoma pelo relógio, e avisa.
 
+Com o vMix respondendo, fora de uma falta e fora do manual, o vigia confere também a saída externa (SDI), uma vez por
+processo do vMix: desligada (o vMix que a tarefa de logon abriu depois de um reboot fora da grade abre assim), ele a
+liga como na sequência abaixo (passo 3) e avisa `10h47 — a saída externa (SDI) do vMix estava desligada; liguei` (ou
+`... está desligada e não consegui ligar; ligue no vMix`), sem abrir falta nem mexer no ar; se o operador a desliga de
+novo no mesmo vMix, o vigia não a religa.
+
 ### A sequência
 
 1. **Tarefa:** avisa e dispara `schtasks /run /tn <vmix.reabrir.tarefa>` (quem fecha o vMix travado e o abre de novo com

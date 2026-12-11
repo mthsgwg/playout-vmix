@@ -5,7 +5,8 @@ import { h } from '../motor/testes/tempo';
 import { ContextoDoVigia, SituacaoDoVmix, VigiaDoVmix, VmixDoVigia } from './vigia-do-vmix';
 
 // Windows e vMix falsos, roteirizados por instante; um laço de teste anda em passos de 500 ms (como o laço do
-// runtime) e, como a leitura do runtime, põe `ultimaRespostaEm` no instante de cada passo em que o vMix responde.
+// runtime) e, como a leitura do runtime, põe `ultimaRespostaEm` no instante de cada passo em que o vMix responde (e
+// `externo`, a saída externa que ele mostra nessa leitura).
 
 type Olhar = Awaited<ReturnType<OlharDoWindows['olhar']>>;
 
@@ -74,7 +75,8 @@ class VmixFalso implements VmixDoVigia {
   agora: Instante = 0;
   /** O vMix responde (à leitura do runtime e à do vigia) em `t`. */
   responde: (t: Instante) => boolean = () => true;
-  externo = false;
+  /** A saída externa (SDI): ligada, como no vMix que está no ar. */
+  externo = true;
   /** O pedido de ligar a saída externa liga mesmo. */
   ligaDeVerdade = true;
   readonly leituras: Instante[] = [];
@@ -108,9 +110,12 @@ function cenario(opcoes: { ultimaRespostaEm?: Instante } = {}) {
   const situacoes: Array<[number, SituacaoDoVmix]> = [];
   let agora: Instante = 0;
   let falhaDoAoVoltar: Error | null = null;
+  /** O que o teste manda acontecer num instante: roda no primeiro `irPara` nele ou depois. */
+  let agendadas: Array<{ t: Instante; acao: () => void }> = [];
 
   const ctx: ContextoDoVigia = {
     ultimaRespostaEm: opcoes.ultimaRespostaEm ?? 0,
+    externo: null,
     manual: false,
     noAr: () => NO_AR,
     avisar: (aviso) => {
@@ -125,12 +130,21 @@ function cenario(opcoes: { ultimaRespostaEm?: Instante } = {}) {
   };
   const vigia = new VigiaDoVmix({ windows, vmix, log: registrador });
 
-  /** Põe os relógios em `t` e, se o vMix responde em `t`, a última resposta também (a leitura do runtime). */
+  /**
+   * Põe os relógios em `t`, roda o que estava agendado até ele e, se o vMix responde em `t`, a última resposta e a saída
+   * externa também (a leitura do runtime).
+   */
   function irPara(t: Instante): void {
     agora = t;
     windows.agora = t;
     vmix.agora = t;
-    if (vmix.responde(t)) ctx.ultimaRespostaEm = t;
+    const vencidas = agendadas.filter((a) => a.t <= t);
+    agendadas = agendadas.filter((a) => a.t > t);
+    for (const a of vencidas) a.acao();
+    if (vmix.responde(t)) {
+      ctx.ultimaRespostaEm = t;
+      ctx.externo = vmix.externo;
+    }
   }
 
   /** Passos de 500 ms de `de` a `ate` (inclusive). */
@@ -160,7 +174,20 @@ function cenario(opcoes: { ultimaRespostaEm?: Instante } = {}) {
     falharAoVoltar: (erro: Error) => {
       falhaDoAoVoltar = erro;
     },
+    em: (t: Instante, acao: () => void) => {
+      agendadas.push({ t, acao });
+    },
   };
+}
+
+/**
+ * O vMix que fechou ou travou estava com a saída externa ligada; o que volta (reaberto, ou aberto por alguém) abre com
+ * ela desligada (spike S6), a partir de `t`, quando o vMix já não responde.
+ */
+function voltaSemSaida(c: ReturnType<typeof cenario>, t: Instante = seg(1)): void {
+  c.em(t, () => {
+    c.vmix.externo = false;
+  });
 }
 
 /** O vMix já visto (PID aprendido aos −5 s) que fecha logo depois dos 0 s; o Windows deixa de mostrar o processo. */
@@ -386,7 +413,7 @@ describe('VigiaDoVmix', () => {
     const P2 = { pid: 200, inicio: seg(3) };
     const c = vmixQueFecha((t) => comUsuario(t < seg(3) ? null : P2));
     c.vmix.responde = (t) => t <= seg(0) || t >= seg(6.5);
-    c.vmix.externo = false;
+    voltaSemSaida(c);
 
     await c.rodar(seg(-5), seg(20));
 
@@ -417,7 +444,7 @@ describe('VigiaDoVmix', () => {
   it('SDI que não liga: dois pedidos (0 e 10 s), sucesso aos 20 s com "mas a saída SDI não religou: confira o vMix"', async () => {
     const c = vmixQueFecha((t) => comUsuario(t < seg(5) ? null : { pid: 200, inicio: seg(5) }));
     c.vmix.responde = (t) => t <= seg(0) || t >= seg(10);
-    c.vmix.externo = false;
+    voltaSemSaida(c);
     c.vmix.ligaDeVerdade = false;
 
     await c.rodar(seg(-5), seg(40));
@@ -501,7 +528,7 @@ describe('VigiaDoVmix', () => {
     // Mudo desde os 0 s; alguém o reabre à mão e o vMix novo responde aos 4 s.
     const c = cenario();
     c.vmix.responde = (t) => t <= seg(0) || t >= seg(4);
-    c.vmix.externo = false;
+    voltaSemSaida(c);
     c.windows.mostra = (t) => comUsuario(t < seg(4) ? P1 : { pid: 200, inicio: seg(3) });
 
     await c.rodar(seg(-5), seg(10));
@@ -552,7 +579,7 @@ describe('VigiaDoVmix', () => {
     const P2 = { pid: 200, inicio: seg(3) };
     const c = vmixQueFecha((t) => comUsuario(t < seg(3) ? null : P2));
     c.vmix.responde = (t) => t <= seg(0) || (t >= seg(6.5) && t <= seg(20)) || t >= seg(25);
-    c.vmix.externo = false;
+    voltaSemSaida(c);
 
     await c.rodar(seg(-5), seg(40));
 
@@ -625,7 +652,7 @@ describe('VigiaDoVmix', () => {
   it('manual durante a reabertura: o vMix volta, a SDI é religada, sem aoVoltar', async () => {
     const c = vmixQueFecha((t) => comUsuario(t < seg(3) ? null : { pid: 200, inicio: seg(3) }));
     c.vmix.responde = (t) => t <= seg(0) || t >= seg(8);
-    c.vmix.externo = false;
+    voltaSemSaida(c);
 
     await c.rodar(seg(-5), seg(3.5));
     expect(c.windows.disparos).toEqual([seg(2)]);
@@ -838,5 +865,138 @@ describe('VigiaDoVmix', () => {
       expect.stringContaining('registro caiu'),
     ]);
     expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(6.5), tentativas: 0 });
+  });
+});
+
+describe('VigiaDoVmix — a saída externa de um vMix que já responde (R13)', () => {
+  /** O vMix que a tarefa de logon abriu depois de um reboot de madrugada, fora da grade. */
+  const DO_REBOOT = { pid: 400, inicio: seg(-5 * 3600) };
+  const LIGUEI = '10h47 — a saída externa (SDI) do vMix estava desligada; liguei';
+
+  /** O vMix respondendo desde o primeiro passo da grade, com a saída externa desligada. */
+  function semSaidaNoComeco(processo: Olhar['processo'] = DO_REBOOT) {
+    const c = cenario();
+    c.windows.mostra = () => comUsuario(processo);
+    c.vmix.externo = false;
+    return c;
+  }
+
+  it('reboot fora da grade: o vMix já responde na primeira leitura com a saída desligada → liga uma vez, confere e avisa, sem falta, sem mudar a situação e sem mexer no ar', async () => {
+    const c = semSaidaNoComeco();
+    await c.rodar(seg(0), seg(120));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0)]);
+    // A conferência é a da volta: lê o vMix no passo seguinte ao pedido, e para quando vê a saída ligada.
+    expect(c.vmix.leituras).toEqual([seg(0.5)]);
+    expect(c.avisos).toEqual([{ chave: `vmix:saidaExterna:${seg(0)}`, texto: LIGUEI, em: seg(0.5) }]);
+    expect(c.eventos).toEqual(['ligarSaida', 'aviso saidaExterna']);
+    expect(c.situacoes).toEqual([]);
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.voltas).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+  });
+
+  it('com a saída já ligada: nenhum pedido, nenhuma leitura e nenhum aviso', async () => {
+    const c = semSaidaNoComeco();
+    c.vmix.externo = true;
+    await c.rodar(seg(0), seg(120));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([]);
+    expect(c.vmix.leituras).toEqual([]);
+    expect(c.avisos).toEqual([]);
+  });
+
+  it('em manual: não liga; quando o operador retoma, o vigia liga (o processo ainda não tinha sido conferido)', async () => {
+    const c = semSaidaNoComeco();
+    c.ctx.manual = true;
+    await c.rodar(seg(0), seg(120));
+    expect(c.vmix.pedidosDeSaida).toEqual([]);
+    expect(c.vmix.leituras).toEqual([]);
+    expect(c.avisos).toEqual([]);
+
+    c.ctx.manual = false;
+    await c.rodar(seg(120.5), seg(130));
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(120.5)]);
+    expect(c.textos()).toEqual(['10h49 — a saída externa (SDI) do vMix estava desligada; liguei']);
+  });
+
+  it('o operador desliga de novo no mesmo processo: o vigia não briga, nem na grade seguinte com o mesmo vMix', async () => {
+    const c = semSaidaNoComeco();
+    await c.rodar(seg(0), seg(10));
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0)]);
+
+    c.em(seg(30), () => {
+      c.vmix.externo = false;
+    });
+    await c.rodar(seg(10.5), seg(300));
+    c.vigia.fimDaGrade();
+    c.ctx.ultimaRespostaEm = seg(3600);
+    await c.rodar(seg(3600), seg(3700));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0)]);
+    expect(c.vmix.leituras).toEqual([seg(0.5)]);
+    expect(c.textos()).toEqual([LIGUEI]);
+  });
+
+  it('processo novo com a saída desligada (reboot entre duas grades): liga de novo, com outro aviso', async () => {
+    const c = semSaidaNoComeco();
+    await c.rodar(seg(0), seg(10));
+    c.vigia.fimDaGrade();
+
+    // Entre as grades, outro reboot: o vMix da grade seguinte é outro processo, de novo sem a saída.
+    c.windows.mostra = () => comUsuario({ pid: 500, inicio: seg(1800) });
+    c.vmix.externo = false;
+    c.ctx.ultimaRespostaEm = seg(3600);
+    await c.rodar(seg(3600), seg(3610));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0), seg(3600)]);
+    expect(c.avisos).toEqual([
+      { chave: `vmix:saidaExterna:${seg(0)}`, texto: LIGUEI, em: seg(0.5) },
+      {
+        chave: `vmix:saidaExterna:${seg(3600)}`,
+        texto: '11h47 — a saída externa (SDI) do vMix estava desligada; liguei',
+        em: seg(3600.5),
+      },
+    ]);
+  });
+
+  it('a saída que não liga: dois pedidos (0 e 10 s), aos 20 s o aviso de que não ligou, e nada mais para este vMix', async () => {
+    const c = semSaidaNoComeco();
+    c.vmix.ligaDeVerdade = false;
+    await c.rodar(seg(0), seg(600));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0), seg(10)]);
+    expect(c.avisos).toEqual([
+      {
+        chave: `vmix:saidaExterna:${seg(0)}`,
+        texto: '10h48 — a saída externa (SDI) do vMix está desligada e não consegui ligar; ligue no vMix',
+        em: seg(20),
+      },
+    ]);
+    // Conferiu a cada passo até desistir, e depois não leu mais.
+    expect(c.vmix.leituras[0]).toBe(seg(0.5));
+    expect(c.vmix.leituras[c.vmix.leituras.length - 1]).toBe(seg(20));
+    expect(c.vmix.leituras).toHaveLength(40);
+    expect(c.log.erro).toEqual([expect.stringContaining('não ligou')]);
+    expect(c.situacoes).toEqual([]);
+    expect(c.windows.disparos).toEqual([]);
+    expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+  });
+
+  it('sem olhar (o Windows não responde): uma vez por grade', async () => {
+    const c = semSaidaNoComeco();
+    c.windows.mostra = () => new Error('não deu para olhar o vMix no Windows: código 1');
+    await c.rodar(seg(0), seg(60));
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0)]);
+
+    // Desligada de novo na mesma grade: não briga; na grade seguinte, sem saber o processo, confere de novo.
+    c.vmix.externo = false;
+    await c.rodar(seg(60.5), seg(120));
+    c.vigia.fimDaGrade();
+    c.ctx.ultimaRespostaEm = seg(3600);
+    await c.rodar(seg(3600), seg(3610));
+
+    expect(c.vmix.pedidosDeSaida).toEqual([seg(0), seg(3600)]);
+    expect(c.textos()).toHaveLength(2);
   });
 });

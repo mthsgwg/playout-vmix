@@ -351,6 +351,11 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
    "vMix aberto, ...". Olhe também: **nenhuma janela do PowerShell pisca ou fica por cima do vMix** no logon (com o
    Terminal do Windows como terminal padrão, o `-WindowStyle Hidden` pode não esconder: anote), e o vMix com prioridade
    "Normal" no Gerenciador de Tarefas.
+   - **reiniciar fora de uma grade:** sem grade em andamento, reinicie a máquina e deixe o login automático e a tarefa
+     de logon abrirem o vMix; confira no vMix se a saída externa (External) abriu desligada. Arme uma grade que comece
+     daqui a uns 15 min. *Deve acontecer:* no preparo (10 min antes do primeiro item), a saída externa liga sozinha e
+     chega o aviso "a saída externa (SDI) do vMix estava desligada; liguei"; o ar segue normal, sem faixa vermelha. Se
+     o vMix abriu com ela ligada, nenhum aviso: anote;
    - **boot frio, ninguém entra por mais de 5 min:** desligue o login automático (no `Autologon64.exe`, **Disable**),
      reinicie a máquina com a grade em andamento e não entre por uns 6 min. *Deve acontecer:* a faixa "Esperando o
      usuário do vMix entrar", nenhuma linha `[Reabrir]` no log da tarefa (nenhuma tarefa disparada) e, aos 5 min, o

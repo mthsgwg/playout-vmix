@@ -39,6 +39,8 @@ export interface VmixDoVigia {
 export interface ContextoDoVigia {
   /** A última leitura bem-sucedida do estado do vMix pelo runtime (antes da primeira, a criação do motor). */
   ultimaRespostaEm: number;
+  /** A saída externa (SDI) nessa leitura; `null` antes da primeira que deu certo. */
+  externo: boolean | null;
   manual: boolean;
   /** O texto do que está no ar agora (o mesmo de `SituacaoNoAr.noAr`). */
   noAr(): string;
@@ -60,7 +62,8 @@ type TipoDeAviso =
   | 'abriu'
   | 'voltouAResponder'
   | 'login'
-  | 'manual';
+  | 'manual'
+  | 'saidaExterna';
 
 const INICIO: Record<Causa, string> = {
   fechou: 'vMix fechou → reabrindo o vMix',
@@ -98,6 +101,18 @@ interface Falta {
   saida: { pedidos: number; em: Instante } | null;
 }
 
+/**
+ * R13: o vigia achou desligada a saída externa de um vMix que já responde e pediu para ligá-la; a conferência é a da
+ * volta de uma falta (`cuidarDaSaida`): dois pedidos, `ESPERA_SAIDA_MS` cada.
+ */
+interface PedidoDaExterna {
+  /** Quando o vigia a achou desligada: entra na chave do aviso. */
+  readonly desde: Instante;
+  pedidos: number;
+  /** O último pedido. */
+  em: Instante;
+}
+
 type Resultado<T> = { ok: true; valor: T } | { ok: false; erro: unknown };
 
 /** A grade acabou enquanto o passo esperava uma porta: o que ele descobriu não vale mais. */
@@ -126,6 +141,15 @@ export class VigiaDoVmix {
    * fim da grade o esquece.
    */
   private pid: number | null = null;
+  /** O mesmo processo, como `pid:início`: a hora de início distingue um PID que o Windows reusou. */
+  private processo: string | null = null;
+  /**
+   * R13: a saída externa de que vMix o vigia já conferiu (`pid:início`; sem o processo, `grade:<geração>`), ligada ou
+   * não: uma vez por processo. Se o operador a desliga de novo, o vigia não briga. Fica de uma grade para a outra.
+   */
+  private externaConferida: string | null = null;
+  /** R13: a saída externa pedida e ainda não vista ligada (nem desistida). */
+  private ligandoExterna: PedidoDaExterna | null = null;
   private ultimoOlharEm: Instante | null = null;
   private falta: Falta | null = null;
   private olharFalhouNaFalta = false;
@@ -165,11 +189,13 @@ export class VigiaDoVmix {
   /**
    * Fim da grade: a falta em andamento é esquecida (situação ok, 0 tentativas), e o PID também (entre grades ninguém
    * vigia: o vMix pode ter sido reaberto); a grade seguinte o reaprende pela regra 1, com o vMix respondendo. "Já viu o
-   * vMix" fica.
+   * vMix" fica, e a saída externa conferida também (R13); a que ainda estava sendo ligada volta a ser conferida.
    */
   fimDaGrade(): void {
     this.geracao++;
-    this.pid = null;
+    if (this.ligandoExterna !== null) this.externaConferida = null;
+    this.ligandoExterna = null;
+    this.conhecer(null);
     this.fase = 'livre';
     this.falta = null;
     this.situacao = 'ok';
@@ -186,8 +212,9 @@ export class VigiaDoVmix {
 
     const respondendo = agora - ctx.ultimaRespostaEm < OLHAR_APOS_MS;
     if (falta === null) {
-      if (respondendo) return this.aprenderPid(agora);
-      return this.emFalta(agora, ctx, this.abrirFalta(ctx));
+      if (!respondendo) return this.emFalta(agora, ctx, this.abrirFalta(ctx));
+      await this.aprenderPid(agora);
+      return this.cuidarDaExterna(agora, ctx);
     }
     // Respondeu depois que a falta abriu, mesmo que já esteja calado de novo (um passo lento pode perder a resposta).
     if (respondendo || ctx.ultimaRespostaEm > falta.desde) return this.voltar(agora, ctx, falta);
@@ -200,9 +227,73 @@ export class VigiaDoVmix {
     if (this.ultimoOlharEm !== null && agora - this.ultimoOlharEm < REOLHAR_MS) return;
     const o = await this.olhar(agora);
     if (o?.processo) {
-      this.pid = o.processo.pid;
+      this.conhecer(o.processo);
       this.jaViu = true;
     }
+  }
+
+  /**
+   * R13: depois de um reboot fora da grade, o vMix que a tarefa de logon abre está com a saída externa desligada (spike
+   * S6), responde, e nunca passaria pela volta de uma falta: a grade inteira iria sem nada na SDI. Com o vMix
+   * respondendo, fora de uma falta e fora do manual, a saída desligada na última leitura do runtime é ligada uma vez
+   * por processo do vMix, com o pedido e a conferência da volta, e um aviso próprio. Não abre falta, não muda a situação
+   * e não mexe no ar. No manual, espera: o processo só conta como conferido quando o operador retoma.
+   */
+  private async cuidarDaExterna(agora: Instante, ctx: ContextoDoVigia): Promise<void> {
+    if (ctx.manual) return;
+    const pedido = this.ligandoExterna;
+    if (pedido !== null) return this.conferirExterna(agora, ctx, pedido);
+
+    const chave = this.chaveDaExterna();
+    if (chave === this.externaConferida) return;
+    // Conferida nesta grade quando o olhar ainda não achava o processo: era este.
+    if (this.externaConferida === this.chaveDaGrade()) {
+      this.externaConferida = chave;
+      return;
+    }
+    if (ctx.externo === null) return;
+    this.externaConferida = chave;
+    if (ctx.externo) return;
+    escreverNoLog(this.log, 'info', 'Vigia do vMix: a saída externa (SDI) do vMix está desligada; ligando');
+    await this.pedirSaida();
+    this.ligandoExterna = { desde: agora, pedidos: 1, em: agora };
+  }
+
+  /** R13: como `cuidarDaSaida`, confere a cada passo; passados `ESPERA_SAIDA_MS`, pede de novo, uma vez; e desiste. */
+  private async conferirExterna(agora: Instante, ctx: ContextoDoVigia, pedido: PedidoDaExterna): Promise<void> {
+    const lido = await this.chamar(() => this.vmix.estado());
+    if (lido.ok && lido.valor.externo) {
+      this.ligandoExterna = null;
+      const texto = `${hora(agora)} — a saída externa (SDI) do vMix estava desligada; liguei`;
+      return this.enviarAviso(agora, ctx, 'saidaExterna', pedido.desde, texto);
+    }
+    if (agora - pedido.em < ESPERA_SAIDA_MS) return;
+    if (pedido.pedidos === 1) {
+      await this.pedirSaida();
+      pedido.pedidos = 2;
+      pedido.em = agora;
+      return;
+    }
+    this.ligandoExterna = null;
+    const desisto = 'Vigia do vMix: a saída externa (SDI) não ligou depois de 2 pedidos; não peço de novo a este vMix';
+    escreverNoLog(this.log, 'erro', desisto);
+    const texto = `${hora(agora)} — a saída externa (SDI) do vMix está desligada e não consegui ligar; ligue no vMix`;
+    this.enviarAviso(agora, ctx, 'saidaExterna', pedido.desde, texto);
+  }
+
+  /** O processo do vMix para a conferência da saída externa; sem ele (o olhar não achou), a grade. */
+  private chaveDaExterna(): string {
+    return this.processo ?? this.chaveDaGrade();
+  }
+
+  private chaveDaGrade(): string {
+    return `grade:${this.geracao}`;
+  }
+
+  /** O vMix que responde agora (`null`: nenhum conhecido). */
+  private conhecer(processo: Olhar['processo']): void {
+    this.pid = processo?.pid ?? null;
+    this.processo = processo ? `${processo.pid}:${processo.inicio}` : null;
   }
 
   private abrirFalta(ctx: ContextoDoVigia): Falta {
@@ -386,8 +477,8 @@ export class VigiaDoVmix {
     const novoSemPid = this.pid === null && falta.vmixNovo;
     if (this.tentativas > 0 || outroPid || novoSemPid) return this.cuidarDaSaida(agora, ctx, falta);
     // O mesmo vMix: com ele respondendo, o PID pode ser aprendido aqui.
-    if (this.pid === null && pidAgora !== null) {
-      this.pid = pidAgora;
+    if (this.pid === null && o?.processo) {
+      this.conhecer(o.processo);
       this.jaViu = true;
     }
     if (falta.avisos.size > 0) {
@@ -439,8 +530,11 @@ export class VigiaDoVmix {
   private async sucesso(agora: Instante, ctx: ContextoDoVigia, falta: Falta, sdiReligada: boolean): Promise<void> {
     const jaViaAntes = this.jaViu;
     const o = await this.olhar(agora);
-    this.pid = o?.processo?.pid ?? null;
+    this.conhecer(o?.processo ?? null);
     this.jaViu = true;
+    // A volta já cuidou da saída externa deste vMix (R13).
+    this.externaConferida = this.chaveDaExterna();
+    this.ligandoExterna = null;
     if (!ctx.manual) {
       const volta = await this.chamar(() => ctx.aoVoltar());
       if (!volta.ok) {
@@ -490,12 +584,17 @@ export class VigiaDoVmix {
     return null;
   }
 
-  /** Um aviso por tipo e por falta, com a chave `vmix:<tipo>:<desde>`. Um `avisar` que lança vai ao log. */
+  /** Um aviso por tipo e por falta. */
   private avisar(agora: Instante, ctx: ContextoDoVigia, falta: Falta, tipo: TipoDeAviso, texto: string): void {
     if (falta.avisos.has(tipo)) return;
     falta.avisos.add(tipo);
+    this.enviarAviso(agora, ctx, tipo, falta.desde, texto);
+  }
+
+  /** O aviso com a chave `vmix:<tipo>:<desde>`. Um `avisar` que lança vai ao log. */
+  private enviarAviso(agora: Instante, ctx: ContextoDoVigia, tipo: TipoDeAviso, desde: Instante, texto: string): void {
     try {
-      ctx.avisar({ chave: `vmix:${tipo}:${falta.desde}`, texto, em: agora });
+      ctx.avisar({ chave: `vmix:${tipo}:${desde}`, texto, em: agora });
     } catch (erro) {
       escreverNoLog(this.log, 'erro', `Vigia do vMix: o aviso "${tipo}" não saiu (${motivoDe(erro)})`);
     }

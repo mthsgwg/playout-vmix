@@ -124,6 +124,8 @@ interface Corrente {
   ultimoTickOk: Instante | null;
   /** O instante de cada `vmix.estado()` que deu certo em `lerSinais` (a última); `null` antes da primeira. */
   ultimaLeituraOk: Instante | null;
+  /** A saída externa (SDI) nessa leitura, para o vigia (R13); `null` antes da primeira. */
+  externo: boolean | null;
   /**
    * Com uma leitura em andamento dentro do detector (o `estado()` dela já deu certo): o instante em que ela começou;
    * senão `null`. Durante esse tempo não há leitura nova do estado, e o vMix que respondeu no começo dela não está calado.
@@ -363,6 +365,7 @@ export class Runtime {
       this.ultimaGravacaoLida = { gravando: estado.gravando, em: agora };
       // No motor que a leitura começou: uma que termina depois de a grade encerrar não conta para o motor seguinte.
       corrente.ultimaLeituraOk = agora;
+      corrente.externo = estado.externo;
       // A grade encerrou durante a leitura: nenhum snapshot fora dela.
       if (this.corrente !== corrente) return;
       corrente.detectandoDesde = agora;
@@ -506,6 +509,7 @@ export class Runtime {
       ticksLiberados: inputs.length === 0,
       ultimoTickOk: null,
       ultimaLeituraOk: null,
+      externo: null,
       detectandoDesde: null,
       respondeuAte: null,
       primeiraLeituraConcluida: false,
@@ -583,13 +587,16 @@ export class Runtime {
   }
 
   /**
-   * O que o vigia recebe a cada passo. O `manual` é lido na hora em que o vigia pergunta: um "Assumir manual" no meio de
-   * um passo lento vale para o resto dele.
+   * O que o vigia recebe a cada passo. O `manual` e o `externo` são lidos na hora em que o vigia pergunta: um "Assumir
+   * manual" no meio de um passo lento vale para o resto dele.
    */
   private contextoDoVigia(corrente: Corrente, agora: Instante): ContextoDoVigia {
     const { motor, data } = corrente;
     return {
       ultimaRespostaEm: this.ultimaRespostaDoVmix(corrente, agora),
+      get externo(): boolean | null {
+        return corrente.externo;
+      },
       get manual(): boolean {
         return motor.manual;
       },

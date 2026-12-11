@@ -1454,6 +1454,57 @@ describe('Runtime — o vigia de verdade, com o Windows falso', () => {
     expect(avisos.avisos.map((a) => a.texto)).toEqual(['10h05 — vMix aberto, saída SDI religada → no ar: A no ar']);
   });
 
+  it('cenário: reboot de madrugada, o vMix abriu sozinho com a saída externa desligada → no preparo, o vigia a liga uma vez e avisa, sem falta e sem refazer o ar', async () => {
+    const c = montarComVigia(grade([gravado('A', 30, '10:00')]));
+    const { runtime, windows, leitor, avisos } = c;
+    // A tarefa de logon abriu o vMix às 3h12, depois do reboot; ele responde, mas com a SDI desligada (spike S6).
+    windows.mostra = () => ({ processo: { pid: 500, inicio: h('03:12') }, usuarioNoConsole: true });
+    leitor.estadoAtual = { ...estadoVmix(), externo: false };
+
+    await c.rodar(h('09:50'), h('09:52'));
+
+    // O primeiro passo do vigia (depois da primeira leitura) liga; o seguinte confere e avisa.
+    expect(c.saidas).toEqual([h('09:50')]);
+    expect(avisos.avisos).toEqual([
+      {
+        chave: `vmix:saidaExterna:${h('09:50')}`,
+        texto: '09h50 — a saída externa (SDI) do vMix estava desligada; liguei',
+        em: h('09:50') + 500,
+      },
+    ]);
+    expect(windows.disparos).toEqual([]);
+    expect(leitor.esquecimentos).toBe(0);
+    expect(runtime.estadoDoVigia()).toEqual({ situacao: 'ok', desde: 0, tentativas: 0 });
+  });
+
+  it('o contexto do vigia leva a saída externa da última leitura boa do motor (null antes da primeira)', async () => {
+    const vigia = new VigiaFalso();
+    const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), { vigia });
+    await ciclo(h('09:50'));
+    leitor.falhaLeitura = new Error('vMix fora');
+    await ler(h('09:50') + 250);
+    await runtime.vigiar(h('09:50') + 500);
+    expect(vigia.ultimo.ctx.externo).toBeNull();
+
+    leitor.falhaLeitura = null;
+    leitor.estadoAtual = { ...estadoVmix(), externo: false };
+    await ler(h('09:50:01'));
+    await runtime.vigiar(h('09:50:01') + 500);
+    expect(vigia.ultimo.ctx.externo).toBe(false);
+
+    // Uma leitura que falha não apaga o que a última boa disse.
+    leitor.falhaLeitura = new Error('vMix fora');
+    await ler(h('09:50:02'));
+    await runtime.vigiar(h('09:50:02') + 500);
+    expect(vigia.ultimo.ctx.externo).toBe(false);
+
+    leitor.falhaLeitura = null;
+    // Lida na hora em que o vigia pergunta, como o manual.
+    leitor.estadoAtual = { ...estadoVmix(), externo: true };
+    await ler(h('09:50:03'));
+    expect(vigia.ultimo.ctx.externo).toBe(true);
+  });
+
   // R6(a): a leitura do runtime fica presa no detector (snapshot de uma live sem sinal, até ~5,5 s) e não há leitura nova
   // do estado nesse tempo; o vMix que respondeu no começo dela não pode virar "calado".
   describe('detector ocupado', () => {
