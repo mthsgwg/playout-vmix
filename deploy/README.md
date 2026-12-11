@@ -214,7 +214,9 @@ powershell -ExecutionPolicy Bypass -File .\atualizar.ps1
 | Firewall | a regra de entrada `NTV-Playout 3200` |
 
 Em `C:\ProgramData\NTV-Playout`, só SYSTEM e Administradores escrevem. O usuário do vMix lê a configuração (a tarefa lê
-dela o programa e o preset) e escreve só em `logs\tarefa` e em `snapshots`.
+dela o programa e o preset) e escreve só em `logs\tarefa` e em `snapshots`. Em `snapshots` fica o arquivo `.nao-apagar`,
+que só os administradores apagam: com ele, a pasta nunca fica vazia, e uma pasta vazia o usuário do vMix poderia trocar
+por um link que desviaria o que o serviço (SYSTEM) apaga ali. Não o apague (o setup o cria de novo).
 
 ## Backup do banco (recomendado)
 
@@ -311,6 +313,10 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
      dão `4`;
    - `icacls C:\ProgramData\NTV-Playout\playout.config.json` mostra só SYSTEM e Administradores com `(F)` e o usuário do
      vMix com `(R)`;
+   - logado como o usuário do vMix (sem ser administrador), tentar apagar
+     `C:\ProgramData\NTV-Playout\snapshots\.nao-apagar` (no Explorador, ou `del` num `cmd` comum) dá acesso negado, e
+     renomeá-lo também; `icacls C:\ProgramData\NTV-Playout\snapshots\.nao-apagar` mostra só SYSTEM e Administradores
+     com `(F)` e Usuários com `(R)`;
    - o passo 9 diz que moveu o atalho do vMix para `atalhos-antigos`. Se o domínio redireciona as pastas do usuário (a
      pasta Inicializar dele fica noutro lugar, por exemplo na rede), confira na sessão do usuário do vMix onde ela fica
      (`shell:startup` no Executar, Win+R): o setup só olha `C:\Users\<usuário>\AppData\Roaming\Microsoft\Windows\Start

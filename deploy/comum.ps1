@@ -18,6 +18,10 @@ $TarefaReabrir   = 'PlayoutReabrirVmix'
 $TarefaAbrir     = 'PlayoutAbrirVmix'
 $RegraDoFirewall = 'NTV-Playout 3200'
 
+# O arquivo que deixa a pasta snapshots nunca vazia (Ruling R12): o setup.ps1 o cria e o tranca, o conferir.ps1 confere.
+# Só texto (sem Join-Path, que confere a unidade): a tarefa do vMix também carrega este arquivo.
+$SentinelaDosSnapshots = $PastaDeDados + '\snapshots\.nao-apagar'
+
 # A pasta do repositório (a que tem api\, web\ e deploy\). Num arquivo carregado com ".", $PSScriptRoot é a pasta dele.
 $Raiz = Split-Path -Parent $PSScriptRoot
 

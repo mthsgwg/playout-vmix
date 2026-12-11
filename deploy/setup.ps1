@@ -261,6 +261,19 @@ try {
   if ($links.Count -gt 0) {
     throw ('há link (junção ou link simbólico) em {0}, e ninguém cria um ali: apague {1} e rode de novo' -f $PastaDeDados, ($links -join ', '))
   }
+  # O sentinela (Ruling R12): o usuário do vMix modifica tudo em snapshots, e o serviço (SYSTEM) apaga ali arquivos de
+  # nome previsível. Uma pasta vazia ele poderia trocar por um ponto de montagem, e o próximo apagar do serviço cairia
+  # onde ele quisesse; com este arquivo dentro, que ele não pode apagar (trancado abaixo), a pasta nunca fica vazia.
+  # Criado antes do dono (Administradores) ser posto em tudo; nada no serviço o apaga (a varredura dos snapshots só
+  # olha <input>-<n>.jpg).
+  if (Test-Path -LiteralPath $SentinelaDosSnapshots) {
+    if (-not (Test-Path -LiteralPath $SentinelaDosSnapshots -PathType Leaf)) {
+      throw ('{0} existe e não é um arquivo: apague-o e rode de novo (o setup o cria)' -f $SentinelaDosSnapshots)
+    }
+  } else {
+    $textoDoSentinela = 'Não apague: com este arquivo, a pasta snapshots nunca fica vazia (o setup.ps1 do NTV Playout o cria e o tranca).'
+    [System.IO.File]::WriteAllText($SentinelaDosSnapshots, $textoDoSentinela + "`r`n", $Utf8SemBom)
+  }
   # Dono: Administradores, em tudo (quem criou algo ali antes do setup perde o controle sobre isso).
   Rodar-Icacls 'dono da pasta de dados' @($PastaDeDados, '/setowner', '*S-1-5-32-544', '/T')
   # Sem herança: SYSTEM e Administradores com controle total; Usuários só leem e executam. Antes, o /reset (sem /T)
@@ -273,6 +286,11 @@ try {
     if ($item.FullName -eq $ArquivoDeConfig) { continue }
     Rodar-Icacls $item.Name @($item.FullName, '/reset', '/T')
   }
+  # O sentinela sai do /reset /T acima herdando de snapshots, que ainda não dá nada ao usuário do vMix: trancado aqui,
+  # antes do "Modificar" dele em snapshots (abaixo), ele nunca fica apagável. Sem herança, SYSTEM e Administradores com
+  # controle total e Usuários só leem: o "Modificar" da pasta não inclui apagar o que está dentro (FILE_DELETE_CHILD),
+  # e sem DELETE no próprio arquivo, ninguém além dos administradores o apaga ou renomeia.
+  Rodar-Icacls 'snapshots\.nao-apagar' @($SentinelaDosSnapshots, '/inheritance:r', '/grant:r', '*S-1-5-18:(F)', '*S-1-5-32-544:(F)', '*S-1-5-32-545:(R)')
   # Em logs, o usuário do vMix só lê: ali o NSSM (SYSTEM) cria e renomeia os logs do serviço, e quem pode esvaziar a
   # pasta e trocá-la por uma junção faria essas escritas caírem onde quisesse. O /reset acima já tirou a permissão que
   # um setup anterior deu a ele em logs; o /remove:g garante, mesmo que a ordem mude.
@@ -283,14 +301,16 @@ try {
     Rodar-Icacls $nomeDaPasta @((Join-Path $PastaDeDados $nomeDaPasta), '/grant:r', ('*{0}:(OI)(CI)(M)' -f $SidDoVmix))
   }
   # Conferido de volta: na raiz, só as três contas e nenhuma herança; em logs, nenhuma permissão explícita a mais; em
-  # logs\tarefa e snapshots, também o usuário do vMix.
+  # logs\tarefa e snapshots, também o usuário do vMix; no sentinela, só as três e nenhuma herança.
   $tresContas = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-32-545')
   Exigir-SoEstasPermissoes $PastaDeDados $tresContas $true
   Exigir-SoEstasPermissoes $PastaDeLogs $tresContas $false
   foreach ($nomeDaPasta in @('logs\tarefa', 'snapshots')) {
     Exigir-SoEstasPermissoes (Join-Path $PastaDeDados $nomeDaPasta) ($tresContas + $SidDoVmix) $false
   }
+  Exigir-SoEstasPermissoes $SentinelaDosSnapshots $tresContas $true
   Escrever-Resultado ('{0}: dono Administradores; SYSTEM e Administradores com controle total; Usuários só leem; {1} escreve em logs\tarefa e snapshots' -f $PastaDeDados, $UsuarioVmix)
+  Escrever-Resultado ('{0}: só os administradores o apagam (a pasta snapshots nunca fica vazia)' -f $SentinelaDosSnapshots)
 
   # O código: o serviço roda <Raiz>\api\dist\main.js como SYSTEM, e o C:\ dá "Modificar" a todo usuário autenticado
   # nas pastas criadas nele. O dono fica como está: o git confere o dono do repositório.

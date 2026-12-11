@@ -184,6 +184,20 @@ describe('SnapshotsVmix', () => {
       expect(log.erro).not.toHaveBeenCalled();
     });
 
+    it('o .nao-apagar que o setup tranca na pasta (Ruling R12) nunca é apagado, nem por um input com esse nome', async () => {
+      await fsp.mkdir(pasta, { recursive: true });
+      await writeFile(join(pasta, '.nao-apagar'), 'sentinela');
+      falso.inputs.push(input({ key: '.nao-apagar', number: 3 }), input({ key: 'nao-apagar', number: 4 }));
+      const snapshots = new SnapshotsVmix(cliente, pasta, { log });
+      for (const key of ['k-srt', '.nao-apagar', 'nao-apagar']) {
+        falso.imagemDe(key, key);
+        expect(await snapshots.tirar(key).then(hashDe)).toBe(sha1(key));
+      }
+
+      expect(await readdir(pasta)).toEqual(['.nao-apagar']);
+      expect(await fsp.readFile(join(pasta, '.nao-apagar'), 'utf8')).toBe('sentinela');
+    });
+
     it('com o apagar sempre falhando, a pasta não cresce: fica só o último arquivo, e o log entra uma vez', async () => {
       falso.imagemDe('k-srt', 'x');
       jest.spyOn(fsp, 'unlink').mockRejectedValue(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }));

@@ -165,6 +165,41 @@ describe('scripts do Windows (deploy/)', () => {
     expect(naoAscii.map(nome)).toEqual([]);
   });
 
+  describe('o que a revisão final fixou (só o texto: o resto é no roteiro da máquina de teste)', () => {
+    /** O código do script sem os comentários (as strings ficam). */
+    const codigo = (arquivo: string): string => limpar(lerScript(join(DEPLOY, arquivo)), false);
+    /** A posição do trecho no código; falha o teste se ele não está lá, ou se está mais de uma vez. */
+    const posicao = (texto: string, trecho: string): number => {
+      const i = texto.indexOf(trecho);
+      expect([trecho, i >= 0 && texto.indexOf(trecho, i + 1) === -1]).toEqual([trecho, true]);
+      return i;
+    };
+
+    it('R12: o setup cria o snapshots\\.nao-apagar antes do dono, e o tranca depois do /reset /T e antes do "Modificar" do usuário do vMix em snapshots', () => {
+      expect(codigo('comum.ps1')).toContain("$SentinelaDosSnapshots = $PastaDeDados + '\\snapshots\\.nao-apagar'");
+      const setup = codigo('setup.ps1');
+      const cria = posicao(setup, '[System.IO.File]::WriteAllText($SentinelaDosSnapshots,');
+      const dono = posicao(setup, "'/setowner', '*S-1-5-32-544', '/T'");
+      const reset = posicao(setup, "Rodar-Icacls $item.Name @($item.FullName, '/reset', '/T')");
+      const tranca = posicao(
+        setup,
+        "@($SentinelaDosSnapshots, '/inheritance:r', '/grant:r', '*S-1-5-18:(F)', '*S-1-5-32-544:(F)', '*S-1-5-32-545:(R)')",
+      );
+      const modificar = posicao(setup, "('*{0}:(OI)(CI)(M)' -f $SidDoVmix)");
+      const confere = posicao(setup, 'Exigir-SoEstasPermissoes $SentinelaDosSnapshots $tresContas $true');
+      expect([cria < dono, reset < tranca, tranca < modificar, modificar < confere]).toEqual([true, true, true, true]);
+
+      const conferir = codigo('conferir.ps1');
+      expect(conferir).toContain('Get-Acl -LiteralPath $SentinelaDosSnapshots');
+      expect(conferir).toContain('AreAccessRulesProtected');
+    });
+
+    it('R14: a tarefa não fecha o vMix aberto há menos de 90 s', () => {
+      expect(codigo('reabrir-vmix.ps1')).toMatch(/^\$AindaAbrindoS = 90$/m);
+    });
+
+  });
+
   it('deploy/bin está no .gitignore', () => {
     const linhas = readFileSync(join(RAIZ, '.gitignore'), 'utf8').split(/\r?\n/).map((l) => l.trim());
     expect(linhas.some((l) => /^\/?deploy\/bin\/?$/.test(l))).toBe(true);

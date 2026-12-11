@@ -232,6 +232,38 @@ Conferir-Parte 'os inputs fixos do vMix' {
   }
 }
 
+# --- A pasta snapshots --------------------------------------------------------------------------------------------------
+
+# O sentinela (Ruling R12): sem ele, ou apagável, o usuário do vMix pode esvaziar a pasta snapshots e trocá-la por um
+# ponto de montagem, e o serviço (SYSTEM), que apaga os snapshots ali, apagaria outra coisa.
+Conferir-Parte 'o snapshots\.nao-apagar' {
+  if (-not (Test-Path -LiteralPath $SentinelaDosSnapshots -PathType Leaf)) {
+    Anotar $false ('{0} não existe: sem ele, o usuário do vMix pode esvaziar a pasta snapshots e trocá-la por um link; rode o setup.ps1' -f $SentinelaDosSnapshots)
+    return
+  }
+  $acl = Get-Acl -LiteralPath $SentinelaDosSnapshots
+  $tresContas = @('S-1-5-18', 'S-1-5-32-544', 'S-1-5-32-545')
+  $sobras = @()
+  foreach ($regra in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
+    $sid = [string]$regra.IdentityReference.Value
+    if ($tresContas -contains $sid) { continue }
+    try {
+      $conta = $regra.IdentityReference.Translate([System.Security.Principal.NTAccount]).Value
+    } catch {
+      $conta = $sid
+    }
+    if ($sobras -notcontains $conta) { $sobras += $conta }
+  }
+  $faltas = @()
+  if (-not $acl.AreAccessRulesProtected) { $faltas += 'herda as permissões da pasta snapshots' }
+  if ($sobras.Count -gt 0) { $faltas += ('dá permissão a {0}' -f ($sobras -join ', ')) }
+  if ($faltas.Count -gt 0) {
+    Anotar $false ('{0} {1}: o usuário do vMix pode conseguir apagá-lo; rode o setup.ps1' -f $SentinelaDosSnapshots, ($faltas -join ' e '))
+  } else {
+    Anotar $true ('{0}: só SYSTEM, Administradores e Usuários, sem herança (a pasta snapshots nunca fica vazia)' -f $SentinelaDosSnapshots)
+  }
+}
+
 # --- As tarefas agendadas ----------------------------------------------------------------------------------------------
 
 Conferir-Parte ('a tarefa {0}' -f $TarefaReabrir) { Conferir-Tarefa $TarefaReabrir 'Reabrir' $false }
