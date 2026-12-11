@@ -38,7 +38,7 @@ import { dataDe, instante, textoDaData } from './horarios';
 import { paraGradeDoMotor } from './para-o-motor';
 import { congelar, ContextoDeResolucao, reescolherPastas, vemDePasta } from './resolucao';
 import { textoDoConflito, textoDoProblemaDeEdicao } from './textos';
-import { itensDeTrechosEncerrados, trechoAtual } from './trechos';
+import { gravacoesDeTrechosEncerrados, itensDeTrechosEncerrados, trechoAtual } from './trechos';
 import { Congelado, EstadoDaContinuacao, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
 import { gradeMudou, proximaVersao } from './versao';
 
@@ -254,7 +254,7 @@ export class ArmadaService {
     const encerrados = conferirTrechosEncerrados(atual, itens, gravacoes);
     const doTrecho = itens.slice(encerrados.length);
     if (atual.trechos.length > 0 && doTrecho.length === 0) {
-      return this.desfazerContinuacao(atual, encerrados, gravacoes);
+      return this.desfazerContinuacao(atual, encerrados);
     }
     const guardados = new Map(atual.itens.map((item) => [item.id, item]));
     const servem = new Map(doTrecho.map((item) => [item, congeladoQueServe(item, guardados)]));
@@ -326,17 +326,15 @@ export class ArmadaService {
   /**
    * Desfaz a última continuação: a edição da grade continuada sem nenhum item do trecho atual. O trecho sai da lista e
    * a grade volta a terminar no anterior, que o runtime já encerrou (nenhum motor nasce dele), com os `encerrados` e as
-   * `gravacoes` que vieram. Só antes de o primeiro item novo começar: o trecho que já terminou é 409, como na edição; o
+   * gravações dos trechos encerrados (já conferidas iguais às que vieram). As do trecho desfeito saem com ele, mesmo que
+   * a tela as tenha mandado: guardadas, uma continuação seguinte as herdaria sem conferir. Só antes de o primeiro item
+   * novo começar: o trecho que já terminou é 409, como na edição; o
    * primeiro item que já começou também; e com o motor do trecho já nascido (no preparo), 409, porque o caminho é
    * "Assumir manual". Não passa pelo `conferirEdicao`, que recusaria o trecho anterior (ele está no passado). O evento
    * é um `continuar`, que para as sementes (`sementesDoBanco`) vale o mesmo que o da continuação desfeita. Sem
    * `recarregar`: o `aplicar` já pôs na memória a grade gravada, com as sementes que ela tinha, que são as do banco.
    */
-  private async desfazerContinuacao(
-    atual: GradeSalva,
-    encerrados: ItemDia[],
-    gravacoes: GravacaoModelo[],
-  ): Promise<GradeSalva> {
+  private async desfazerContinuacao(atual: GradeSalva, encerrados: ItemDia[]): Promise<GradeSalva> {
     const { data } = atual;
     const trecho = paraGradeDoMotor(trechoAtual(atual));
     // Das conferências à troca, sem `await`: todas veem o mesmo relógio e o mesmo motor.
@@ -351,14 +349,19 @@ export class ArmadaService {
     if (this.playout.dataEmAndamento === data) {
       falhar(409, 'a continuação já está no preparo; para ela não ir ao ar, use Assumir manual');
     }
-    const nova: GradeSalva = { ...atual, itens: encerrados, gravacoes, trechos: atual.trechos.slice(0, -1) };
+    const nova: GradeSalva = {
+      ...atual,
+      itens: encerrados,
+      gravacoes: gravacoesDeTrechosEncerrados(atual),
+      trechos: atual.trechos.slice(0, -1),
+    };
     this.playout.aplicar(data, paraGradeDoMotor(trechoAtual(nova)), agora);
 
     const versao = proximaVersao(atual.versao, agora);
     await this.gravarDepoisDeAplicar(data, () =>
       this.repositorio.update(
         { data, armada: true },
-        { itens: nova.itens, gravacoes, trechos: nova.trechos, atualizadoEm: versao },
+        { itens: nova.itens, gravacoes: nova.gravacoes, trechos: nova.trechos, atualizadoEm: versao },
       ),
     );
     await this.registrar(data, agora, 'continuar', `continuação da grade de ${diaMes(data)} desfeita`);

@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { hora, Instante, PRAZO_PARA_FECHAR_A_GRADE_MS } from '../motor';
 import { falhar } from '../servico/erros';
 import { Horario, instante, textoDaData } from './horarios';
-import { itensDeTrechosEncerrados } from './trechos';
+import { lerItens } from './leitura';
+import { gravacoesDeTrechosEncerrados, itensDeTrechosEncerrados } from './trechos';
 import { EstadoDaContinuacao, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
 import { problemasDosItens } from './validacao';
 
@@ -90,11 +91,23 @@ export const daParteQueTerminou = (nome: string): string => `o item "${nome}" é
 /** Só o que o JSON guarda (o banco guarda os itens em `simple-json`). */
 const comoJson = (valor: unknown): unknown => JSON.parse(JSON.stringify(valor));
 
-/** O item que a tela mandou é o guardado, sem o congelado (que ela não manda). */
-function mesmoItem(guardado: ItemDia, novo: ItemModelo | undefined): boolean {
-  const { congelado: _congelado, ...item } = guardado;
-  return novo !== undefined && isDeepStrictEqual(comoJson(item), comoJson(novo));
+/**
+ * O item guardado como o PUT o leria (`lerItens`): com os padrões de hoje (um item gravado antes de a transição ter
+ * padrão volta com o corte) e sem o congelado, que a tela não manda. Se a leitura de hoje não o aceita, ele como está,
+ * sem o congelado: nenhum item que a tela mande é igual a ele.
+ */
+function comoATelaManda(guardado: ItemDia): unknown {
+  try {
+    return comoJson(lerItens([guardado], 'itens')[0]);
+  } catch {
+    const { congelado: _congelado, ...item } = guardado;
+    return comoJson(item);
+  }
 }
+
+/** O item que a tela mandou (já lido pelo `lerItens`) é o guardado. */
+const mesmoItem = (guardado: ItemDia, novo: ItemModelo | undefined): boolean =>
+  novo !== undefined && isDeepStrictEqual(comoATelaManda(guardado), comoJson(novo));
 
 /** Os comandos das gravações, por horário, na ordem da lista (como o `conferirEdicao` as compara). */
 function porHorario(gravacoes: readonly GravacaoModelo[]): Map<Horario, GravacaoModelo['comando'][]> {
@@ -105,27 +118,24 @@ function porHorario(gravacoes: readonly GravacaoModelo[]): Map<Horario, Gravacao
 
 /**
  * Na edição (PUT) da grade continuada, o que é dos trechos encerrados fica como está (409, com o que mudou): os itens
- * deles vêm iguais (sem o congelado, que a tela não manda) e na mesma ordem no começo da lista nova, uma linha por item
- * que não veio assim; e as gravações marcadas antes de o trecho atual abrir também, comparadas por horário como no
- * `conferirEdicao` (a ordem só conta entre as do mesmo horário), uma linha por horário. Grade sem trechos: nada a
- * conferir. Devolve os itens dos trechos encerrados como estão guardados (com o congelado).
+ * deles vêm iguais (`mesmoItem`) e na mesma ordem no começo da lista nova, uma linha por item que não veio assim; e as
+ * gravações marcadas antes de o trecho atual abrir também, comparadas por horário como no `conferirEdicao` (a ordem só
+ * conta entre as do mesmo horário), uma linha por horário. Grade sem trechos: nada a conferir. Devolve os itens dos
+ * trechos encerrados como estão guardados (com o congelado).
  */
 export function conferirTrechosEncerrados(
   atual: GradeSalva,
   itens: readonly ItemModelo[],
-  gravacoes: readonly GravacaoModelo[],
+  gravacoes: GravacaoModelo[],
 ): ItemDia[] {
-  const trecho = atual.trechos.at(-1);
-  if (trecho === undefined) return [];
+  if (atual.trechos.length === 0) return [];
   const encerrados = itensDeTrechosEncerrados(atual);
   const problemas = encerrados
     .filter((item, i) => !mesmoItem(item, itens[i]))
     .map((item) => daParteQueTerminou(item.nome));
 
-  const antesDoTrecho = (lista: readonly GravacaoModelo[]) =>
-    porHorario(lista.filter((g) => instante(atual.data, g.horario) < trecho.abertoEm));
-  const antigas = antesDoTrecho(atual.gravacoes);
-  const novas = antesDoTrecho(gravacoes);
+  const antigas = porHorario(gravacoesDeTrechosEncerrados(atual));
+  const novas = porHorario(gravacoesDeTrechosEncerrados({ ...atual, gravacoes }));
   // 'HH:MM:SS' tem sempre o mesmo tamanho: a ordem do texto é a ordem do horário.
   for (const horario of [...new Set([...antigas.keys(), ...novas.keys()])].sort()) {
     if (isDeepStrictEqual(antigas.get(horario), novas.get(horario))) continue;

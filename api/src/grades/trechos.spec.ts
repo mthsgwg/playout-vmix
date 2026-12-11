@@ -1,5 +1,11 @@
 import { instante } from './horarios';
-import { inicioDoTrechoAtual, itensDeTrechosEncerrados, trechoAtual, trechosDaGrade } from './trechos';
+import {
+  gravacoesDeTrechosEncerrados,
+  inicioDoTrechoAtual,
+  itensDeTrechosEncerrados,
+  trechoAtual,
+  trechosDaGrade,
+} from './trechos';
 import { GravacaoModelo, ItemDia, Trecho } from './tipos';
 
 const DATA = '2026-12-12';
@@ -161,5 +167,21 @@ describe('trechosDaGrade', () => {
   it('um trecho que começa num item que não está na grade lança', () => {
     const g = grade([{ primeiroItemId: 'sumiu', abertoEm: instante(DATA, '11:00:00') }, doisTrechos()[1]]);
     expect(() => trechosDaGrade(g)).toThrow(/sumiu/);
+  });
+});
+
+describe('gravacoesDeTrechosEncerrados', () => {
+  const iniciar: GravacaoModelo = { horario: '07:58:00', comando: 'iniciar' };
+  const parar: GravacaoModelo = { horario: '12:30:00', comando: 'parar' };
+  const daTarde: GravacaoModelo = { horario: '15:58:00', comando: 'iniciar' };
+
+  it('as marcadas antes de o trecho atual abrir, na ordem da lista', () => {
+    const g = grade([{ primeiroItemId: 'c', abertoEm: ABERTO_EM }], [parar, daTarde, iniciar]);
+    expect(gravacoesDeTrechosEncerrados(g)).toEqual([parar, iniciar]);
+  });
+
+  it('sem trechos, nenhuma', () => {
+    expect(gravacoesDeTrechosEncerrados(grade([], [iniciar, parar]))).toEqual([]);
+    expect(gravacoesDeTrechosEncerrados(grade(null, [iniciar, parar]))).toEqual([]);
   });
 });

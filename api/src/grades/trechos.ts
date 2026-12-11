@@ -67,3 +67,13 @@ export function trechosDaGrade<T extends ComTrechos>(grade: T): T[] {
 export function itensDeTrechosEncerrados(grade: ComTrechos): ItemDia[] {
   return grade.itens.slice(0, inicioDoTrechoAtual(grade));
 }
+
+/**
+ * As gravações dos trechos que já foram encerrados por uma continuação: as marcadas antes de o trecho atual abrir, na
+ * ordem da lista. Sem trechos, nenhuma.
+ */
+export function gravacoesDeTrechosEncerrados(grade: ComTrechos): GravacaoModelo[] {
+  const trecho = ultimoTrecho(grade);
+  if (trecho === undefined) return [];
+  return grade.gravacoes.filter((g) => instante(grade.data, g.horario) < trecho.abertoEm);
+}
