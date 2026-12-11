@@ -80,6 +80,19 @@ export class GradesController {
     return this.armada.desarmar(lerDataDaRota(texto));
   }
 
+  /**
+   * Continua a grade armada de hoje que já terminou (`ArmadaService.continuar`). O corpo é o do PUT, mas só com os
+   * itens e as gravações novos, e a `versao` que a tela leu é obrigatória.
+   */
+  @Post(':data/continuar')
+  @HttpCode(200)
+  continuar(@Param('data') texto: string, @Body() corpo: unknown): Promise<GradeSalva> {
+    const data = lerDataDaRota(texto);
+    const { itens, gravacoes, versao } = lerOuFalhar(() => lerCorpoDeItens(corpo));
+    if (versao === undefined || versao === null) falhar(400, 'versao: obrigatório (o número que veio com a grade)');
+    return this.armada.continuar(data, itens, gravacoes, versao);
+  }
+
   @Post(':data/itens/:id/reescolher')
   @HttpCode(200)
   reescolher(@Param('data') texto: string, @Param('id') id: string): Promise<GradeSalva> {

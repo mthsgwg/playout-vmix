@@ -24,13 +24,15 @@ import { CONFIG, DEPENDENCIAS, DependenciasServico } from '../servico/dependenci
 import { falhar, motivoDe } from '../servico/erros';
 import { TipoEvento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
+import { conferirNovos, estadoDoTrecho, SO_A_DE_HOJE, TrechoNoRuntime } from './continuacao';
 import { GradeEntidade } from './grade.entity';
 import { doBanco, semGrade } from './grades.service';
-import { instante, textoDaData } from './horarios';
+import { dataDe, instante, textoDaData } from './horarios';
 import { paraGradeDoMotor } from './para-o-motor';
 import { congelar, ContextoDeResolucao, reescolherPastas, vemDePasta } from './resolucao';
 import { textoDoConflito, textoDoProblemaDeEdicao } from './textos';
-import { Congelado, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
+import { trechoAtual } from './trechos';
+import { Congelado, EstadoDaContinuacao, GradeSalva, GravacaoModelo, ItemDia, ItemModelo } from './tipos';
 import { gradeMudou, proximaVersao } from './versao';
 
 const JA_ARMADA = 'a grade já está armada';
@@ -143,6 +145,27 @@ export class ArmadaService {
    */
   reescolher(data: string, itemId: string): Promise<GradeSalva> {
     return this.umaPorVez(data, () => this.reescolherJa(data, itemId));
+  }
+
+  /**
+   * Continua a grade armada de hoje que já terminou: acrescenta os itens e as gravações novos (`itens`, já lidos pelo
+   * `lerCorpoDeItens`) depois dos que já existem, e abre com eles um trecho novo, que vai ao ar como uma grade comum,
+   * com a Rede Minas até o primeiro item novo. Sem grade 404; as recusas de `estadoDaContinuacao` e a versão velha 409;
+   * os itens novos como em `conferirNovos` (400 e 409); arquivo que não congela ou vMix fora com live 422. Com o motor
+   * do trecho anterior ainda fechando no manual, fecha-o na hora. Se o evento não grava, 500: a continuação vale, mas
+   * um reinício antes do primeiro item novo pode voltar ao manual.
+   */
+  continuar(data: string, itens: ItemModelo[], gravacoes: GravacaoModelo[], versao: number): Promise<GradeSalva> {
+    return this.umaPorVez(data, () => this.continuarJa(data, itens, gravacoes, versao));
+  }
+
+  /**
+   * Se a grade da data pode ser continuada agora, pelas mesmas regras de `continuar` (só lê): não armada, de outra
+   * data, com o trecho atual que não terminou, ou com o motor dele ainda fechando fora do manual, o motivo da recusa (o
+   * texto do 409). Sem grade, 404.
+   */
+  async estadoDaContinuacao(data: string): Promise<EstadoDaContinuacao> {
+    return this.estadoDe(doBanco(await this.linhaDaData(data)), this.agora());
   }
 
   private async armarJa(data: string): Promise<{ grade: GradeSalva; conflitos: string[] }> {
@@ -280,6 +303,99 @@ export class ArmadaService {
   }
 
   /**
+   * Congela os itens novos (o vMix é lido só se há live) e, num bloco só, sem `await`: monta a grade com o trecho novo
+   * aberto agora, valida o trecho (400), confere de novo com o relógio de agora (o ffprobe pode ter levado segundos), e
+   * só então fecha o motor antigo, se ele ainda está no manual, e abre o trecho no runtime. Uma continuação recusada
+   * nunca fecha o motor antigo. Grava depois, condicionado à versão lida. Sem `recarregar` depois: ele leria do banco
+   * o manual e o resumo do trecho anterior (o evento `continuar` ainda não existe), e o `abrirTrecho` já pôs na memória
+   * a grade gravada, no automático e sem o resumo.
+   */
+  private async continuarJa(
+    data: string,
+    itens: ItemModelo[],
+    gravacoes: GravacaoModelo[],
+    versao: number,
+  ): Promise<GradeSalva> {
+    const atual = doBanco(await this.linhaDaData(data));
+    this.conferirContinuacao(atual, itens, gravacoes, versao, this.agora());
+    const estado = itens.some((item) => item.tipo === 'live') ? await this.lerVmix() : null;
+    const novos = await this.congelarItens(itens, (item) => congelar(item, this.contexto(estado)));
+
+    const agora = this.agora();
+    const nova: GradeSalva = {
+      ...atual,
+      itens: [...atual.itens, ...novos],
+      gravacoes: [...atual.gravacoes, ...gravacoes],
+      trechos: [...atual.trechos, { primeiroItemId: itens[0].id, abertoEm: agora }],
+    };
+    const trecho = this.gradeValida(trechoAtual(nova));
+    const { fechaOManual, inicio } = this.conferirContinuacao(atual, itens, gravacoes, versao, agora);
+    if (fechaOManual) this.playout.encerrarNoManual(data);
+    this.playout.abrirTrecho(data, trecho);
+
+    const novaVersao = proximaVersao(atual.versao, agora);
+    await this.gravarDepoisDeAplicar(data, () =>
+      this.repositorio.update(
+        { data, armada: true, atualizadoEm: versao },
+        { itens: nova.itens, gravacoes: nova.gravacoes, trechos: nova.trechos, atualizadoEm: novaVersao },
+      ),
+    );
+    // O evento é o que diz, depois de um reinício, que o trecho novo começa no automático e sem o resumo de antes
+    // (`sementesDoBanco`, pelo `id`): os avisos do trecho anterior ainda na fila de gravações entram antes dele.
+    await this.playout.esperarGravacoes();
+    const texto = `grade de ${diaMes(data)} continuada: ${quantosItens(itens.length)} a partir das ${hora(inicio)}`;
+    if (!(await this.registrar(data, agora, 'continuar', texto))) {
+      falhar(
+        500,
+        'a grade foi continuada, mas isso não foi gravado: se o serviço reiniciar antes do primeiro item novo, ela ' +
+          'pode voltar ao manual',
+      );
+    }
+    return { ...nova, versao: novaVersao };
+  }
+
+  /**
+   * As conferências da continuação em `agora`, na ordem das recusas: as da grade e do trecho (`estadoDe`, 409) e as dos
+   * itens novos (`conferirNovos`). Devolve se fecha o manual do motor antigo e o início do primeiro item novo.
+   */
+  private conferirContinuacao(
+    atual: GradeSalva,
+    itens: ItemModelo[],
+    gravacoes: GravacaoModelo[],
+    versao: number,
+    agora: Instante,
+  ): { fechaOManual: boolean; inicio: Instante } {
+    const estado = this.estadoDe(atual, agora, versao);
+    if (!estado.pode) falhar(409, estado.motivo);
+    return { fechaOManual: estado.fechaOManual, inicio: conferirNovos(atual, itens, gravacoes, estado.minimo, agora) };
+  }
+
+  /**
+   * Se a grade pode ser continuada em `agora`, na ordem das recusas: não armada; de outra data; com `versao`, outra
+   * versão; e o trecho atual (`estadoDoTrecho`).
+   */
+  private estadoDe(atual: GradeSalva, agora: Instante, versao?: number): EstadoDaContinuacao {
+    const recusa = (motivo: string): EstadoDaContinuacao => ({ pode: false, motivo });
+    if (!atual.armada) return recusa(naoArmada(atual.data));
+    if (atual.data !== dataDe(agora)) return recusa(SO_A_DE_HOJE);
+    if (versao !== undefined && versao !== atual.versao) return recusa(gradeMudou(atual.data));
+    return estadoDoTrecho(atual.data, this.trechoNoRuntime(atual), agora);
+  }
+
+  /** O trecho atual da grade armada no runtime: o fim dele com os fatos de agora, se encerrou e o motor da data. */
+  private trechoNoRuntime(atual: GradeSalva): TrechoNoRuntime {
+    const { data } = atual;
+    const grade = paraGradeDoMotor(trechoAtual(atual));
+    const { janelas } = linhaDoTempo(grade, this.playout.fatosDe(data), this.config.tempos);
+    const motor = this.playout.dataEmAndamento === data ? this.playout.runtime.motor : null;
+    return {
+      fim: Math.max(...janelas.map((janela) => janela.fim)),
+      encerrou: this.playout.encerrou(data),
+      motor: motor === null ? null : { manual: motor.manual },
+    };
+  }
+
+  /**
    * A grade cujas janelas já fecharam todas (pela linha do tempo com os fatos de agora), ou cujo trecho atual o runtime
    * já encerrou neste processo, não se edita mais (409): o item novo não iria ao ar (o runtime não volta a um trecho
    * encerrado) e, depois de um reinício, o motor nasceria no meio dela, com a contingência no ar até o item novo. Pelo
@@ -395,18 +511,20 @@ export class ArmadaService {
   }
 
   /**
-   * O evento de uma mudança que já está no banco. Se ele não grava (o disco encheu, por exemplo), a mudança vale do
-   * mesmo jeito: uma linha no log, e o pedido segue.
+   * O evento de uma mudança que já está no banco: `true` se gravou. Se ele não grava (o disco encheu, por exemplo), a
+   * mudança vale do mesmo jeito: uma linha no log, e o pedido segue (a continuação, que depende dele, responde 500).
    */
-  private async registrar(data: string, em: Instante, tipo: TipoEvento, texto: string): Promise<void> {
+  private async registrar(data: string, em: Instante, tipo: TipoEvento, texto: string): Promise<boolean> {
     try {
       await this.eventos.registrar({ data, em, tipo, texto: `${hora(em)} — ${texto}` });
+      return true;
     } catch (erro) {
       escreverNoLog(
         this.dependencias.log,
         'erro',
         `Grade de ${data}: a mudança (${tipo}) foi gravada, mas o evento dela não (${motivoDe(erro)})`,
       );
+      return false;
     }
   }
 }

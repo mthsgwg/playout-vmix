@@ -60,6 +60,14 @@ export interface Trecho {
   abertoEm: Instante;
 }
 
+/**
+ * Se a grade da data pode ser continuada agora (`ArmadaService.estadoDaContinuacao`), para a tela: o motivo da recusa,
+ * com o texto que a rota daria; ou se continuar fecha na hora o motor do trecho anterior, que terminou no manual, e o
+ * instante a partir do qual o primeiro item novo pode começar (o maior entre agora e o fim do trecho atual).
+ */
+export type EstadoDaContinuacao =
+  { pode: true; fechaOManual: boolean; minimo: Instante } | { pode: false; motivo: string };
+
 /** A grade de uma data como o serviço a guarda. Só a armada tem `congelado` nos itens. */
 export interface GradeSalva {
   data: string;
