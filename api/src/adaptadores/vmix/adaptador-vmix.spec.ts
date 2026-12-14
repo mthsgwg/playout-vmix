@@ -859,6 +859,26 @@ describe('AdaptadorVmix', () => {
       ]);
     });
 
+    it('contingência numa lista do vMix, escrita pelo nome: achada com qualquer arquivo da vez no título', async () => {
+      const lista = { ...CONTINGENCIA, type: 'VideoList', title: 'CONTINGENCIA - Vinheta 1.mp4', shortTitle: 'CONTINGENCIA' };
+      falso.inputs = [{ ...REDE_MINAS }, lista, { ...TELA }, { ...SRT }];
+      const pelaLista = new AdaptadorVmix(cliente, { ...FIXOS, contingencia: 'CONTINGENCIA' }, { log: registrador });
+      falso.ativo = 3;
+
+      await pelaLista.colocarNoAr({ tipo: 'fixo', papel: 'contingencia' }, { tipo: 'corte' }, 0);
+      expect(falso.ativo).toBe(2);
+
+      // A lista passou para o próximo arquivo: o título mudou, o nome não.
+      lista.title = 'CONTINGENCIA - Vinheta 2.mp4';
+      falso.ativo = 3;
+      falso.chamadas.length = 0;
+      await pelaLista.colocarNoAr({ tipo: 'fixo', papel: 'contingencia' }, { tipo: 'corte' }, 0);
+      expect(falso.chamadas.map((c) => [c.nome, c.params.Input])).toEqual([
+        ['Play', 'k-ct'],
+        ['Cut', 'k-ct'],
+      ]);
+    });
+
     it('srt: só a transição, pelo título ou número do input', async () => {
       await adaptador.colocarNoAr({ tipo: 'srt', input: 'srt 5000' }, { tipo: 'fade', duracaoMs: 500 }, 0);
 

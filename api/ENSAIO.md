@@ -48,7 +48,9 @@ Repita o `npm run build` toda vez que receber uma versão nova do código.
    `http://127.0.0.1:8088/api` no navegador da própria máquina; deve aparecer um texto longo (XML).
 2. Crie estes inputs no preset (os títulos são com você, mas anote os números):
    - **Rede Minas**: o input que fica no ar quando não há programa na grade.
-   - **Contingência**: um vídeo **em loop** (marque "Loop" no input), para nunca acabar.
+   - **Contingência**: um vídeo **em loop** (marque "Loop" no input), para nunca acabar, ou uma **lista** (List) de
+     vídeos, também em loop. Numa lista o vMix junta o arquivo da vez ao título (`CONTINGENCIA - Vinheta 1.mp4`): na
+     configuração escreva só o nome da lista (`CONTINGENCIA`), sem o arquivo.
    - **Tela de segurança**: uma imagem ou vídeo que entra se a Rede Minas ou a contingência falharem.
    - **A entrada** de cada live que você vai testar (um input SRT por emissor, ou a entrada da placa SDI). **Confira o
      áudio da entrada:** ele precisa estar **ligado e indo para o master** (no teste S1 o do SRT estava mutado). Com o
@@ -86,7 +88,7 @@ Copie `exemplos/playout.config.json` para uma pasta **fora do repositório** (po
 | Campo | O que é |
 | --- | --- |
 | `vmix.url` | Endereço do vMix. Padrão `http://127.0.0.1:8088`. |
-| `vmix.inputs.redeMinas` / `contingencia` / `telaSeguranca` | Os três inputs fixos. Escreva o **número** do input (o que aparece no vMix), o **título** ou a **key**. Os três são obrigatórios e precisam ser inputs diferentes. |
+| `vmix.inputs.redeMinas` / `contingencia` / `telaSeguranca` | Os três inputs fixos. Escreva o **número** do input (o que aparece no vMix), o **título** ou a **key**. Numa lista, o título é o nome dela, sem o arquivo da vez. Os três são obrigatórios e precisam ser inputs diferentes. |
 | `vmix.pastaSnapshots` | A pasta dos snapshots (item 4 acima). Sem ela, usa a pasta `snapshots` ao lado de onde o ensaio roda. |
 | `midia.ffmpeg` | O `ffmpeg`, que compara os snapshots para ver a imagem congelada na origem. Padrão `ffmpeg` (no caminho do sistema); senão, o caminho inteiro, como `"C:\\ffmpeg\\bin\\ffmpeg.exe"`. |
 | `midia.pastas` | As pastas que o **Escolher…** das telas pode navegar para escolher vídeos, como `["D:\\Programas"]` (o `npm run ensaio` não usa). Padrão: lista vazia (o caminho só se digita). |

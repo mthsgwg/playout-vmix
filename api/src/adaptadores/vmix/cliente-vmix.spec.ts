@@ -118,7 +118,8 @@ describe('ClienteVmix', () => {
 
     const estado = await cliente.estado();
 
-    expect(estado.inputs).toEqual(falso.inputs);
+    // O falso manda o shortTitle como o vMix: igual ao título, fora das listas.
+    expect(estado.inputs).toEqual(falso.inputs.map((i) => ({ ...i, shortTitle: i.title })));
     expect(estado.ativo).toBe(2);
     expect(estado.externo).toBe(true);
     expect(estado.gravando).toBe(true);

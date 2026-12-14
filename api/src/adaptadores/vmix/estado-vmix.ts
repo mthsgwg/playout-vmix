@@ -5,6 +5,12 @@ export interface InputVmix {
   key: string;
   number: number;
   title: string;
+  /**
+   * O nome do input, sem o que o vMix junta a ele no `title`: numa lista (`VideoList`) o `title` é
+   * `<nome> - <arquivo da vez>` e muda a cada arquivo, o `shortTitle` fica `<nome>`. Nos outros inputs é igual ao
+   * `title`. Ausente quando o XML não traz o atributo.
+   */
+  shortTitle?: string;
   type: string;
   state: string;
   posicaoMs: number;
@@ -57,10 +63,12 @@ function textoAtributo(no: No, nome: string): string {
 }
 
 function converterInput(no: No): InputVmix {
+  const shortTitle = no['@_shortTitle'];
   return {
     key: textoAtributo(no, 'key'),
     number: numeroDe(no['@_number']),
     title: textoAtributo(no, 'title'),
+    ...(typeof shortTitle === 'string' ? { shortTitle } : {}),
     type: textoAtributo(no, 'type'),
     state: textoAtributo(no, 'state'),
     posicaoMs: numeroDe(no['@_position']),
@@ -102,8 +110,10 @@ export function lerEstadoVmix(xml: string): EstadoVmix {
 const normalizar = (texto: string): string => texto.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
 
 /**
- * Por número, key, título exato ou título normalizado (espaços repetidos e maiúsculas ignorados), nessa
- * ordem de prioridade: o número `2` acha o input 2 mesmo que outro tenha o título "2".
+ * Por número, key, título exato, título normalizado (espaços repetidos e maiúsculas ignorados), `shortTitle` exato ou
+ * `shortTitle` normalizado, nessa ordem de prioridade: o número `2` acha o input 2 mesmo que outro tenha o título "2".
+ * O `shortTitle` acha uma lista pelo nome dela (`CONTINGENCIA`), com qualquer arquivo da vez no título
+ * (`CONTINGENCIA - Vinheta 1.mp4`).
  */
 export function acharInput(estado: EstadoVmix, ref: string): InputVmix | undefined {
   const r = ref.trim();
@@ -114,6 +124,8 @@ export function acharInput(estado: EstadoVmix, ref: string): InputVmix | undefin
     (numero === undefined ? undefined : inputs.find((i) => i.number === numero)) ??
     inputs.find((i) => i.key === r) ??
     inputs.find((i) => i.title === ref) ??
-    inputs.find((i) => normalizar(i.title) === normalizar(r))
+    inputs.find((i) => normalizar(i.title) === normalizar(r)) ??
+    inputs.find((i) => i.shortTitle === ref) ??
+    inputs.find((i) => i.shortTitle !== undefined && normalizar(i.shortTitle) === normalizar(r))
   );
 }

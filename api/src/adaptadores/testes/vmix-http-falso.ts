@@ -105,7 +105,9 @@ export class VmixHttpFalso {
     const inputs = this.inputs
       .map(
         (i) =>
+          // Como o vMix de verdade, sempre com o `shortTitle`: o nome sem o arquivo da vez (lista) ou igual ao título.
           `<input key="${escapar(i.key)}" number="${i.number}" type="${escapar(i.type)}" title="${escapar(i.title)}" ` +
+          `shortTitle="${escapar(i.shortTitle ?? i.title)}" ` +
           `state="${escapar(i.state)}" position="${i.posicaoMs}" duration="${i.duracaoMs}" ` +
           `meterF1="${i.meterF1}" meterF2="${i.meterF2}">${escapar(i.title)}</input>`,
       )

@@ -64,6 +64,15 @@ describe('conferirInputsFixos', () => {
     ]);
   });
 
+  it('contingência numa lista do vMix: achada pelo nome, com o arquivo da vez no título', () => {
+    const lista = { ...input(2, 'K2', 'CONTINGENCIA - Vinheta 1.mp4'), type: 'VideoList', shortTitle: 'CONTINGENCIA' };
+    const vmix = estado(input(1, 'K1', 'Rede Minas'), lista, input(3, 'K3', 'Tela'));
+
+    const achado = conferirInputsFixos(vmix, { redeMinas: '1', contingencia: 'CONTINGENCIA', telaSeguranca: 'Tela' });
+
+    expect(achado).toEqual({ keys: { redeMinas: 'K1', contingencia: 'K2', telaSeguranca: 'K3' }, problemas: [] });
+  });
+
   it('o repetido só é conferido quando todos os papéis foram achados', () => {
     const achado = conferirInputsFixos(VMIX, { redeMinas: '1', contingencia: '1', telaSeguranca: '9' });
 

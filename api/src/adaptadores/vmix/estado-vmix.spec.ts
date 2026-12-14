@@ -29,6 +29,7 @@ describe('lerEstadoVmix', () => {
       key: KEY_SRT,
       number: 19,
       title: 'SRT  5000',
+      shortTitle: 'SRT  5000',
       type: 'SRT',
       state: 'Running',
       posicaoMs: 0,
@@ -49,6 +50,25 @@ describe('lerEstadoVmix', () => {
       meterF1: 0.2511,
       meterF2: 0.2403,
     });
+  });
+
+  it('lista (VideoList): o título traz o arquivo da vez e o shortTitle só o nome do input', () => {
+    const xml = xmlComInputs(
+      '<inputs><input key="k-lista" number="5" type="VideoList" title="CONTINGENCIA - Vinheta 1.mp4" ' +
+        'shortTitle="CONTINGENCIA" state="Paused">CONTINGENCIA - Vinheta 1.mp4</input></inputs>',
+    );
+
+    expect(lerEstadoVmix(xml).inputs[0]).toMatchObject({
+      type: 'VideoList',
+      title: 'CONTINGENCIA - Vinheta 1.mp4',
+      shortTitle: 'CONTINGENCIA',
+    });
+  });
+
+  it('sem o atributo shortTitle: shortTitle fica ausente', () => {
+    const xml = xmlComInputs('<inputs><input key="k" number="1" type="Video" title="Vídeo">Vídeo</input></inputs>');
+
+    expect(lerEstadoVmix(xml).inputs[0].shortTitle).toBeUndefined();
   });
 
   it('imagem sem medidores: meterF1 e meterF2 ausentes viram 0', () => {
@@ -153,5 +173,37 @@ describe('acharInput', () => {
     };
 
     expect(acharInput(ambiguo, '2')?.key).toBe('kb');
+  });
+
+  describe('lista: o título muda com o arquivo da vez, o shortTitle não', () => {
+    const comLista: EstadoVmix = {
+      ...estado,
+      inputs: [
+        ...estado.inputs,
+        {
+          ...estado.inputs[0],
+          key: 'k-lista',
+          number: 5,
+          type: 'VideoList',
+          title: 'CONTINGENCIA - Vinheta 1.mp4',
+          shortTitle: 'CONTINGENCIA',
+        },
+      ],
+    };
+
+    it('acha a lista pelo nome dela, exato ou normalizado', () => {
+      expect(acharInput(comLista, 'CONTINGENCIA')?.key).toBe('k-lista');
+      expect(acharInput(comLista, 'contingencia')?.key).toBe('k-lista');
+      expect(acharInput(comLista, '  Contingencia ')?.key).toBe('k-lista');
+    });
+
+    it('o título vale antes do shortTitle de outro input', () => {
+      const ambiguo: EstadoVmix = {
+        ...comLista,
+        inputs: [...comLista.inputs, { ...estado.inputs[0], key: 'k-titulo', number: 6, title: 'contingencia' }],
+      };
+
+      expect(acharInput(ambiguo, 'CONTINGENCIA')?.key).toBe('k-titulo');
+    });
   });
 });
