@@ -731,6 +731,74 @@ describe('Runtime — o vídeo da contingência', () => {
     });
   });
 
+  describe('a posição parada com a lista tocando (state="Running")', () => {
+    /** A lista no programa, tocando, com a posição parada em `posicaoMs` de um vídeo de `duracaoMs`: o fim anda com o relógio. */
+    const parada =
+      (posicaoMs: number, duracaoMs: number) =>
+      (_estado: EstadoVmix, lido: Instante): LeituraDoVideo => ({
+        tipo: 'video',
+        inicio: lido - posicaoMs,
+        fim: lido - posicaoMs + duracaoMs,
+      });
+
+    it('vira sem leitura (posição parada): uma linha no log, nenhum fato depois dela, e a volta quando ela anda', async () => {
+      const { runtime, leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+      await ciclo(h('09:50'));
+      const de = h('10:30:20');
+      leitor.videoDaContingencia = parada(10_000, 30_000);
+      for (let t = de; t < de + 60_000; t += 250) await ler(t);
+
+      expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('posição parada')]);
+      // A conta precisa de 4 s de leituras: só os fatos de antes dela; depois, o fim que anda com o relógio não vira fato.
+      const antes = runtime.motor!.fatos();
+      expect(antes.length).toBeGreaterThan(0);
+      expect(antes.every((f) => f.em <= de + 4_000)).toBe(true);
+
+      // Volta a andar (do mesmo ponto): a leitura volta, e o fato também.
+      const volta = de + 60_000;
+      const video: LeituraDoVideo = { tipo: 'video', inicio: volta - 10_000, fim: volta + 20_000 };
+      leitor.videoDaContingencia = () => video;
+      for (let t = volta; t < volta + 10_000; t += 250) await ler(t);
+
+      expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('posição parada'), VOLTOU]);
+      expect(runtime.motor!.fatos().at(-1)).toMatchObject({ inicio: video.inicio, fim: video.fim });
+    });
+
+    it.each<[string, LeituraDoVideo]>([
+      ['sai do programa', { tipo: 'foraDoPrograma' }],
+      ['para (Paused)', { tipo: 'semLeitura', motivo: 'parada (Paused)' }],
+    ])('a lista que %s recomeça a conta', async (_nome, fora) => {
+      const { leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+      await ciclo(h('09:50'));
+      const de = h('10:30:20');
+      leitor.videoDaContingencia = parada(10_000, 30_000);
+      for (let t = de; t < de + 3_000; t += 250) await ler(t);
+      leitor.videoDaContingencia = () => fora;
+      await ler(de + 3_000);
+      leitor.videoDaContingencia = parada(10_000, 30_000);
+      for (let t = de + 3_250; t < de + 7_000; t += 250) await ler(t);
+
+      expect(daContingencia(linhas).filter((l) => l.includes('posição parada'))).toEqual([]);
+    });
+
+    it('a grade que encerra recomeça a conta', async () => {
+      const { runtime, fonte, leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+      await ciclo(h('09:50'));
+      await ciclo(h('10:00'));
+      leitor.videoDaContingencia = parada(10_000, 30_000);
+      for (let t = h('10:29:50'); t < h('10:30'); t += 250) await ler(t);
+      await ciclo(h('10:30'));
+      expect(runtime.motor).toBeNull();
+
+      fonte.grade = grade([gravado('B', 30, '11:00')]);
+      await ciclo(h('10:50'));
+      for (let t = h('10:50:01'); t < h('10:50:04'); t += 250) await ler(t);
+
+      // A da grade que encerrou, e nenhuma da seguinte (que ainda não tem 4 s de leituras).
+      expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('posição parada')]);
+    });
+  });
+
   it('o mesmo vídeo lido de novo (o fim oscila pouco): um fato só, pela regra do motor', async () => {
     const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), {
       relogio: () => h('10:30:20') + 300,

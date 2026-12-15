@@ -14,6 +14,7 @@ import {
   TEMPOS_PADRAO,
   Tempos,
 } from '../motor';
+import { PosicaoParada } from './posicao-parada';
 import { ContextoDoVigia, EstadoDoVigia, OLHAR_APOS_MS, VigiaDoVmix } from './vigia-do-vmix';
 
 /** Ciclo do relógio e leitura do estado do vMix: cada um a cada 250 ms, sem se sobrepor a si mesmo. */
@@ -153,6 +154,8 @@ interface Corrente {
   respondeuAte: Instante | null;
   /** A primeira tentativa de `vmix.estado()` deste motor terminou (deu certo ou não): só então o vigia o vigia (R7). */
   primeiraLeituraConcluida: boolean;
+  /** A posição do vídeo da vez da lista da contingência no programa: parada com a lista tocando é sem leitura. */
+  posicaoDaContingencia: PosicaoParada;
 }
 
 /** Início do primeiro item; sem um fixo no começo a grade é inválida e o motor, ao nascer, diz por quê. */
@@ -434,8 +437,10 @@ export class Runtime {
    * bastante para virar fato e se um vídeo longo demais vale. O `lido` é o meio entre o começo do pedido (`agora`) e a
    * chegada da resposta (`chegada`): o vMix mediu a posição em algum ponto dessa janela, e é dele que saem o começo e o
    * fim do vídeo. O fato é anotado com a `chegada`, quando ele passa a ser sabido: um fato anotado com um instante do
-   * passado poderia mudar uma saída que já foi ao ar. Uma leitura de mais de `LEITURA_DO_VIDEO_LENTA_MS` é ignorada.
-   * Nunca lança: uma leitura que não sai conta como sem leitura, e o detector de sinal segue.
+   * passado poderia mudar uma saída que já foi ao ar. Uma leitura de mais de `LEITURA_DO_VIDEO_LENTA_MS` é ignorada. A
+   * lista tocando com a posição parada (`PosicaoParada`) conta como sem leitura, motivo `posição parada`: nenhum fato até
+   * ela andar de novo, e a saída fica no fim que as últimas leituras boas deram. Nunca lança: uma leitura que não sai
+   * conta como sem leitura, e o detector de sinal segue.
    */
   private anotarVideoDaContingencia(corrente: Corrente, estado: EstadoVmix, agora: Instante, chegada: Instante): void {
     // Lenta demais: não conta (nem fato, nem a sequência de falhas, nem log); a próxima leitura sai em 250 ms.
@@ -443,12 +448,18 @@ export class Runtime {
     try {
       const lido = Math.round((agora + chegada) / 2);
       const leitura = this.vmix.videoDaContingencia(estado, lido);
+      if (leitura.tipo !== 'video') corrente.posicaoDaContingencia.esquecer();
       if (leitura.tipo === 'foraDoPrograma') {
         this.falhaVideoDaContingencia.esquecer();
         return;
       }
       if (leitura.tipo === 'semLeitura') {
         this.falhaVideoDaContingencia.falhou(leitura.motivo);
+        return;
+      }
+      // A lista diz que toca, mas a posição não anda: o fim andaria com o relógio, e cada leitura viraria um fato novo.
+      if (corrente.posicaoDaContingencia.parada(leitura.inicio, leitura.fim, lido)) {
+        this.falhaVideoDaContingencia.falhou('posição parada');
         return;
       }
       const maximoMs = this._tempos.videoMaximoContingenciaMs;
@@ -606,6 +617,7 @@ export class Runtime {
       detectandoDesde: null,
       respondeuAte: null,
       primeiraLeituraConcluida: false,
+      posicaoDaContingencia: new PosicaoParada(),
     };
   }
 
