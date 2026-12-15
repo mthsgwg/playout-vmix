@@ -54,7 +54,8 @@ seguintes andam junto, e a tela, os avisos e o registro mostram os horários já
 
 - Um corte que já foi ao ar **nunca** é desfeito por uma leitura da lista que chega depois (seria voltar à contingência
   no meio do programa seguinte).
-- A contingência **nunca** fica presa no ar: sem leitura da lista, ou com uma leitura suspeita, ela sai na hora de hoje.
+- A contingência **nunca** fica presa no ar: sem leitura da lista, ou com uma leitura suspeita, ela sai na hora de hoje;
+  e, com qualquer leitura, nunca mais que 10 min + 2 s depois dela (o limite absoluto, §2).
 
 ## Restrições
 
@@ -86,12 +87,20 @@ seguintes andam junto, e a tela, os avisos e o registro mostram os horários já
 - A cada leitura do estado do vMix em `lerSinais`, logo depois do `estado()` e antes do detector: se o input da
   contingência (achado como hoje, `acharInput` com a referência da configuração) está **no programa**
   (`estado.ativo === input.number`), com `state` `Running` e `duracaoMs > 0`, o vídeo da vez é
-  `inicio = lido − posicaoMs` e `fim = inicio + duracaoMs`, com `lido` = o instante em que a resposta chegou (não o da
-  partida do pedido). O vMix mediu a posição um pouco antes disso, então o `fim` sai atrasado pelo tempo da resposta; a
-  antecipação da saída (§2) cobre isso.
-- O motor anota um fato novo `{ tipo: 'videoDaContingencia', inicio, fim, em: lido }` só quando `fim` difere do último
+  `inicio = lido − posicaoMs` e `fim = inicio + duracaoMs`, com `lido` = o meio entre a partida do pedido e a chegada da
+  resposta (o vMix mediu a posição em algum ponto dessa janela).
+- **Leitura lenta:** uma leitura de mais de **400 ms** (da partida à chegada) não conta: nenhum fato, nada no log. O
+  `lido` erra até metade do tempo da leitura; com até 200 ms, o fim do mesmo vídeo não muda mais que os 500 ms abaixo, e
+  um fato novo dele seria, para a conferência (§2), um salto.
+- **Posição parada:** com `state` `Running` e a `position` parada (disco ou decoder travado), o fim anda com o relógio e
+  cada leitura daria um fato novo. A cada 4 s ou mais de leituras, a posição que andou menos que metade do tempo está
+  parada, e a leitura conta como sem leitura (motivo `posição parada`) até ela andar de novo. A conta recomeça com outro
+  vídeo (a duração muda ou a posição volta), com a lista fora do programa ou sem leitura, e a cada grade. Com um vídeo
+  parado, a contingência fica no máximo até o fim que as últimas leituras boas deram: o resto daquele vídeo (≤ 10 min).
+- O motor anota um fato novo `{ tipo: 'videoDaContingencia', inicio, fim, em }` só quando `fim` difere do último
   anotado em mais de **500 ms**: vídeo novo, o mesmo vídeo de novo (lista de um arquivo só), pausa e volta, ou um salto
-  feito pelo operador. Fora do programa, nada é anotado.
+  feito pelo operador. O `em` é a chegada da resposta, quando o fato passa a ser sabido (não o `lido`): um fato anotado
+  com um instante do passado poderia mudar uma saída que já foi ao ar. Fora do programa, nada é anotado.
 - O fato é guardado como os outros (tabela `fatos`, JSON): vale para o motor que nasce depois de um reinício e para o
   registro.
 
@@ -128,7 +137,10 @@ a transição da saída é um fade, menos também a duração dele, para o fade 
 de uma leitura errada (por exemplo, a duração da lista inteira no lugar da do vídeo da vez) que prenderia a contingência
 no ar.
 
-Sempre: nunca depois do próximo horário FIXO (`min(saída, próximo fixo)`).
+Sempre: nunca depois do próximo horário FIXO (`min(saída, próximo fixo)`), e nunca depois de **`t` + 10 min + 2 s** (o
+vídeo mais longo que a guarda aceita, mais a leitura do seguinte), o limite absoluto. Uma saída normal acaba antes dele
+(a regra 1 no fim de um vídeo que já rodava em `t`; a regra 2 no fim do seguinte, lido até 2 s depois); ele vale quando
+os fatos não param de empurrar a saída, como uma posição parada que o runtime ainda não viu (§1).
 
 Para o futuro, a função vale como está: o motor só sabe o vídeo que roda agora, então projeta a saída no fim dele, se
 ele passa de `t`, e em `t` se não passa. A cada vídeo novo a projeção se acerta (como já acontece com o sinal: o futuro
