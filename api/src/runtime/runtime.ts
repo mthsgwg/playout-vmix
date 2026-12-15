@@ -83,7 +83,7 @@ export interface DependenciasRuntime {
   aoAcrescentarFatos?(data: string, fatos: readonly Fato[]): void;
   /** Cada aviso do motor, antes de ir para a porta de avisos. */
   aoAvisar?(data: string, aviso: Aviso): void;
-  /** O relógio do sistema, para o instante no meio de uma leitura do vMix. Padrão: `Date.now`. */
+  /** O relógio do sistema, para a chegada de uma leitura do vMix (e o meio dela). Padrão: `Date.now`. */
   relogio?: () => Instante;
 }
 
@@ -394,8 +394,10 @@ export class Runtime {
     this.lendo = true;
     try {
       let estado: EstadoVmix;
+      let chegada: Instante;
       try {
         estado = await this.vmix.estado();
+        chegada = this.relogio();
       } catch (erro) {
         this.falhaLeitura.falhou(erro);
         return;
@@ -409,7 +411,7 @@ export class Runtime {
       corrente.externo = estado.externo;
       // A grade encerrou durante a leitura: nenhum snapshot fora dela.
       if (this.corrente !== corrente) return;
-      this.anotarVideoDaContingencia(corrente, estado, agora);
+      this.anotarVideoDaContingencia(corrente, estado, agora, chegada);
       corrente.detectandoDesde = agora;
       await corrente.detector.observar(estado, agora);
       this.falhaDetector.passou();
@@ -423,13 +425,15 @@ export class Runtime {
 
   /**
    * O vídeo da vez da lista da contingência, se ela está no programa: vai para o motor, que decide se o fim mudou o
-   * bastante para virar fato e se um vídeo longo demais vale. O `lido` é o meio entre o começo do pedido (`agora`) e o
-   * fim da resposta (`relogio()`): o vMix mediu a posição em algum ponto dessa janela. Nunca lança: uma leitura que não
-   * sai conta como sem leitura, e o detector de sinal segue.
+   * bastante para virar fato e se um vídeo longo demais vale. O `lido` é o meio entre o começo do pedido (`agora`) e a
+   * chegada da resposta (`chegada`): o vMix mediu a posição em algum ponto dessa janela, e é dele que saem o começo e o
+   * fim do vídeo. O fato é anotado com a `chegada`, quando ele passa a ser sabido: um fato anotado com um instante do
+   * passado poderia mudar uma saída que já foi ao ar. Nunca lança: uma leitura que não sai conta como sem leitura, e o
+   * detector de sinal segue.
    */
-  private anotarVideoDaContingencia(corrente: Corrente, estado: EstadoVmix, agora: Instante): void {
+  private anotarVideoDaContingencia(corrente: Corrente, estado: EstadoVmix, agora: Instante, chegada: Instante): void {
     try {
-      const lido = Math.round((agora + this.relogio()) / 2);
+      const lido = Math.round((agora + chegada) / 2);
       const leitura = this.vmix.videoDaContingencia(estado, lido);
       if (leitura.tipo === 'foraDoPrograma') {
         this.falhaVideoDaContingencia.esquecer();
@@ -446,7 +450,7 @@ export class Runtime {
       } else {
         this.falhaVideoDaContingencia.passou();
       }
-      corrente.motor.observarVideoDaContingencia(leitura.inicio, leitura.fim, lido);
+      corrente.motor.observarVideoDaContingencia(leitura.inicio, leitura.fim, chegada);
     } catch (erro) {
       this.falhaVideoDaContingencia.falhou(erro);
     }

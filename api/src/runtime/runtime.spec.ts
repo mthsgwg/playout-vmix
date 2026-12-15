@@ -651,8 +651,9 @@ describe('Runtime — o vídeo da contingência', () => {
   const VOLTOU = 'info: Contingência: a leitura do vídeo da vez voltou';
   const daContingencia = (linhas: string[]) => linhas.filter((l) => l.includes('Contingência'));
 
-  it('a contingência no programa vira fato, com o instante no meio da leitura', async () => {
-    const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), { relogio: () => h('10:30:21') });
+  it('a contingência no programa vira fato: o vídeo lido no meio da leitura, o fato anotado na chegada dela', async () => {
+    const chegada = h('10:30:20') + 300;
+    const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), { relogio: () => chegada });
     await ciclo(h('09:50'));
     const inicio = h('10:30:08');
     const fim = h('10:30:38');
@@ -660,9 +661,10 @@ describe('Runtime — o vídeo da contingência', () => {
 
     await ler(h('10:30:20'));
 
-    const lido = h('10:30:20') + 500;
+    // O vMix mediu a posição em algum ponto do pedido (o meio, `lido`); o fato só se sabe quando a resposta chega.
+    const lido = h('10:30:20') + 150;
     expect(leitor.lidosDoVideo).toEqual([lido]);
-    expect(runtime.motor!.fatos()).toEqual([{ tipo: 'videoDaContingencia', inicio, fim, em: lido }]);
+    expect(runtime.motor!.fatos()).toEqual([{ tipo: 'videoDaContingencia', inicio, fim, em: chegada }]);
   });
 
   it('o mesmo vídeo lido de novo (o fim oscila pouco): um fato só, pela regra do motor', async () => {
