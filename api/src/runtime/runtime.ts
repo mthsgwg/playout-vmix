@@ -1,6 +1,6 @@
 import { escreverNoLog, Registrador } from '../adaptadores/registrador';
 import { AoMudarSinal } from '../adaptadores/vmix/detector-de-sinal';
-import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
+import { EstadoVmix, LeituraDoVideo } from '../adaptadores/vmix/estado-vmix';
 import {
   Aviso,
   descreverNoAr,
@@ -59,7 +59,13 @@ export interface DetectorDoRuntime {
 export interface DependenciasRuntime {
   fonte: FonteDeGrades;
   portas: PortasMotor;
-  vmix: { estado(): Promise<EstadoVmix>; removerOrfaos(): Promise<string[]>; esquecerInputs(): Promise<void> };
+  vmix: {
+    estado(): Promise<EstadoVmix>;
+    removerOrfaos(): Promise<string[]>;
+    esquecerInputs(): Promise<void>;
+    /** O vídeo da vez da lista da contingência no estado lido em `lido`; só lê o estado, não fala com o vMix. */
+    videoDaContingencia(estado: EstadoVmix, lido: Instante): LeituraDoVideo;
+  };
   /** O vigia que reabre o vMix; `null` ou ausente: ninguém vigia. */
   vigia?: Pick<VigiaDoVmix, 'passo' | 'estado' | 'fimDaGrade'> | null;
   criarDetector(inputs: readonly string[], aoMudar: AoMudarSinal): DetectorDoRuntime;
@@ -77,6 +83,8 @@ export interface DependenciasRuntime {
   aoAcrescentarFatos?(data: string, fatos: readonly Fato[]): void;
   /** Cada aviso do motor, antes de ir para a porta de avisos. */
   aoAvisar?(data: string, aviso: Aviso): void;
+  /** O relógio do sistema, para o instante no meio de uma leitura do vMix. Padrão: `Date.now`. */
+  relogio?: () => Instante;
 }
 
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
@@ -189,6 +197,7 @@ export class Runtime {
   private readonly sementes: DependenciasRuntime['sementes'];
   private readonly aoAcrescentarFatos: DependenciasRuntime['aoAcrescentarFatos'];
   private readonly aoAvisar: DependenciasRuntime['aoAvisar'];
+  private readonly relogio: () => Instante;
 
   private corrente: Corrente | null = null;
   /**
@@ -217,6 +226,7 @@ export class Runtime {
   private readonly falhaGanchoDeFatos: SequenciaDeFalhas;
   private readonly falhaGanchoDeAvisos: SequenciaDeFalhas;
   private readonly falhaVigia: SequenciaDeFalhas;
+  private readonly falhaVideoDaContingencia: SequenciaDeFalhas;
 
   constructor(deps: DependenciasRuntime) {
     this.fonte = deps.fonte;
@@ -233,6 +243,7 @@ export class Runtime {
     this.sementes = deps.sementes?.bind(deps);
     this.aoAcrescentarFatos = deps.aoAcrescentarFatos?.bind(deps);
     this.aoAvisar = deps.aoAvisar?.bind(deps);
+    this.relogio = deps.relogio ?? Date.now;
     this.falhaCiclo = new SequenciaDeFalhas(
       this.log,
       (motivo) => `Ciclo do relógio falhou: ${motivo}`,
@@ -272,6 +283,12 @@ export class Runtime {
       this.log,
       (motivo) => `Vigia do vMix falhou: ${motivo}`,
       'Vigia do vMix voltou a funcionar',
+    );
+    this.falhaVideoDaContingencia = new SequenciaDeFalhas(
+      this.log,
+      (motivo) =>
+        `Contingência no ar sem leitura do vídeo da vez (${motivo}): ela sai na hora da grade, mesmo no meio de um vídeo`,
+      'Contingência: a leitura do vídeo da vez voltou',
     );
   }
 
@@ -367,8 +384,8 @@ export class Runtime {
   }
 
   /**
-   * Lê o estado do vMix, guarda o `gravando` dele (`gravandoEm`) e o entrega ao detector, que informa o motor dos sinais
-   * das lives. Sem motor não lê nada.
+   * Lê o estado do vMix, guarda o `gravando` dele (`gravandoEm`), anota para o motor o vídeo da vez da contingência (se
+   * ela está no programa) e entrega o estado ao detector, que informa o motor dos sinais das lives. Sem motor não lê nada.
    * Se a leitura anterior ainda está rodando (o detector espera os snapshots), retorna sem fazer nada.
    */
   async lerSinais(agora: Instante): Promise<void> {
@@ -392,6 +409,7 @@ export class Runtime {
       corrente.externo = estado.externo;
       // A grade encerrou durante a leitura: nenhum snapshot fora dela.
       if (this.corrente !== corrente) return;
+      this.anotarVideoDaContingencia(corrente, estado, agora);
       corrente.detectandoDesde = agora;
       await corrente.detector.observar(estado, agora);
       this.falhaDetector.passou();
@@ -400,6 +418,37 @@ export class Runtime {
     } finally {
       corrente.detectandoDesde = null;
       this.lendo = false;
+    }
+  }
+
+  /**
+   * O vídeo da vez da lista da contingência, se ela está no programa: vai para o motor, que decide se o fim mudou o
+   * bastante para virar fato e se um vídeo longo demais vale. O `lido` é o meio entre o começo do pedido (`agora`) e o
+   * fim da resposta (`relogio()`): o vMix mediu a posição em algum ponto dessa janela. Nunca lança: uma leitura que não
+   * sai conta como sem leitura, e o detector de sinal segue.
+   */
+  private anotarVideoDaContingencia(corrente: Corrente, estado: EstadoVmix, agora: Instante): void {
+    try {
+      const lido = Math.round((agora + this.relogio()) / 2);
+      const leitura = this.vmix.videoDaContingencia(estado, lido);
+      if (leitura.tipo === 'foraDoPrograma') {
+        this.falhaVideoDaContingencia.esquecer();
+        return;
+      }
+      if (leitura.tipo === 'semLeitura') {
+        this.falhaVideoDaContingencia.falhou(leitura.motivo);
+        return;
+      }
+      const maximoMs = this._tempos.videoMaximoContingenciaMs;
+      if (leitura.fim - leitura.inicio > maximoMs) {
+        const minutos = Math.ceil((leitura.fim - leitura.inicio) / 60_000);
+        this.falhaVideoDaContingencia.falhou(`vídeo de ${minutos} min, mais que ${Math.floor(maximoMs / 60_000)} min`);
+      } else {
+        this.falhaVideoDaContingencia.passou();
+      }
+      corrente.motor.observarVideoDaContingencia(leitura.inicio, leitura.fim, lido);
+    } catch (erro) {
+      this.falhaVideoDaContingencia.falhou(erro);
     }
   }
 
@@ -745,6 +794,7 @@ export class Runtime {
     this.falhaGanchoDeFatos.esquecer();
     this.falhaGanchoDeAvisos.esquecer();
     this.falhaVigia.esquecer();
+    this.falhaVideoDaContingencia.esquecer();
     // Entre grades ninguém vigia: o vigia esquece a falta em andamento (e o PID do vMix).
     this.vigia?.fimDaGrade();
   }

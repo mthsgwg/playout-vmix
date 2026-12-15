@@ -1061,6 +1061,47 @@ describe('AdaptadorVmix', () => {
     });
   });
 
+  describe('videoDaContingencia', () => {
+    const lista = {
+      ...CONTINGENCIA,
+      type: 'VideoList',
+      title: 'CONTINGENCIA - Vinheta 1.mp4',
+      shortTitle: 'CONTINGENCIA',
+      state: 'Running',
+      posicaoMs: 12_000,
+      duracaoMs: 30_000,
+    };
+
+    it('usa a referência `contingencia` da configuração: a lista achada pelo nome, com o arquivo da vez no título', async () => {
+      falso.inputs = [{ ...REDE_MINAS }, { ...lista }, { ...TELA }, { ...SRT }];
+      falso.ativo = 2;
+      const pelaLista = new AdaptadorVmix(cliente, { ...FIXOS, contingencia: 'CONTINGENCIA' }, { log: registrador });
+
+      const leitura = pelaLista.videoDaContingencia(await cliente.estado(), 100_000);
+
+      expect(leitura).toEqual({ tipo: 'video', inicio: 88_000, fim: 118_000 });
+    });
+
+    it('lista fora do programa: fora do programa', async () => {
+      falso.inputs = [{ ...REDE_MINAS }, { ...lista }, { ...TELA }, { ...SRT }];
+      falso.ativo = 1;
+      const pelaLista = new AdaptadorVmix(cliente, { ...FIXOS, contingencia: 'CONTINGENCIA' }, { log: registrador });
+
+      expect(pelaLista.videoDaContingencia(await cliente.estado(), 100_000)).toEqual({ tipo: 'foraDoPrograma' });
+    });
+
+    it('é a referência da configuração que decide: com a lista no programa, a key de outro input dá fora do programa', async () => {
+      falso.inputs = [{ ...REDE_MINAS }, { ...lista }, { ...TELA }, { ...SRT }];
+      falso.ativo = 2;
+      const pelaKey = new AdaptadorVmix(cliente, { ...FIXOS, contingencia: 'k-ct' }, { log: registrador });
+      const daTela = new AdaptadorVmix(cliente, { ...FIXOS, contingencia: 'k-ts' }, { log: registrador });
+      const estado = await cliente.estado();
+
+      expect(pelaKey.videoDaContingencia(estado, 100_000)).toMatchObject({ tipo: 'video' });
+      expect(daTela.videoDaContingencia(estado, 100_000)).toEqual({ tipo: 'foraDoPrograma' });
+    });
+  });
+
   describe('gravação', () => {
     it('gravação idempotente', async () => {
       falso.gravando = true;

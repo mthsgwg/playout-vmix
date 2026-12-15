@@ -103,6 +103,7 @@ export function montarRuntime(
       estado: () => a.cliente.estado(),
       removerOrfaos: () => a.vmix.removerOrfaos(),
       esquecerInputs: () => a.vmix.esquecerInputs(),
+      videoDaContingencia: (estado, lido) => a.vmix.videoDaContingencia(estado, lido),
     },
     vigia: montarVigia(config, a, log),
     criarDetector: (inputs, aoMudar) => new DetectorDeSinal(inputs, a.snapshots, aoMudar, { log }),

@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { acharInput, EstadoVmix, lerEstadoVmix } from './estado-vmix';
+import { acharInput, EstadoVmix, lerEstadoVmix, videoDaVez } from './estado-vmix';
 
 const XML_EXEMPLO = readFileSync(join(__dirname, 'testes', 'estado-exemplo.xml'), 'utf8');
 
@@ -205,5 +205,75 @@ describe('acharInput', () => {
 
       expect(acharInput(ambiguo, 'CONTINGENCIA')?.key).toBe('k-titulo');
     });
+  });
+});
+
+describe('videoDaVez', () => {
+  const base = lerEstadoVmix(XML_EXEMPLO);
+  const lista = {
+    ...base.inputs[0],
+    key: 'k-lista',
+    number: 3,
+    type: 'VideoList',
+    title: 'CONTINGENCIA - Vinheta 1.mp4',
+    shortTitle: 'CONTINGENCIA',
+    state: 'Running',
+    posicaoMs: 12_000,
+    duracaoMs: 30_000,
+  };
+  const comLista = (parcial: Partial<typeof lista> = {}, ativo: number | null = 3): EstadoVmix => ({
+    ...base,
+    inputs: [...base.inputs, { ...lista, ...parcial }],
+    ativo,
+  });
+
+  it('no programa e tocando: começou há `posicaoMs` do instante lido e dura `duracaoMs`', () => {
+    expect(videoDaVez(comLista(), 'CONTINGENCIA', 100_000)).toEqual({ tipo: 'video', inicio: 88_000, fim: 118_000 });
+  });
+
+  it('outro input no programa, ou referência que não existe: fora do programa', () => {
+    expect(videoDaVez(comLista({}, 2), 'CONTINGENCIA', 100_000)).toEqual({ tipo: 'foraDoPrograma' });
+    expect(videoDaVez(comLista({}, null), 'CONTINGENCIA', 100_000)).toEqual({ tipo: 'foraDoPrograma' });
+    expect(videoDaVez(comLista(), 'NAO-EXISTE', 100_000)).toEqual({ tipo: 'foraDoPrograma' });
+  });
+
+  it('no programa mas parada: sem leitura, com o estado no motivo', () => {
+    expect(videoDaVez(comLista({ state: 'Paused' }), 'CONTINGENCIA', 100_000)).toEqual({
+      tipo: 'semLeitura',
+      motivo: 'parada (Paused)',
+    });
+  });
+
+  it('no programa mas sem duração: sem leitura', () => {
+    expect(videoDaVez(comLista({ duracaoMs: 0 }), 'CONTINGENCIA', 100_000)).toEqual({
+      tipo: 'semLeitura',
+      motivo: 'sem duração',
+    });
+  });
+
+  it('a linha de teste que o usuário mandou (lista parada, com <list> aninhada e # nos caminhos) é lida e dá sem leitura', () => {
+    const xml = xmlComInputs(
+      String.raw`<inputs><input key="3ea39adf-8dc3-4040-bbf2-29f564b353b6" number="56" type="VideoList" title="CONTINGENCIA - UNICEF_-_Salao_20260601.mp4" shortTitle="CONTINGENCIA" state="Paused" position="0" duration="30101" loop="False" muted="True" volume="100" balance="0" solo="False" soloPFL="False" audiobusses="M" meterF1="0" meterF2="0" gainDb="0" selectedIndex="1">
+CONTINGENCIA - UNICEF_-_Salao_20260601.mp4
+<list>
+<item selected="true">D:\#CALHAU\UNICEF\UNICEF_-_Salao_20260601.mp4</item>
+<item>D:\#CALHAU\UNICEF\UNICEF_-_Supermercado_20260602.mp4</item>
+<item>D:\#CALHAU\UNICEF\UNICEF_-_Wash_2023.mp4</item>
+</list>
+</input></inputs>`,
+      '<active>56</active>',
+    );
+    const estado = lerEstadoVmix(xml);
+
+    expect(estado.ativo).toBe(56);
+    expect(acharInput(estado, 'CONTINGENCIA')).toMatchObject({
+      number: 56,
+      type: 'VideoList',
+      shortTitle: 'CONTINGENCIA',
+      state: 'Paused',
+      posicaoMs: 0,
+      duracaoMs: 30101,
+    });
+    expect(videoDaVez(estado, 'CONTINGENCIA', 100_000)).toEqual({ tipo: 'semLeitura', motivo: 'parada (Paused)' });
   });
 });

@@ -1,6 +1,6 @@
 import { registradorMudo } from '../adaptadores/registrador';
 import { AoMudarSinal } from '../adaptadores/vmix/detector-de-sinal';
-import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
+import { EstadoVmix, LeituraDoVideo } from '../adaptadores/vmix/estado-vmix';
 import { OlharDoWindows } from '../adaptadores/windows/windows-do-vmix';
 import { Aviso, EdicaoRecusada, Fato, GradeDoDia, Instante } from '../motor';
 import { grade, gravado, live, programaG, reserva, sinal } from '../motor/testes/fabricas';
@@ -44,6 +44,9 @@ class LeitorVmixFalso {
   falhaLeitura: Error | null = null;
   falhaVarredura: Error | null = null;
   esquecimentos = 0;
+  /** O que `videoDaContingencia` devolve, e os `lido` com que foi chamado. */
+  leituraDoVideo: LeituraDoVideo = { tipo: 'foraDoPrograma' };
+  readonly lidosDoVideo: Instante[] = [];
   segurarLeituras = false;
   segurarVarreduras = false;
   segurarEsquecimentos = false;
@@ -71,6 +74,11 @@ class LeitorVmixFalso {
     }
     if (this.falhaLeitura) throw this.falhaLeitura;
     return this.estadoAtual;
+  }
+
+  videoDaContingencia(_estado: EstadoVmix, lido: Instante): LeituraDoVideo {
+    this.lidosDoVideo.push(lido);
+    return this.leituraDoVideo;
   }
 
   async removerOrfaos(): Promise<string[]> {
@@ -634,6 +642,134 @@ describe('Runtime — leitura de sinais', () => {
     leitor.leiturasRetidas[0].resolver();
     await lendo;
     expect(detectores[0].observacoes).toEqual([]);
+  });
+});
+
+describe('Runtime — o vídeo da contingência', () => {
+  const FALHA_SEM_LEITURA = (motivo: string) =>
+    `erro: Contingência no ar sem leitura do vídeo da vez (${motivo}): ela sai na hora da grade, mesmo no meio de um vídeo`;
+  const VOLTOU = 'info: Contingência: a leitura do vídeo da vez voltou';
+  const daContingencia = (linhas: string[]) => linhas.filter((l) => l.includes('Contingência'));
+
+  it('a contingência no programa vira fato, com o instante no meio da leitura', async () => {
+    const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), { relogio: () => h('10:30:21') });
+    await ciclo(h('09:50'));
+    const inicio = h('10:30:08');
+    const fim = h('10:30:38');
+    leitor.leituraDoVideo = { tipo: 'video', inicio, fim };
+
+    await ler(h('10:30:20'));
+
+    const lido = h('10:30:20') + 500;
+    expect(leitor.lidosDoVideo).toEqual([lido]);
+    expect(runtime.motor!.fatos()).toEqual([{ tipo: 'videoDaContingencia', inicio, fim, em: lido }]);
+  });
+
+  it('o mesmo vídeo lido de novo (o fim oscila pouco): um fato só, pela regra do motor', async () => {
+    const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), { relogio: () => h('10:30:21') });
+    await ciclo(h('09:50'));
+    leitor.leituraDoVideo = { tipo: 'video', inicio: h('10:30:08'), fim: h('10:30:38') };
+    await ler(h('10:30:20'));
+    leitor.leituraDoVideo = { tipo: 'video', inicio: h('10:30:08') + 100, fim: h('10:30:38') + 100 };
+    await ler(h('10:30:20') + 250);
+
+    expect(leitor.lidosDoVideo).toHaveLength(2);
+    expect(runtime.motor!.fatos()).toHaveLength(1);
+  });
+
+  it('fora do programa: nenhum fato e nenhum log', async () => {
+    const { runtime, leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:50'));
+    leitor.leituraDoVideo = { tipo: 'foraDoPrograma' };
+
+    await ler(h('10:30:20'));
+    await ler(h('10:30:21'));
+
+    expect(runtime.motor!.fatos()).toEqual([]);
+    expect(daContingencia(linhas)).toEqual([]);
+  });
+
+  it('sem leitura: uma linha de log por sequência, e outra quando volta', async () => {
+    const { runtime, leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:50'));
+    leitor.leituraDoVideo = { tipo: 'semLeitura', motivo: 'sem duração' };
+
+    await ler(h('10:30:20'));
+    await ler(h('10:30:21'));
+
+    expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('sem duração')]);
+    expect(runtime.motor!.fatos()).toEqual([]);
+
+    leitor.leituraDoVideo = { tipo: 'video', inicio: h('10:30:10'), fim: h('10:30:40') };
+    await ler(h('10:30:22'));
+
+    expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('sem duração'), VOLTOU]);
+    expect(runtime.motor!.fatos()).toHaveLength(1);
+  });
+
+  it('a contingência que sai do programa zera a sequência: a falha seguinte volta ao log, sem "voltou"', async () => {
+    const { leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:50'));
+    leitor.leituraDoVideo = { tipo: 'semLeitura', motivo: 'parada (Paused)' };
+    await ler(h('10:30:20'));
+    leitor.leituraDoVideo = { tipo: 'foraDoPrograma' };
+    await ler(h('10:30:21'));
+    leitor.leituraDoVideo = { tipo: 'semLeitura', motivo: 'parada (Paused)' };
+    await ler(h('10:30:22'));
+
+    expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('parada (Paused)'), FALHA_SEM_LEITURA('parada (Paused)')]);
+  });
+
+  it('vídeo de mais de 10 min: vai para o log como sem leitura', async () => {
+    const { leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:50'));
+    leitor.leituraDoVideo = { tipo: 'video', inicio: h('10:30:00'), fim: h('10:30:00') + 11 * 60_000 };
+
+    await ler(h('10:30:20'));
+    await ler(h('10:30:21'));
+
+    expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('vídeo de 11 min, mais que 10 min')]);
+  });
+
+  it('vídeo de 10 min exatos vale: nenhuma linha no log', async () => {
+    const { runtime, leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:50'));
+    leitor.leituraDoVideo = { tipo: 'video', inicio: h('10:30:00'), fim: h('10:30:00') + 10 * 60_000 };
+
+    await ler(h('10:30:20'));
+
+    expect(daContingencia(linhas)).toEqual([]);
+    expect(runtime.motor!.fatos()).toHaveLength(1);
+  });
+
+  it('a grade que encerra zera a sequência: a falha da grade seguinte vai de novo para o log', async () => {
+    const { runtime, fonte, leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]));
+    await ciclo(h('09:50'));
+    await ciclo(h('10:00'));
+    leitor.leituraDoVideo = { tipo: 'semLeitura', motivo: 'sem duração' };
+    await ler(h('10:20:00'));
+    await ciclo(h('10:30'));
+    expect(runtime.motor).toBeNull();
+
+    fonte.grade = grade([gravado('B', 30, '11:00')]);
+    await ciclo(h('10:50'));
+    expect(runtime.motor).not.toBeNull();
+    await ler(h('10:50:01'));
+
+    expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('sem duração'), FALHA_SEM_LEITURA('sem duração')]);
+  });
+
+  it('a leitura do vídeo que lança não impede o detector de sinal de ver o estado', async () => {
+    const { leitor, detectores, linhas, ciclo, ler } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    await ciclo(h('09:50'));
+    leitor.videoDaContingencia = () => {
+      throw new Error('estado estranho');
+    };
+
+    await expect(ler(h('09:50:01'))).resolves.toBeUndefined();
+
+    expect(detectores[0].observacoes).toHaveLength(1);
+    expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('estado estranho')]);
   });
 });
 

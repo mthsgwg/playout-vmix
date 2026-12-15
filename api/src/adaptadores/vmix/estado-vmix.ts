@@ -129,3 +129,27 @@ export function acharInput(estado: EstadoVmix, ref: string): InputVmix | undefin
     inputs.find((i) => i.shortTitle !== undefined && normalizar(i.shortTitle) === normalizar(r))
   );
 }
+
+/**
+ * O que o vMix mostra do vídeo da vez de uma lista (`VideoList`) que o playout quer no ar: `foraDoPrograma` (o input não
+ * existe ou não é o do programa: nada a anotar), `semLeitura` (está no programa, mas o XML não deixa calcular quando o
+ * vídeo acaba) ou `video` (começou em `inicio` e acaba em `fim`, em ms do relógio de quem leu).
+ */
+export type LeituraDoVideo =
+  | { tipo: 'foraDoPrograma' }
+  | { tipo: 'semLeitura'; motivo: string }
+  | { tipo: 'video'; inicio: number; fim: number };
+
+/**
+ * O vídeo da vez do input `referencia` (achado como `acharInput`) no programa: a `position` e a `duration` de uma lista
+ * são as do vídeo da vez, e `lido` é o instante em que o estado foi lido. Só vale com a lista tocando (`Running`) e com
+ * duração; senão `semLeitura`, com o motivo para o log.
+ */
+export function videoDaVez(estado: EstadoVmix, referencia: string, lido: number): LeituraDoVideo {
+  const input = acharInput(estado, referencia);
+  if (!input || estado.ativo !== input.number) return { tipo: 'foraDoPrograma' };
+  if (input.state !== 'Running') return { tipo: 'semLeitura', motivo: `parada (${input.state})` };
+  if (input.duracaoMs <= 0) return { tipo: 'semLeitura', motivo: 'sem duração' };
+  const inicio = lido - input.posicaoMs;
+  return { tipo: 'video', inicio, fim: inicio + input.duracaoMs };
+}

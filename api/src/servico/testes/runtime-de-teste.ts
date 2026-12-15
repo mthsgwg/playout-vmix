@@ -73,6 +73,7 @@ export function criarRuntimeDeTeste(opcoes: { vigia?: DependenciasRuntime['vigia
             return [];
           },
           esquecerInputs: async () => undefined,
+          videoDaContingencia: () => ({ tipo: 'foraDoPrograma' }),
         },
         vigia: opcoes.vigia ?? null,
         criarDetector: (inputs, aoMudar) => new DetectorFalso(inputs, aoMudar, sinais),

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { FonteVmix, PortaVmix, rotuloVmix, Transicao, VmixSemResposta } from '../../motor';
 import { Registrador, registradorMudo } from '../registrador';
 import { ClienteVmix } from './cliente-vmix';
-import { acharInput, EstadoVmix, InputVmix } from './estado-vmix';
+import { acharInput, EstadoVmix, InputVmix, LeituraDoVideo, videoDaVez } from './estado-vmix';
 
 /** Keys dos inputs fixos do preset (a configuração aceita número, key ou título e o runtime resolve para key). */
 export interface InputsFixos {
@@ -191,6 +191,14 @@ export class AdaptadorVmix implements PortaVmix {
     // Logo depois de o vMix aceitar a transição: a hora desta linha, menos a da grade, é o atraso do corte.
     const posicao = carregado ? `, posição ${descreverPosicao(posicaoMs)}` : '';
     this.log.info(`vMix: no ar ${descricao} (${descreverTransicao(transicao)}${posicao})`);
+  }
+
+  /**
+   * O vídeo da vez da lista da contingência (`inputs.contingencia`) no estado lido em `lido`: onde ele começou e quando
+   * acaba, se a lista está no programa e tocando. Só lê o estado que o runtime já tem; não fala com o vMix.
+   */
+  videoDaContingencia(estado: EstadoVmix, lido: number): LeituraDoVideo {
+    return videoDaVez(estado, this.fixos.contingencia, lido);
   }
 
   /**
