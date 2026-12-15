@@ -186,7 +186,10 @@ class FonteFalsa {
   }
 }
 
-/** Runtime com tudo falso; `ciclo(t)` acerta o relógio das portas antes (as chamadas saem com a hora). */
+/**
+ * Runtime com tudo falso; `ciclo(t)` acerta o relógio das portas antes (as chamadas saem com a hora). O relógio do
+ * runtime (`relogio`) é, sem `extras.relogio`, o instante do último `ler(t)`: a leitura do vMix responde na hora.
+ */
 function montar(g: GradeDoDia | null = null, extras: Partial<DependenciasRuntime> = {}) {
   const vmix = new VmixFalso();
   const gc = new GcFalso();
@@ -196,6 +199,7 @@ function montar(g: GradeDoDia | null = null, extras: Partial<DependenciasRuntime
   const sinalDeVida = new SinalDeVidaFalso();
   const detectores: DetectorFalso[] = [];
   const linhas: string[] = [];
+  let ultimaLeitura: Instante = 0;
   const runtime = new Runtime({
     fonte,
     portas: { vmix, gc, avisos },
@@ -207,6 +211,7 @@ function montar(g: GradeDoDia | null = null, extras: Partial<DependenciasRuntime
     },
     sinalDeVida,
     log: { info: (msg) => linhas.push(`info: ${msg}`), erro: (msg) => linhas.push(`erro: ${msg}`) },
+    relogio: () => ultimaLeitura,
     ...extras,
   });
   const ciclo = (agora: Instante) => {
@@ -214,7 +219,10 @@ function montar(g: GradeDoDia | null = null, extras: Partial<DependenciasRuntime
     gc.agora = agora;
     return runtime.ciclo(agora);
   };
-  const ler = (agora: Instante) => runtime.lerSinais(agora);
+  const ler = (agora: Instante) => {
+    ultimaLeitura = agora;
+    return runtime.lerSinais(agora);
+  };
   return { runtime, vmix, gc, avisos, leitor, fonte, sinalDeVida, detectores, linhas, ciclo, ler };
 }
 
@@ -667,8 +675,66 @@ describe('Runtime — o vídeo da contingência', () => {
     expect(runtime.motor!.fatos()).toEqual([{ tipo: 'videoDaContingencia', inicio, fim, em: chegada }]);
   });
 
+  describe('a leitura lenta (mais de 400 ms entre o pedido e a resposta) não conta', () => {
+    const VIDEO: LeituraDoVideo = { tipo: 'video', inicio: h('10:30:08'), fim: h('10:30:38') };
+
+    it('uma leitura de 900 ms não vira fato; uma de 300 ms vira', async () => {
+      let chegada = 0;
+      const { runtime, leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), {
+        relogio: () => chegada,
+      });
+      await ciclo(h('09:50'));
+      leitor.leituraDoVideo = VIDEO;
+
+      chegada = h('10:30:20') + 900;
+      await ler(h('10:30:20'));
+      expect(runtime.motor!.fatos()).toEqual([]);
+      expect(daContingencia(linhas)).toEqual([]);
+
+      chegada = h('10:30:21') + 300;
+      await ler(h('10:30:21'));
+      expect(runtime.motor!.fatos()).toEqual([{ ...VIDEO, tipo: 'videoDaContingencia', em: chegada }]);
+    });
+
+    it('400 ms ainda conta; 401 ms não', async () => {
+      let chegada = 0;
+      const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), { relogio: () => chegada });
+      await ciclo(h('09:50'));
+      leitor.leituraDoVideo = VIDEO;
+
+      chegada = h('10:30:20') + 401;
+      await ler(h('10:30:20'));
+      expect(runtime.motor!.fatos()).toEqual([]);
+
+      chegada = h('10:30:21') + 400;
+      await ler(h('10:30:21'));
+      expect(runtime.motor!.fatos()).toHaveLength(1);
+    });
+
+    it('não mexe na sequência de falhas: nem abre uma, nem diz que voltou', async () => {
+      let chegada = 0;
+      const { leitor, linhas, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), { relogio: () => chegada });
+      await ciclo(h('09:50'));
+      leitor.leituraDoVideo = { tipo: 'semLeitura', motivo: 'sem duração' };
+      chegada = h('10:30:20') + 900;
+      await ler(h('10:30:20'));
+      expect(daContingencia(linhas)).toEqual([]);
+
+      chegada = h('10:30:21') + 100;
+      await ler(h('10:30:21'));
+      expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('sem duração')]);
+
+      leitor.leituraDoVideo = VIDEO;
+      chegada = h('10:30:22') + 900;
+      await ler(h('10:30:22'));
+      expect(daContingencia(linhas)).toEqual([FALHA_SEM_LEITURA('sem duração')]);
+    });
+  });
+
   it('o mesmo vídeo lido de novo (o fim oscila pouco): um fato só, pela regra do motor', async () => {
-    const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), { relogio: () => h('10:30:21') });
+    const { runtime, leitor, ciclo, ler } = montar(grade([gravado('A', 30, '10:00')]), {
+      relogio: () => h('10:30:20') + 300,
+    });
     await ciclo(h('09:50'));
     leitor.leituraDoVideo = { tipo: 'video', inicio: h('10:30:08'), fim: h('10:30:38') };
     await ler(h('10:30:20'));

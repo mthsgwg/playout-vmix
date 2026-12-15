@@ -39,6 +39,12 @@ const GRAVANDO_VALE_MS = 15_000;
  * conta do `GRAVANDO_VALE_MS`: cerca de 3 vezes a leitura mais lenta; uma leitura que não termina em 15 s não cega o vigia.
  */
 const DETECTANDO_VALE_MS = 15_000;
+/**
+ * Uma leitura do vMix mais lenta que isto (do pedido à resposta) não conta para o vídeo da contingência: o `lido` (o meio
+ * dela) erra até metade disso, e com até 200 ms o fim do mesmo vídeo não muda mais que `fimDoVideoMudouMs` (500 ms) e
+ * não vira um fato novo, que a conferência da saída não distingue de um salto.
+ */
+const LEITURA_DO_VIDEO_LENTA_MS = 400;
 
 export interface FonteDeGrades {
   /** A grade armada de agora, ou `null` se não há. Sem motor, é chamada a cada ciclo (250 ms): precisa ser barata. */
@@ -428,10 +434,12 @@ export class Runtime {
    * bastante para virar fato e se um vídeo longo demais vale. O `lido` é o meio entre o começo do pedido (`agora`) e a
    * chegada da resposta (`chegada`): o vMix mediu a posição em algum ponto dessa janela, e é dele que saem o começo e o
    * fim do vídeo. O fato é anotado com a `chegada`, quando ele passa a ser sabido: um fato anotado com um instante do
-   * passado poderia mudar uma saída que já foi ao ar. Nunca lança: uma leitura que não sai conta como sem leitura, e o
-   * detector de sinal segue.
+   * passado poderia mudar uma saída que já foi ao ar. Uma leitura de mais de `LEITURA_DO_VIDEO_LENTA_MS` é ignorada.
+   * Nunca lança: uma leitura que não sai conta como sem leitura, e o detector de sinal segue.
    */
   private anotarVideoDaContingencia(corrente: Corrente, estado: EstadoVmix, agora: Instante, chegada: Instante): void {
+    // Lenta demais: não conta (nem fato, nem a sequência de falhas, nem log); a próxima leitura sai em 250 ms.
+    if (chegada - agora > LEITURA_DO_VIDEO_LENTA_MS) return;
     try {
       const lido = Math.round((agora + chegada) / 2);
       const leitura = this.vmix.videoDaContingencia(estado, lido);
