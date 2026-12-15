@@ -1,6 +1,6 @@
 # A contingência sai no fim do vídeo — desenho
 
-Rascunho de 2026-12-15, para o usuário aprovar.
+Aprovado pelo usuário em 2026-12-15 ("sim").
 
 ## Por quê
 
