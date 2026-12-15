@@ -75,6 +75,27 @@ describe('saidaDaContingencia — a regra da saída (§2)', () => {
 
   it('fatos fora de ordem de em valem pela ordem de em', () =>
     expect(saida([video('10:31:05', '10:31:35', '10:31:06'), NO_MEIO], '10:31')).toBe(ms('10:31:35', -300)));
+
+  describe('o limite absoluto: t + o vídeo mais longo + a leitura do seguinte', () => {
+    const LIMITE = T.videoMaximoContingenciaMs + T.leituraDoVideoMs;
+
+    it('a posição parada (o fim anda com o relógio, um fato a cada 750 ms por 1 h) não prende a contingência', () => {
+      // A lista diz `Running`, mas a posição parou em 10 s de um vídeo de 30 s: cada leitura dá o fim 20 s depois dela.
+      const fatos: Fato[] = [];
+      for (let em = ms('10:31', -20_000); em <= ms('11:31', -20_000); em += 750) {
+        fatos.push(videoEm(em - 10_000, em + 20_000, em));
+      }
+      expect(saida(fatos, '10:31')).toBe(h('10:31') + LIMITE);
+    });
+
+    it('o teto do próximo FIXO, antes do limite, ainda vale', () => {
+      const fatos: Fato[] = [];
+      for (let em = ms('10:31', -20_000); em <= ms('11:31', -20_000); em += 750) {
+        fatos.push(videoEm(em - 10_000, em + 20_000, em));
+      }
+      expect(saida(fatos, '10:31', CORTE, h('10:35'))).toBe(h('10:35'));
+    });
+  });
 });
 
 describe('videosDaContingencia', () => {

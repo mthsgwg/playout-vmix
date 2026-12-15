@@ -26,6 +26,11 @@ export function videosDaContingencia(fatos: readonly Fato[], tempos: Tempos): Vi
  * A saída é marcada `antecipacaoSaidaMs` antes do fim previsto (e, num fade, também a duração dele, para o fade acabar
  * com o vídeo), nunca antes de `t`: o ciclo do executor e o corte atrasam um pouco, e marcar no fim exato poria no ar o
  * começo do vídeo seguinte.
+ *
+ * E nunca depois de `t + videoMaximoContingenciaMs + leituraDoVideoMs`, o limite absoluto: uma saída normal acaba antes
+ * dele (a regra 1 no fim de um vídeo que já rodava em `t`, a regra 2 no fim do seguinte, lido até `leituraDoVideoMs`
+ * depois), mas uma posição parada com a lista em `Running` dá um fim que anda com o relógio, e cada fato novo empurraria
+ * a saída para mais longe, sem fim.
  */
 export function saidaDaContingencia(
   t: Instante,
@@ -73,5 +78,6 @@ export function saidaDaContingencia(
     }
   }
 
-  return Math.min(primeira(t), teto);
+  const limite = t + tempos.videoMaximoContingenciaMs + tempos.leituraDoVideoMs;
+  return Math.min(primeira(t), teto, limite);
 }
