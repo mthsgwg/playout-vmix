@@ -439,6 +439,11 @@ export interface Tempos {
   retentarArquivoMs: number;
   avisoInstavelIntervaloMs: number;
   voltouEstavelMs: number;
+  fimDoVideoMudouMs: number;
+  trocaNoFimMs: number;
+  leituraDoVideoMs: number;
+  antecipacaoSaidaMs: number;
+  videoMaximoContingenciaMs: number;
 }
 
 /** `api/src/servico/saude.controller.ts`: `GET /api/configuracao`; Telegram e sinal de vida só dizem se estão configurados. */

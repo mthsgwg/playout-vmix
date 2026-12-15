@@ -39,6 +39,11 @@ const CONFIG: ConfiguracaoPublica = {
     retentarArquivoMs: 10_000,
     avisoInstavelIntervaloMs: 600_000,
     voltouEstavelMs: 60_000,
+    fimDoVideoMudouMs: 500,
+    trocaNoFimMs: 1_000,
+    leituraDoVideoMs: 2_000,
+    antecipacaoSaidaMs: 300,
+    videoMaximoContingenciaMs: 600_000,
   },
   servico: { porta: 3200, banco: 'dados\\playout.sqlite' },
   midia: {

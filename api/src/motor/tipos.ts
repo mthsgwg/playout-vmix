@@ -62,10 +62,13 @@ export interface GradeDoDia {
 /**
  * O que foi observado no ar. A falha de arquivo leva o `caminho` do arquivo que falhou: a grade armada pode trocar o
  * arquivo de um item que ainda não começou, e a falha do arquivo antigo não vale para o novo.
+ * `videoDaContingencia` é o vídeo da vez da lista da contingência, lido em `em`: começou em `inicio` e acaba em `fim`
+ * (a conta do runtime, `lido − posição` e `+ duração`); a contingência no ar só sai no fim dele (`saidaDaContingencia`).
  */
 export type Fato =
   | { tipo: 'sinal'; input: string; presente: boolean; em: Instante }
-  | { tipo: 'arquivoFalhou'; itemId: string; alvo: 'item' | 'reserva'; caminho: string; em: Instante };
+  | { tipo: 'arquivoFalhou'; itemId: string; alvo: 'item' | 'reserva'; caminho: string; em: Instante }
+  | { tipo: 'videoDaContingencia'; inicio: Instante; fim: Instante; em: Instante };
 
 export interface Tempos {
   avisoSemSinalMs: number;
@@ -100,6 +103,23 @@ export interface Tempos {
   avisoInstavelIntervaloMs: number;
   /** Tempo da live no ar, sem cair, para anunciar que chegou ou que voltou (um pisco não anuncia nada). */
   voltouEstavelMs: number;
+  /** O fim do vídeo da contingência só vira um fato novo se difere do último anotado em mais que isto. */
+  fimDoVideoMudouMs: number;
+  /**
+   * Na conferência do fim marcado, um vídeo mais novo que começou até este tanto antes do fim previsto conta como o
+   * seguinte (a lista trocou na hora prevista, a conta do fim carrega o erro da leitura); antes disso, não rodou como
+   * previsto (pausa, salto) e a saída vai para o fim dele.
+   */
+  trocaNoFimMs: number;
+  /**
+   * Um vídeo acabou há menos que isto e o seguinte não foi lido: a leitura ainda não o viu (na queda de uma live ela sai a
+   * cada 1 s ou mais), e a saída espera até `fim` + isto.
+   */
+  leituraDoVideoMs: number;
+  /** A saída da contingência é marcada tanto antes do fim previsto do vídeo (o ciclo do executor mais o tempo do corte). */
+  antecipacaoSaidaMs: number;
+  /** Um vídeo lido com mais que isto de duração não é levado em conta (leitura suspeita; não prende a contingência no ar). */
+  videoMaximoContingenciaMs: number;
 }
 
 export const TEMPOS_PADRAO: Tempos = {
@@ -115,6 +135,11 @@ export const TEMPOS_PADRAO: Tempos = {
   retentarArquivoMs: 10_000,
   avisoInstavelIntervaloMs: 600_000,
   voltouEstavelMs: 60_000,
+  fimDoVideoMudouMs: 500,
+  trocaNoFimMs: 1_000,
+  leituraDoVideoMs: 2_000,
+  antecipacaoSaidaMs: 300,
+  videoMaximoContingenciaMs: 600_000,
 };
 
 export type Fonte =

@@ -66,6 +66,11 @@ export function sinal(input: string, presente: boolean, hora: string): Fato {
   return { tipo: 'sinal', input, presente, em: h(hora) };
 }
 
+/** O vídeo da vez da contingência: começou em `inicio`, acaba em `fim` e foi lido em `em` (horas no formato de `h()`). */
+export function video(inicio: string, fim: string, em: string): Fato {
+  return { tipo: 'videoDaContingencia', inicio: h(inicio), fim: h(fim), em: h(em) };
+}
+
 /** Falha do arquivo `caminho` do item (o padrão é o arquivo de `gravado(itemId)`; o da reserva vem explícito). */
 export function falha(itemId: string, alvo: 'item' | 'reserva', hora: string, caminho = `C:/videos/${itemId}.mp4`): Fato {
   return { tipo: 'arquivoFalhou', itemId, alvo, caminho, em: h(hora) };
