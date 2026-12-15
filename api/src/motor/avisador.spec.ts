@@ -3,7 +3,7 @@ import { Ocorrencia } from './executor';
 import { diaMes, hora } from './hora';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
-import { falha, gravado, grade, live, reserva, sinal } from './testes/fabricas';
+import { falha, gravado, grade, live, reserva, sinal, video } from './testes/fabricas';
 import { h, hms } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
@@ -750,6 +750,24 @@ describe('Avisador — semSinal e reserva com a live que já esteve no ar', () =
     const g = grade([live('L', 'SRT-1', '10:00', '11:00', { reserva: reserva('R', 30) })]);
     const reservaAviso = avisosPorSegundo(g, [], '10:04', '10:06').find((a) => a.chave === 'reserva:L');
     expect(reservaAviso?.texto).toBe('10h05 — live L não chegou → reserva de L no ar');
+  });
+});
+
+describe('Avisador — semSinal com a live que espera o fim do vídeo da contingência', () => {
+  const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+  // O vídeo da vez da contingência roda de 10:01:10 a 10:02:10; o sinal chega às 10:01:40, e a live entra no fim dele.
+  const VIDEO = video('10:01:10', '10:02:10', '10:01:11');
+  const semSinal = (avisos: Aviso[]) => legivel(avisos.filter((a) => a.chave.startsWith('semSinal:')));
+
+  it('com o sinal presente, a live só espera o fim do vídeo: nenhum "sem sinal"', () => {
+    const fatos = [VIDEO, sinal('SRT-1', true, '10:01:40')];
+    expect(linhaDoTempo(g, fatos, T).janelas[0].inicioNoAr).toBe(h('10:02:10') - T.antecipacaoSaidaMs);
+    expect(semSinal(avisosPorSegundo(g, fatos, '09:59', '10:04'))).toEqual([]);
+  });
+
+  it('o sinal que some antes do fim do vídeo: o aviso sai quando ele some', () => {
+    const fatos = [VIDEO, sinal('SRT-1', true, '10:01:40'), sinal('SRT-1', false, '10:02:05')];
+    expect(semSinal(avisosPorSegundo(g, fatos, '09:59', '10:04'))).toEqual(['10:02:05 semSinal:L']);
   });
 });
 

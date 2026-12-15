@@ -25,6 +25,15 @@ function nomeDe(grade: GradeDoDia, itemId: string): string {
   return item(grade, itemId)?.nome ?? itemId;
 }
 
+/** O último sinal do input até `agora` é presente (como na linha do tempo, vale o deixado por uma live anterior nele). */
+function sinalPresente(input: string, fatos: readonly Fato[], agora: Instante): boolean {
+  let ultimo: { em: Instante; presente: boolean } | null = null;
+  for (const f of fatos) {
+    if (f.tipo === 'sinal' && f.input === input && f.em <= agora && (ultimo === null || f.em >= ultimo.em)) ultimo = f;
+  }
+  return ultimo?.presente ?? false;
+}
+
 function segmentoEm(linha: Linha, agora: Instante): number {
   const i = linha.segmentos.findIndex((s) => s.inicio <= agora && agora < s.fim);
   if (i < 0) throw new Error(`linha do tempo sem segmento em ${agora}`);
@@ -119,7 +128,7 @@ export class Avisador {
 
     // Ordem da tabela de situações; a deduplicação por chave vale também dentro da mesma chamada.
     const candidatos: Candidato[] = [
-      ...this.semSinal(ctx, segmento),
+      ...this.semSinal(ctx, segmento, fatos),
       ...this.reserva(ctx, segmento),
       ...this.chegou(ctx, segmento),
       ...this.caiu(ctx, segmento),
@@ -144,14 +153,20 @@ export class Avisador {
   /**
    * Sem sinal aos `avisoSemSinalMs` da janela. Não sai com a própria live no ar: numa queda dentro da paciência a
    * projeção já tem `inicioNoAr = null` durante a imagem parada, e o texto diria "→ L no ar"; sai quando ela deixa o ar.
+   * Nem com o sinal presente: a live que só espera o fim do vídeo da contingência para entrar (`inicioNoAr` no futuro)
+   * tem sinal; se ele some antes de ela entrar, o aviso sai ali.
    */
-  private semSinal({ linha, agora, hora: hh, noAr }: Contexto, segmento: Segmento): Candidato[] {
+  private semSinal({ linha, agora, hora: hh, noAr }: Contexto, segmento: Segmento, fatos: readonly Fato[]): Candidato[] {
     const minutos = this.tempos.avisoSemSinalMs / 60_000;
     const noArAgora = segmento.fonte.tipo === 'live' ? segmento.fonte.itemId : null;
     return linha.janelas
       .filter((j) => item(this.grade, j.itemId)?.tipo === 'live' && j.itemId !== noArAgora)
       .filter((j) => j.inicioNoAr === null || j.inicioNoAr > agora)
       .filter((j) => agora >= j.inicio && agora < j.fim && agora - j.inicio >= this.tempos.avisoSemSinalMs)
+      .filter((j) => {
+        const doItem = item(this.grade, j.itemId);
+        return doItem?.tipo === 'live' && !sinalPresente(doItem.inputSrt, fatos, agora);
+      })
       .map((j) => ({
         chave: `semSinal:${j.itemId}`,
         texto: `${hh} — live ${nomeDe(this.grade, j.itemId)} sem sinal há ${minutos} min → ${noAr}`,
