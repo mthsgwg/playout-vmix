@@ -132,7 +132,7 @@ encurtar alguns, em milissegundos:
 | --- | --- | --- |
 | `quedaParaContingenciaMs` | `15000` | Sem sinal por esse tempo: a contingência entra. |
 | `reservaAposMs` | `300000` | Paciência do início da live (5 min); depois dela, entra a reserva. |
-| `liveEstavelMs` | `10000` | Sinal contínuo para a live contar como começada (10 s). Com a reserva no ar, a live só entra depois disso, ou antes, se a reserva acabar ou falhar; com a contingência no ar, entra na hora, mas uma queda antes disso é pisco (volta a esperar). |
+| `liveEstavelMs` | `10000` | Sinal contínuo para a live contar como começada (10 s). Com a reserva no ar, a live só entra depois disso, ou antes, se a reserva acabar ou falhar; com a contingência no ar, entra no fim do vídeo da contingência, mas uma queda antes disso é pisco (volta a esperar). |
 | `avisoSemSinalMs` | `120000` | Sem sinal por esse tempo: aviso "sem sinal há 2 min". |
 | `esperaVoltaMs` | `60000` | Depois da queda, até quando a volta do sinal ainda recoloca a live. |
 
@@ -277,16 +277,17 @@ Com a grade de exemplo acima, a partir das 13h50:
 - **Inputs `PO·`.** Os arquivos entram no vMix um pouco **antes** da hora (a pré-carga é de 2 min) e saem depois de
   usados.
 - **Sinal da live.** A live começa às 14:15 e tem **paciência de 5 min** (até 14:20). Sem sinal, a contingência fica
-  no ar até 14:20 e então entra a reserva (se houver); o sinal chegando, a live entra: na hora, com a contingência no
-  ar; com a reserva no ar, só depois de **10 s** de sinal contínuo (um sinal mais curto não tira a reserva do ar). Se
-  o envio parar com a live no ar, a imagem fica parada e muda por **15 s** e então a contingência entra. O que vem
-  depois depende de quando o sinal caiu:
+  no ar até 14:20 e então entra a reserva (se houver); o sinal chegando, a live entra: no fim do vídeo da
+  contingência, com a contingência no ar (o vídeo da vez não é cortado no meio; veja o item 10 de [O que conferir e
+  anotar](#o-que-conferir-e-anotar)); com a reserva no ar, só depois de **10 s** de sinal contínuo (um sinal mais
+  curto não tira a reserva do ar). Se o envio parar com a live no ar, a imagem fica parada e muda por **15 s** e
+  então a contingência entra. O que vem depois depende de quando o sinal caiu:
   - **antes das 14:20** (dentro da paciência) ou **antes de 10 s de sinal contínuo** (um pisco, mesmo depois das
     14:20): a live **volta a esperar**, como se não tivesse começado. O sinal voltando, ela entra de novo; se a
     reserva ainda não entrou, ela entra às 14:20 (ou no fim dos 15 s, se já passou das 14:20);
   - **a partir das 14:20, com a live já com 10 s de sinal**: se o sinal voltar em menos de **60 s** desde a queda, a
     live volta ao ar (com corte); senão, a live é dada como **encerrada** e entra o que vem depois (aqui, o fim da
-    grade: a Rede Minas).
+    grade: a Rede Minas). Nos dois casos, com a contingência no ar, a entrada espera o **fim do vídeo da vez**.
 
 **Um envio SRT que manda só uma imagem parada e sem som** (barras, uma tela "aguarde") **conta como "sem sinal"**: o
 playout só considera que há sinal quando a imagem se mexe ou há áudio. Para testar a live, use um envio com
@@ -387,7 +388,8 @@ interessa. Mande as anotações junto com o texto do log.
    4. **Queda depois das 14:20:** pare o envio. A imagem fica parada e sem som por cerca de 15 s (é o combinado) e
       então entra a contingência. Anote quanto tempo levou.
    5. **Volta ou fim:** ligue o envio de novo **antes de 60 s** desde a queda: a live deve voltar ao ar. Ou deixe
-      desligado: passados os 60 s, a live é dada como "encerrada" e entra a Rede Minas.
+      desligado: passados os 60 s, a live é dada como "encerrada" e entra a Rede Minas. Com a contingência no ar, a
+      volta da live e a Rede Minas só entram no **fim do vídeo da vez**, não na hora (confira no item 10).
 
    6. **Imagem congelada na origem:** com a live no ar, congele a imagem **no envio** (uma imagem fixa no OBS, por
       exemplo) **e tire o som**. É diferente de parar o envio: o vMix continua recebendo, mas a imagem não muda. Em
@@ -406,6 +408,30 @@ interessa. Mande as anotações junto com o texto do log.
    pare à mão no vMix.)
 9. **Os GCs** entram e saem. Anote os horários em que o GC apareceu e sumiu e se bateram com a grade. Se um GC não
    entrar, copie a linha do aviso ("GC ... não entrou").
+10. **A contingência sai no fim do vídeo.** Este teste precisa de uma **lista** (List) `CONTINGENCIA` no vMix, em
+    loop, com **um vídeo de 30 s e outro de 10 s** (com contador de tempo na imagem, para ver o ponto em que cada um
+    foi cortado), e do nome dela na configuração, como em [Preparar o vMix](#2-preparar-o-vmix). Use a grade de
+    exemplo e anote o horário de cada passo, com o vídeo que estava rodando:
+    1. **A live cai e não volta.** Com a live no ar depois das 14:20 (e com 10 s de sinal contínuo), pare o envio e
+       não volte. Depois de cerca de 15 s a contingência entra. Aos **60 s** da queda a live é dada como encerrada e
+       entra o que vem depois (no exemplo, a Rede Minas): isso deve acontecer no **fim do vídeo que está rodando
+       depois do minuto**, não no segundo 60. Anote o horário da queda, o da entrada da contingência, o da Rede Minas,
+       qual vídeo rodava e se ele foi cortado no meio.
+    2. **O sinal volta no meio de um vídeo.** Numa outra rodada, derrube a live depois das 14:20, espere a
+       contingência entrar e **devolva o sinal antes dos 60 s, no meio de um vídeo**. A live deve entrar no **fim desse
+       vídeo**, não na hora. Se o vídeo acaba depois dos 60 s, ela ainda volta (o sinal voltou dentro do prazo). Anote
+       o horário da volta do sinal, o ponto do vídeo e o horário em que a live entrou.
+    3. **Um FIXO no meio de um vídeo corta na hora.** Numa outra rodada, acrescente à grade um item gravado com
+       horário **fixo** depois da live (por exemplo, `"inicio": "14:40"`), com a contingência no ar na hora dele (a
+       live que cai e é encerrada, ou que não chega). O corte deve ser no horário, com o atraso de sempre (como no
+       item 2), mesmo cortando o vídeo da vez no meio. Anote o ponto em que o vídeo foi cortado.
+    4. **O vMix dá a posição do vídeo da vez?** Com a lista no ar, abra `http://127.0.0.1:8088/api` no navegador,
+       procure a linha `<input` da lista (`type="VideoList"`) e **copie-a inteira, com a lista no ar e com ela fora
+       do ar**: ela vai para o vault (`vMix/Estado XML.md`), junto com as suas anotações. Anote o `state`, a
+       `position` e a `duration` de cada uma: o
+       desenho conta com `state="Running"` e com `position` e `duration` do **vídeo da vez**, em ms, a `position`
+       voltando a zero a cada vídeo. Anote também se a lista **continua rodando fora do ar** ou pausa. Se o vMix não
+       der a duração do vídeo da vez, a contingência sai na hora de sempre: anote isso.
 
 Anote também **qualquer outra coisa estranha**: um input que sumiu ou foi renomeado sem você pedir, uma tela preta,
 um erro no log, um atraso grande.

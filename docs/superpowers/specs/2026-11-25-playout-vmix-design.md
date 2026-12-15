@@ -180,6 +180,8 @@ O tipo de fonte deve ser extensível (no futuro: link do YouTube, outros protoco
 
 - Uma **lista global de peças curtas** (vinhetas, chamadas, institucionais) tocando em loop.
 - Na hora do fixo, corte seco, mesmo no meio de uma peça.
+- Fora do horário de um fixo, a contingência só sai no fim do vídeo da vez (decisão do usuário, 2026-12-15; ver
+  `2026-12-15-contingencia-no-fim-do-video-design.md`).
 - **Camadas para nunca ficar preto:** item da grade → contingência → **tela de segurança**
   (input fixo do preset: imagem com logo, com ou sem áudio). Se a contingência falhar, vai para
   a tela de segurança e avisa.
@@ -198,7 +200,8 @@ O tipo de fonte deve ser extensível (no futuro: link do YouTube, outros protoco
   fica no ar enquanto não houver sinal; quando o sinal chegar, corta para a live. Se a live
   congelar dentro da paciência, volta para a contingência depois de **15 s** e continua
   esperando: não conta como queda e não encerra a live (um "pisco" de sinal antes da live real
-  não consome a live). Depois da paciência, com a contingência no ar, a live entra na hora, mas
+  não consome a live). Depois da paciência, com a contingência no ar, a live entra no fim do vídeo da vez
+  (decisão do usuário, 2026-12-15; ver `2026-12-15-contingencia-no-fim-do-video-design.md`), mas
   só conta como **começada** com **10 s** de sinal contínuo (configurável), contados desde a
   chegada do sinal (uma volta dentro dos 15 s de imagem parada recomeça a contagem). Se cair
   antes disso, é pisco: 15 s de imagem parada, contingência, e continua esperando (não consome
@@ -221,9 +224,14 @@ O tipo de fonte deve ser extensível (no futuro: link do YouTube, outros protoco
 - **Queda durante a live** (live **começada**, depois da paciência): após **15 s** sem sinal →
   contingência. Nesses 15 s o ar fica com a imagem parada e sem som, o preço de não tirar a live
   do ar numa oscilação rápida do link (decisão do usuário, 2026-12-07). Se o sinal voltar em até
-  **60 s**, volta para a live. Se não voltar, a live é considerada **encerrada** e a grade segue
-  (próximo "em seguida", ou contingência até o próximo fixo). O fim normal de uma live (quem
+  **60 s**, volta para a live, no fim do vídeo da contingência da vez (se a volta é antes dos 60 s e o vídeo acaba
+  depois deles, ela volta mesmo assim: voltou dentro do prazo). Se não voltar, a live é considerada **encerrada** e a
+  grade segue (próximo "em seguida", ou contingência até o próximo fixo), com o próximo item entrando no fim do vídeo
+  que roda aos 60 s. O fim normal de uma live (quem
   transmite encerra) segue o mesmo caminho. Todos os tempos são configuráveis.
+- **Com a contingência no ar, tudo sai no fim do vídeo da vez** (2026-12-15): a live que chega ou volta, a reserva no
+  fim da paciência, o próximo "em seguida" depois do limite da live e a Rede Minas depois do último item. Só um
+  horário fixo corta na hora. Os horários que a tela, os avisos e o registro mostram já trazem essa espera.
 - **Como detectar "sem sinal"** (spike S1, `docs/superpowers/reports/2026-12-07-spikes-vmix.md`):
   o vMix não expõe a conexão SRT no XML. Sem sinal = medidores de áudio do input em **zero
   exato** e **dois snapshots seguidos iguais**. Com sinal, o medidor nunca chega a zero exato
