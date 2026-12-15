@@ -71,6 +71,8 @@ export class Motor {
   private readonly _fatos: Fato[] = [];
   /** Último sinal registrado de cada input SRT (para não registrar repetição). */
   private readonly ultimoSinal = new Map<string, boolean>();
+  /** O `fim` do último vídeo da contingência anotado (das sementes: o do último fato de vídeo); `null` se não houve. */
+  private ultimoFimDoVideo: Instante | null = null;
   private _grade: GradeDoDia;
   /** Inputs SRT das lives da grade. */
   private inputsSrt: readonly string[];
@@ -98,7 +100,10 @@ export class Motor {
     this.aoAcrescentarFatos = opcoes.aoAcrescentarFatos;
     if (sementes) {
       this._fatos.push(...sementes.fatos);
-      for (const fato of sementes.fatos) if (fato.tipo === 'sinal') this.ultimoSinal.set(fato.input, fato.presente);
+      for (const fato of sementes.fatos) {
+        if (fato.tipo === 'sinal') this.ultimoSinal.set(fato.input, fato.presente);
+        else if (fato.tipo === 'videoDaContingencia') this.ultimoFimDoVideo = fato.fim;
+      }
       if (sementes.manual) this.executor.assumirManual();
     }
   }
@@ -132,6 +137,20 @@ export class Motor {
     if (this.ultimoSinal.get(input) === presente) return;
     this.ultimoSinal.set(input, presente);
     this.acrescentar([{ tipo: 'sinal', input, presente, em }]);
+  }
+
+  /**
+   * Registra o vídeo da vez da lista da contingência (começou em `inicio`, acaba em `fim`, lido em `em`) como fato, só
+   * se o fim mudou mais de `fimDoVideoMudouMs` em relação ao último anotado: o vMix devolve a posição e a duração com
+   * pequenas oscilações a cada leitura, e cada fato novo recalcula a linha do tempo e vai para o banco. O primeiro
+   * vídeo sempre é anotado. Quem chama é que lê o vídeo, a cada tick em que a contingência está no ar.
+   */
+  observarVideoDaContingencia(inicio: Instante, fim: Instante, em: Instante): void {
+    const mudou =
+      this.ultimoFimDoVideo === null || Math.abs(fim - this.ultimoFimDoVideo) > this.tempos.fimDoVideoMudouMs;
+    if (!mudou) return;
+    this.ultimoFimDoVideo = fim;
+    this.acrescentar([{ tipo: 'videoDaContingencia', inicio, fim, em }]);
   }
 
   /**
@@ -209,7 +228,10 @@ export class Motor {
       .map((gcPadraoId) => ({ gcPadraoId, ate: fins.get(gcPadraoId) ?? null }));
   }
 
-  /** Cópia dos fatos registrados até aqui (sinais que mudaram e falhas de arquivo), na ordem em que chegaram. */
+  /**
+   * Cópia dos fatos registrados até aqui (sinais que mudaram, falhas de arquivo e o vídeo da contingência quando o fim
+   * dele muda), na ordem em que chegaram.
+   */
   fatos(): Fato[] {
     return [...this._fatos];
   }

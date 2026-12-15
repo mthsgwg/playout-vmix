@@ -135,6 +135,45 @@ describe('fim de semana simulado (passos de 250 ms)', () => {
   });
 });
 
+describe('contingência que sai no fim do vídeo (passos de 250 ms)', () => {
+  const roteiro = (videos: Array<[inicio: string, fim: string, em: string]>) => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00'), gravado('B', 30)]);
+    const { vmix, gc, motor } = montar(g);
+    return simular({
+      motor,
+      relogios: [vmix, gc],
+      de: h('09:55'),
+      ate: h('10:35'),
+      passoMs: 250,
+      sinais: [
+        ['SRT-1', true, '09:59'],
+        ['SRT-1', false, '10:30'],
+      ],
+      videos,
+    }).then(() => ({ vmix, motor }));
+  };
+
+  it('domingo: a live cai e o em seguida entra no fim de um vídeo da contingência', async () => {
+    const { vmix } = await roteiro([
+      ['10:30:00', '10:30:30', '10:30:16'],
+      ['10:30:30', '10:31:15', '10:30:31'],
+    ]);
+    const linhas = noAr(vmix.chamadas);
+    const contingencia = linhas.findIndex((c) => c.startsWith('10:30:15 noAr fixo:contingencia'));
+    expect(contingencia).toBeGreaterThanOrEqual(0);
+    // 300 ms antes do fim do vídeo (10:31:15): o primeiro tick em ou depois de 10:31:14,7.
+    expect(linhas[contingencia + 1]).toMatch(/^10:31:14 noAr carregado:B:item/);
+  });
+
+  it('sem os vídeos, o mesmo roteiro entra 60 s depois da queda (10:31:00)', async () => {
+    const { vmix } = await roteiro([]);
+    const linhas = noAr(vmix.chamadas);
+    const contingencia = linhas.findIndex((c) => c.startsWith('10:30:15 noAr fixo:contingencia'));
+    expect(contingencia).toBeGreaterThanOrEqual(0);
+    expect(linhas[contingencia + 1]).toMatch(/^10:31:00 noAr carregado:B:item/);
+  });
+});
+
 describe('fim de semana simulado com o vMix travando (passos de 250 ms)', () => {
   it('domingo com vMix travando: corte de arquivo, contingência e tela, e Rede Minas que falham por instantes', async () => {
     const g = grade([

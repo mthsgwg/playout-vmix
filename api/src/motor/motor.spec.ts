@@ -2,7 +2,7 @@ import { EdicaoRecusada } from './edicao';
 import { Motor, OpcoesMotor, SementesMotor } from './motor';
 import * as linhaDoTempoModulo from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
-import { falha, gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
+import { falha, gravado, grade, live, programaG, reserva, sinal, video } from './testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso, esvaziar, terminou } from './testes/portas-falsas';
 import { simular } from './testes/simulador';
 import { h, hms } from './testes/tempo';
@@ -106,6 +106,78 @@ describe('Motor', () => {
       { input: 'SRT-1', presente: false },
       { input: 'SRT-2', presente: false },
     ]);
+  });
+
+  describe('observarVideoDaContingencia', () => {
+    const inicio = h('10:30:50');
+    const fim = h('10:31:20');
+
+    it('anota o primeiro vídeo', () => {
+      const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+      motor.observarSinal('SRT-1', true, h('09:59'));
+      motor.observarVideoDaContingencia(inicio, fim, h('10:30:51'));
+      expect(motor.fatos().at(-1)).toEqual({ tipo: 'videoDaContingencia', inicio, fim, em: h('10:30:51') });
+      expect(motor.fatos()).toHaveLength(2);
+    });
+
+    it('não anota de novo quando o fim muda até 500 ms', () => {
+      const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+      motor.observarVideoDaContingencia(inicio, fim, h('10:30:51'));
+      motor.observarVideoDaContingencia(inicio, fim + 400, h('10:30:52'));
+      motor.observarVideoDaContingencia(inicio, fim - 500, h('10:30:53'));
+      expect(motor.fatos()).toEqual([video('10:30:50', '10:31:20', '10:30:51')]);
+    });
+
+    it('anota quando o fim muda mais de 500 ms', () => {
+      const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+      motor.observarVideoDaContingencia(inicio, fim, h('10:30:51'));
+      motor.observarVideoDaContingencia(inicio, fim + 600, h('10:30:52'));
+      expect(motor.fatos()).toEqual([
+        video('10:30:50', '10:31:20', '10:30:51'),
+        { tipo: 'videoDaContingencia', inicio, fim: fim + 600, em: h('10:30:52') },
+      ]);
+    });
+
+    it('compara com o último fim anotado, não com o primeiro: a deriva devagar acaba anotada', () => {
+      const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+      motor.observarVideoDaContingencia(inicio, fim, h('10:30:51'));
+      motor.observarVideoDaContingencia(inicio, fim + 400, h('10:30:52')); // ignorado
+      motor.observarVideoDaContingencia(inicio, fim + 800, h('10:30:53')); // 800 ms do último anotado: anota
+      expect(motor.fatos().map((f) => (f.tipo === 'videoDaContingencia' ? f.fim : null))).toEqual([fim, fim + 800]);
+    });
+
+    it('nasce das sementes sabendo o último fim', () => {
+      const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+        sementes: { fatos: [video('10:30:50', '10:31:20', '10:30:51')], avisosEmitidos: [], manual: false },
+      });
+      motor.observarVideoDaContingencia(inicio, fim, h('10:30:55'));
+      expect(motor.fatos()).toEqual([video('10:30:50', '10:31:20', '10:30:51')]);
+      motor.observarVideoDaContingencia(h('10:31:20'), h('10:32:00'), h('10:31:21'));
+      expect(motor.fatos()).toHaveLength(2);
+    });
+
+    it('vai para aoAcrescentarFatos como qualquer fato novo', () => {
+      const recebidos: Fato[][] = [];
+      const { motor } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]), {
+        aoAcrescentarFatos: (fatos) => recebidos.push([...fatos]),
+      });
+      motor.observarVideoDaContingencia(inicio, fim, h('10:30:51'));
+      motor.observarVideoDaContingencia(inicio, fim, h('10:30:52'));
+      expect(recebidos).toEqual([[video('10:30:50', '10:31:20', '10:30:51')]]);
+    });
+
+    it('o fato novo muda a linha: a live caída é encerrada no fim do vídeo, não 60 s depois da queda', () => {
+      const g = grade([live('L', 'SRT-1', '10:00', '11:00'), gravado('B', 30), gravado('C', 30, '12:00')]);
+      const { motor } = montar(g);
+      motor.observarSinal('SRT-1', true, h('09:59'));
+      motor.observarSinal('SRT-1', false, h('10:30'));
+      expect(motor.linha().janelas[0]).toMatchObject({ fim: h('10:31:00'), desfecho: 'encerrada' });
+
+      motor.observarVideoDaContingencia(inicio, fim, h('10:30:51'));
+      const { janelas } = motor.linha();
+      expect(janelas[0]).toMatchObject({ fim: fim - TEMPOS_PADRAO.antecipacaoSaidaMs, desfecho: 'encerrada' });
+      expect(janelas[1].inicioNoAr).toBe(fim - TEMPOS_PADRAO.antecipacaoSaidaMs);
+    });
   });
 
   it('sinais: vêm das sementes e acompanham a troca da grade', () => {
