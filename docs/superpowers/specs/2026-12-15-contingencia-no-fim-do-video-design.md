@@ -96,7 +96,8 @@ seguintes andam junto, e a tela, os avisos e o registro mostram os horários já
   cada leitura daria um fato novo. A cada 4 s ou mais de leituras, a posição que andou menos que metade do tempo está
   parada, e a leitura conta como sem leitura (motivo `posição parada`) até ela andar de novo. A conta recomeça com outro
   vídeo (a duração muda ou a posição volta), com a lista fora do programa ou sem leitura, e a cada grade. Com um vídeo
-  parado, a contingência fica no máximo até o fim que as últimas leituras boas deram: o resto daquele vídeo (≤ 10 min).
+  parado, a contingência fica no máximo até o fim que as últimas leituras boas deram: o resto daquele vídeo (≤ 10 min),
+  mais os 4 s a 8 s até a posição ser vista parada; e nunca depois do limite absoluto (§2).
 - O motor anota um fato novo `{ tipo: 'videoDaContingencia', inicio, fim, em }` só quando `fim` difere do último
   anotado em mais de **500 ms**: vídeo novo, o mesmo vídeo de novo (lista de um arquivo só), pausa e volta, ou um salto
   feito pelo operador. O `em` é a chegada da resposta, quando o fato passa a ser sabido (não o `lido`): um fato anotado
