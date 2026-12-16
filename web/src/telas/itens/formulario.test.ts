@@ -49,6 +49,43 @@ describe('doItem e paraItem', () => {
     expect(paraItem(doItem(item))).toEqual(item);
   });
 
+  it('Rede Minas: do item ao form e de volta', () => {
+    const R: ItemModelo = {
+      id: 'r1',
+      nome: 'Rede Minas',
+      tipo: 'rede',
+      inicio: { tipo: 'fixo', horario: '09:00:00' },
+      transicao: { tipo: 'corte' },
+      gravar: false,
+      gcs: [],
+    };
+    expect(paraItem(doItem(R))).toEqual(R);
+  });
+
+  it('Rede Minas: não leva gravar nem GCs, mesmo com o que ficou no form', () => {
+    const f: ItemFormulario = {
+      ...doItem(null),
+      id: 'r2',
+      nome: ' Rede Minas ',
+      tipo: 'rede',
+      inicio: 'emSeguida',
+      gravar: true,
+      origem: { tipo: 'arquivo', caminho: 'D:\\P\\missa.mp4' },
+      input: 'SRT-1',
+      limite: '12:00',
+      gcs: [{ chave: 'k', gcPadraoId: 'gc1', referencia: 'inicio', deslocamento: '00:00:05', duracao: '8' }],
+    };
+    expect(paraItem(f)).toEqual({
+      id: 'r2',
+      nome: 'Rede Minas',
+      tipo: 'rede',
+      inicio: { tipo: 'emSeguida' },
+      transicao: { tipo: 'corte' },
+      gravar: false,
+      gcs: [],
+    });
+  });
+
   it('item novo com início padrão "fixo" (o primeiro do dia): horário fixo, ainda sem horário; o item que existe não muda', () => {
     expect(doItem(null, 'fixo')).toEqual({ ...doItem(null), inicio: 'fixo', horario: '' });
     expect(doItem(null, 'emSeguida').inicio).toBe('emSeguida');

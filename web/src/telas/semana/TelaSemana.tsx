@@ -122,10 +122,14 @@ function jaComecaram(
   return comecados;
 }
 
-/** "Missa: trocado para ep3.mp4": o vídeo que o reescolher congelou (o do gravado, ou a reserva da live). */
+/**
+ * "Missa: trocado para ep3.mp4": o vídeo que o reescolher congelou (o do gravado, ou a reserva da live; a Rede Minas não
+ * tem arquivo).
+ */
 function textoDaTroca(item: ItemModelo, salva: GradeSalva): string {
   const congelado = salva.itens.find((x) => x.id === item.id)?.congelado ?? null;
-  const arquivo = congelado?.tipo === 'gravado' ? congelado.arquivo : (congelado?.reserva ?? null);
+  const arquivo =
+    congelado?.tipo === 'gravado' ? congelado.arquivo : congelado?.tipo === 'live' ? congelado.reserva : null;
   return arquivo === null ? `${item.nome}: episódio escolhido de novo` : `${item.nome}: trocado para ${nomeDoCaminho(arquivo.caminho)}`;
 }
 

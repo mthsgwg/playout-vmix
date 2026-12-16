@@ -86,8 +86,16 @@ export interface ItemModeloLive extends ItemModeloBase {
   reserva: Origem | null;
 }
 
+/**
+ * `api/src/grades/tipos.ts`: a Rede Minas no ar do início do item até o próximo item de horário fixo (no último item, a
+ * grade acaba no início dele). Sem arquivo, input nem reserva; a API só aceita `gravar: false` e `gcs: []`.
+ */
+export interface ItemModeloRede extends ItemModeloBase {
+  tipo: 'rede';
+}
+
 /** `api/src/grades/tipos.ts` */
-export type ItemModelo = ItemModeloGravado | ItemModeloLive;
+export type ItemModelo = ItemModeloGravado | ItemModeloLive | ItemModeloRede;
 
 /** `api/src/grades/tipos.ts`: iniciar ou parar a gravação do vMix num horário. */
 export interface GravacaoModelo {
@@ -107,7 +115,8 @@ export interface ModeloDoDia {
 /** `api/src/grades/tipos.ts`: o que o armar fixou de um item. */
 export type Congelado =
   | { tipo: 'gravado'; arquivo: Episodio }
-  | { tipo: 'live'; inputKey: string; reserva: Episodio | null };
+  | { tipo: 'live'; inputKey: string; reserva: Episodio | null }
+  | { tipo: 'rede' };
 
 /** `api/src/grades/tipos.ts`: um item da grade de uma data; `congelado` só existe na grade armada. */
 export type ItemDia = ItemModelo & { congelado: Congelado | null };
@@ -381,7 +390,7 @@ export interface ResultadoConferencia {
 export interface ItemDoRegistro {
   itemId: string;
   nome: string;
-  tipo: 'gravado' | 'live';
+  tipo: ItemModelo['tipo'];
   previstoInicio: Horario;
   previstoFim: Horario;
   realInicio: Horario;

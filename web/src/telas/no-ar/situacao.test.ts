@@ -69,6 +69,7 @@ describe('tituloDoTrecho', () => {
     expect(tituloDoTrecho({ ...ATUAL, fonte: 'contingencia', itemId: null, nome: null })).toBe('Contingência');
     expect(tituloDoTrecho({ ...ATUAL, fonte: 'contingencia', itemId: 'culto', nome: 'Culto' })).toBe('Contingência (Culto sem sinal)');
     expect(tituloDoTrecho({ ...ATUAL, fonte: 'redeMinas', itemId: null, nome: null })).toBe('Rede Minas');
+    expect(tituloDoTrecho({ ...ATUAL, fonte: 'redeMinas', itemId: 'r1', nome: 'Rede Minas da tarde' })).toBe('Rede Minas da tarde');
   });
 });
 
@@ -104,7 +105,16 @@ describe('indiceNoAr', () => {
     expect(indiceNoAr({ ...BASE, lista, agora: t('10:40'), atual: { ...live, fonte: 'reserva' } })).toBe(2);
   });
 
-  it('Rede Minas ou sem motor: nenhuma', () => {
+  it('o item Rede Minas no ar: a linha dele', () => {
+    const lista2: SituacaoNoAr['lista'] = [
+      ...lista,
+      { tipo: 'item', itemId: 'r1', nome: 'Rede Minas', inicio: t('11:30'), fim: t('12:00'), desfecho: 'ok', conflito: null },
+    ];
+    const rede: Trecho = { itemId: 'r1', nome: 'Rede Minas', fonte: 'redeMinas', inicio: t('11:30'), fim: t('12:00') };
+    expect(indiceNoAr({ ...BASE, lista: lista2, agora: t('11:40'), atual: rede })).toBe(3);
+  });
+
+  it('Rede Minas fora de um item, ou sem motor: nenhuma', () => {
     const redeMinas: Trecho = { itemId: null, nome: null, fonte: 'redeMinas', inicio: null, fim: t('10:00') };
     expect(indiceNoAr({ ...BASE, lista, agora: t('09:55'), atual: redeMinas })).toBe(-1);
     expect(indiceNoAr({ ...BASE, lista, agora: t('10:10'), atual: null })).toBe(-1);

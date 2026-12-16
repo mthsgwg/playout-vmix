@@ -8,8 +8,8 @@ export interface SeloDoItem {
 
 /**
  * Os selos de um item da lista, na ordem do protótipo: cada problema (o gravado sem vídeo é pulado; a live tem a
- * contingência e a reserva, então não diz "será pulado"), o episódio com mais de 7 dias, o conflito do plano, "gravar" e
- * a exceção da data.
+ * contingência e a reserva, e a Rede Minas não é pulada, então não dizem "será pulado"), o episódio com mais de 7 dias,
+ * o conflito do plano, "gravar" e a exceção da data.
  */
 export function selosDoItem(e: {
   item: ItemModelo;

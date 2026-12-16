@@ -18,7 +18,7 @@ export interface GcFormulario {
 /**
  * O estado do diálogo do item: tudo o que o operador digita fica em texto até salvar. Guarda os campos do gravado e os
  * da live ao mesmo tempo, para trocar de tipo (e voltar) sem perder o que já foi preenchido; `paraItem` leva só os do
- * tipo escolhido.
+ * tipo escolhido (a Rede Minas não leva nenhum, nem `gravar` nem GCs).
  */
 export interface ItemFormulario {
   /** `null`: item novo, que ganha um id ao salvar. */
@@ -131,7 +131,9 @@ export function doItem(item: ItemModelo | null, inicioPadrao: ItemFormulario['in
           pularInicio: cortePara(item.cortes?.inicioMs ?? 0),
           cortarFim: cortePara(item.cortes?.fimMs ?? 0),
         }
-      : { input: item.input, limite: item.limite, reserva: item.reserva && { ...item.reserva } }),
+      : item.tipo === 'live'
+        ? { input: item.input, limite: item.limite, reserva: item.reserva && { ...item.reserva } }
+        : {}),
     gravar: item.gravar,
     gcs: item.gcs.map((gc) => ({
       chave: novoId(),
@@ -178,6 +180,8 @@ export function paraItem(f: ItemFormulario): ItemModelo {
     const cortes = inicioMs > 0 || fimMs > 0 ? { cortes: { inicioMs, fimMs } } : {};
     return { ...base, tipo: 'gravado', origem: limparOrigem(f.origem), ...cortes };
   }
+  // A Rede Minas não grava nem tem GC: o que ficou no form de outro tipo não vai.
+  if (f.tipo === 'rede') return { ...base, tipo: 'rede', gravar: false, gcs: [] };
   return {
     ...base,
     tipo: 'live',

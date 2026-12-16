@@ -657,6 +657,119 @@ describe('DialogoItem', () => {
     expect(onSalvar).toHaveBeenCalledWith(GRAVADO);
   });
 
+  describe('escolher Rede Minas', () => {
+    const AJUDA = 'A Rede Minas fica no ar até o próximo item com horário fixo. Se for o último item, a grade acaba nele.';
+    const REDE: ItemModelo = {
+      id: 'rede1',
+      nome: 'Rede Minas da tarde',
+      tipo: 'rede',
+      inicio: { tipo: 'fixo', horario: '09:00:00' },
+      transicao: { tipo: 'corte' },
+      gravar: false,
+      gcs: [],
+    };
+
+    it('a opção vem depois de Ao vivo, e o item novo preenche o nome e mostra só a ajuda', async () => {
+      const { user, onSalvar } = abrir();
+      const tipos = screen.getAllByRole('radio').slice(0, 3).map((r) => r.parentElement?.textContent);
+      expect(tipos).toEqual(['Vídeo gravado', 'Ao vivo', 'Rede Minas']);
+
+      await user.click(screen.getByLabelText('Rede Minas'));
+      expect(screen.getByLabelText('Rede Minas')).toBeChecked();
+      expect(screen.getByLabelText('Nome')).toHaveValue('Rede Minas');
+      expect(screen.getByText(AJUDA)).toBeInTheDocument();
+      // Somem o vídeo, a entrada da live, os GCs e o "Gravar".
+      expect(screen.queryByLabelText('Vídeo')).toBeNull();
+      expect(screen.queryByLabelText('Pasta do programa (o mais recente)')).toBeNull();
+      expect(screen.queryByLabelText('Pular no começo')).toBeNull();
+      expect(screen.queryByLabelText('Entrada do vMix')).toBeNull();
+      expect(screen.queryByLabelText('Horário limite')).toBeNull();
+      expect(screen.queryByText('GCs')).toBeNull();
+      expect(screen.queryByRole('button', { name: '+ GC' })).toBeNull();
+      expect(screen.queryByText(/Gravar este item/)).toBeNull();
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      // Ficam o nome, o tipo, o início e a transição.
+      expect(screen.getByLabelText('Transição de entrada')).toBeInTheDocument();
+      expect(screen.getByLabelText('Horário fixo')).toBeInTheDocument();
+
+      await user.click(screen.getByLabelText('Horário fixo'));
+      await user.type(screen.getByLabelText('Horário de início'), '09:00');
+      await salvar(user);
+      expect(onSalvar).toHaveBeenCalledWith(
+        expect.objectContaining({ tipo: 'rede', nome: 'Rede Minas', gravar: false, gcs: [] }),
+      );
+      expect(onSalvar).toHaveBeenCalledWith({
+        id: expect.stringMatching(/^[0-9a-f]{12}$/),
+        nome: 'Rede Minas',
+        tipo: 'rede',
+        inicio: { tipo: 'fixo', horario: '09:00:00' },
+        transicao: { tipo: 'corte' },
+        gravar: false,
+        gcs: [],
+      });
+    });
+
+    it('o nome digitado fica; o nome só de espaços é trocado', async () => {
+      const { user } = abrir();
+      await user.type(screen.getByLabelText('Nome'), 'Rede da tarde');
+      await user.click(screen.getByLabelText('Rede Minas'));
+      expect(screen.getByLabelText('Nome')).toHaveValue('Rede da tarde');
+
+      await user.click(screen.getByLabelText('Vídeo gravado'));
+      await user.clear(screen.getByLabelText('Nome'));
+      await user.type(screen.getByLabelText('Nome'), '   ');
+      await user.click(screen.getByLabelText('Rede Minas'));
+      expect(screen.getByLabelText('Nome')).toHaveValue('Rede Minas');
+    });
+
+    it('abre com o item que existe e salva o mesmo item, sem GC nem Gravar', async () => {
+      const { user, onSalvar } = abrir({ inicial: REDE });
+      expect(screen.getByLabelText('Rede Minas')).toBeChecked();
+      expect(screen.getByLabelText('Nome')).toHaveValue('Rede Minas da tarde');
+      expect(screen.getByText(AJUDA)).toBeInTheDocument();
+      expect(screen.queryByText('GCs')).toBeNull();
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      await salvar(user);
+      expect(onSalvar).toHaveBeenCalledWith(REDE);
+    });
+
+    it('um gravado com GC e "gravar" que vira Rede Minas sai sem os dois', async () => {
+      const { user, onSalvar } = abrir({ inicial: { ...GRAVADO, gravar: true } });
+      await user.click(screen.getByLabelText('Rede Minas'));
+      // O nome do item fica.
+      expect(screen.getByLabelText('Nome')).toHaveValue('Missa');
+      await salvar(user);
+      expect(onSalvar).toHaveBeenCalledWith({
+        id: 'missa',
+        nome: 'Missa',
+        tipo: 'rede',
+        inicio: { tipo: 'fixo', horario: '10:00:00' },
+        transicao: { tipo: 'corte' },
+        gravar: false,
+        gcs: [],
+      });
+    });
+
+    it('não pede vídeo nem entrada: o horário fixo inválido ainda é erro', async () => {
+      const { user, onSalvar } = abrir();
+      await user.click(screen.getByLabelText('Rede Minas'));
+      await user.click(screen.getByLabelText('Horário fixo'));
+      await user.type(screen.getByLabelText('Horário de início'), '9h');
+      await salvar(user);
+      expect(screen.getByRole('alert')).toHaveTextContent('Horário de início inválido');
+      expect(onSalvar).not.toHaveBeenCalled();
+    });
+
+    it('trocar de volta para Vídeo gravado traz o vídeo e o Gravar de novo', async () => {
+      const { user } = abrir({ inicial: { ...GRAVADO, gravar: true } });
+      await user.click(screen.getByLabelText('Rede Minas'));
+      await user.click(screen.getByLabelText('Vídeo gravado'));
+      expect(screen.getByLabelText('Vídeo')).toHaveValue('D:\\P\\Missa');
+      expect(screen.getByRole('checkbox')).toBeChecked();
+      expect(screen.queryByText(AJUDA)).toBeNull();
+    });
+  });
+
   it('origem: trocar para arquivo fixo limpa o caminho', async () => {
     const { user } = abrir({ inicial: GRAVADO });
     await user.click(screen.getByLabelText('Arquivo fixo'));

@@ -30,9 +30,9 @@ export function progresso(s: SituacaoNoAr): number | null {
 }
 
 /**
- * O título do cartão "NO AR": o nome do item (gravado ou live); 'Reserva de <live>'; 'Contingência', ou
+ * O título do cartão "NO AR": o nome do item (gravado, live ou Rede Minas); 'Reserva de <live>'; 'Contingência', ou
  * 'Contingência (<live> sem sinal)' na janela de uma live (a contingência só fica no ar ali enquanto falta o sinal; com
- * sinal, a live corta na hora); 'Rede Minas'.
+ * sinal, a live corta na hora); 'Rede Minas' fora de um item (antes do primeiro, depois do último).
  */
 export function tituloDoTrecho(trecho: Trecho): string {
   switch (trecho.fonte) {
@@ -44,7 +44,7 @@ export function tituloDoTrecho(trecho: Trecho): string {
     case 'contingencia':
       return trecho.nome === null ? 'Contingência' : `Contingência (${trecho.nome} sem sinal)`;
     case 'redeMinas':
-      return 'Rede Minas';
+      return trecho.nome ?? 'Rede Minas';
   }
 }
 
@@ -57,7 +57,8 @@ export function horarioDoTrecho(trecho: Trecho): string | null {
 }
 
 /**
- * A linha da "Grade de hoje" que está no ar; -1 se nenhuma (Rede Minas, ou sem motor). Pela fonte do trecho atual, não
+ * A linha da "Grade de hoje" que está no ar; -1 se nenhuma (a Rede Minas fora de um item, ou sem motor; a do item Rede
+ * Minas tem linha, pelo `itemId`). Pela fonte do trecho atual, não
  * só pelo horário: a contingência que segura a live esperando o sinal cobre o mesmo instante que a janela da live, e só
  * uma das duas está no ar.
  */

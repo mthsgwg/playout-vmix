@@ -18,6 +18,7 @@ import { duracaoTexto, horaSegDe, msParaHms, quando, restante } from '@/lib/temp
 import { descreverTransicao, nomeDoCaminho } from '@/lib/texto';
 import { cn } from '@/lib/utils';
 import { selosDoItem } from './selos';
+import { nomeDoTipo } from './tipo-do-item';
 
 type Modo = 'modelo' | 'data';
 
@@ -125,8 +126,9 @@ function Horario({ item, previsto, modo }: { item: ItemModelo; previsto: ItemPre
 }
 
 /**
- * De onde vem o vídeo. A live: input, limite e reserva (na data, o arquivo da reserva). O gravado: a pasta ou o arquivo
- * e o vídeo do plano ("hoje seria" no modelo; "vai entrar" na data; o selo "congelado" na data armada).
+ * De onde vem o vídeo. A Rede Minas: nenhum, só diz até quando fica. A live: input, limite e reserva (na data, o arquivo
+ * da reserva). O gravado: a pasta ou o arquivo e o vídeo do plano ("hoje seria" no modelo; "vai entrar" na data; o selo
+ * "congelado" na data armada).
  */
 function Fonte({
   item,
@@ -139,6 +141,9 @@ function Fonte({
   modo: Modo;
   armada: boolean;
 }) {
+  if (item.tipo === 'rede') {
+    return <div className="text-sm">Rede Minas até o próximo horário fixo</div>;
+  }
   if (item.tipo === 'live') {
     const reserva = previsto?.reserva ?? null;
     return (
@@ -289,7 +294,7 @@ export function ListaDeItens({
                 <div>
                   <span className="font-semibold">{item.nome}</span>{' '}
                   <span className="text-xs text-muted-foreground">
-                    {`· ${item.tipo === 'live' ? 'Ao vivo' : 'Gravado'} · ${descreverTransicao(item.transicao)}`}
+                    {`· ${nomeDoTipo(item.tipo)} · ${descreverTransicao(item.transicao)}`}
                   </span>
                 </div>
                 <Fonte item={item} previsto={previsto} modo={modo} armada={armada} />

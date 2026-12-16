@@ -85,6 +85,7 @@ const CONGELADOS: Record<string, Congelado> = {
 
 /** O congelado de um item que a tela incluiu: o que o `congelar` leria (aqui, um arquivo qualquer da origem). */
 function congelar(item: ItemModelo): Congelado {
+  if (item.tipo === 'rede') return { tipo: 'rede' };
   if (item.tipo === 'live') return { tipo: 'live', inputKey: `KEY-${item.input}`, reserva: null };
   const caminho = item.origem.tipo === 'arquivo' ? item.origem.caminho : `${item.origem.caminho}\\novo.mp4`;
   return { tipo: 'gravado', arquivo: { caminho, modificadoEm: t('08:00', '2026-12-09'), tamanho: 500, duracaoMs: 10 * MIN } };
@@ -181,6 +182,7 @@ function continuacaoDe({ grade, continuacao }: NaApi): EstadoDaContinuacao {
 function previaDe({ grade, maisNovo }: NaApi): Previa[] {
   return grade.itens.map((item) => {
     const vazio = { arquivo: null, antigo: false, erro: null, maisNovo: null };
+    if (item.tipo === 'rede') return { itemId: item.id, ...vazio, reserva: null };
     if (item.tipo === 'live') {
       return { itemId: item.id, ...vazio, reserva: item.reserva === null ? null : { ...vazio } };
     }
@@ -208,9 +210,15 @@ interface CorpoDoPut {
   versao: number | null;
 }
 
-/** O que o `congelar` lê do item: a origem do gravado; o input e a reserva da live (`armada.service.ts`). */
+/** O que o `congelar` lê do item: a origem do gravado; o input e a reserva da live; nada na Rede Minas (`armada.service.ts`). */
 const oQueCongelaLe = (item: ItemModelo): string =>
-  estavel(item.tipo === 'gravado' ? { origem: item.origem } : { input: item.input, reserva: item.reserva });
+  estavel(
+    item.tipo === 'gravado'
+      ? { origem: item.origem }
+      : item.tipo === 'live'
+        ? { input: item.input, reserva: item.reserva }
+        : {},
+  );
 
 /**
  * A API das grades como os controllers a respondem (`grades.controller.ts`, `grades.service.ts`, `armada.service.ts`,

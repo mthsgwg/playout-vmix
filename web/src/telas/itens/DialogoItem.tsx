@@ -18,6 +18,9 @@ const CLASSE_DA_LISTA =
 
 type Mudar = (mudanca: Partial<ItemFormulario>) => void;
 
+/** O nome que o item Rede Minas ganha ao ser escolhido, se o operador ainda não deu um. */
+const NOME_DA_REDE_MINAS = 'Rede Minas';
+
 /** Rótulo em cima, o campo e, se houver, a dica embaixo. */
 function Campo({ id, rotulo, dica, children }: { id: string; rotulo: string; dica?: string; children: ReactNode }) {
   return (
@@ -249,6 +252,9 @@ export function DialogoItem({
   const [erros, setErros] = useState<string[]>([]);
   const [salvando, setSalvando] = useState(false);
   const mudar: Mudar = (mudanca) => setF((antes) => ({ ...antes, ...mudanca }));
+  /** Com o nome vazio, a Rede Minas já vem com o nome dela; o que o operador digitou fica. */
+  const escolherRedeMinas = () =>
+    mudar(f.nome.trim() === '' ? { tipo: 'rede', nome: NOME_DA_REDE_MINAS } : { tipo: 'rede' });
 
   const salvar = async () => {
     const problema = validarItem(f);
@@ -287,6 +293,9 @@ export function DialogoItem({
               </Opcao>
               <Opcao name={`${id}-tipo`} checked={f.tipo === 'live'} onChange={() => mudar({ tipo: 'live' })}>
                 Ao vivo
+              </Opcao>
+              <Opcao name={`${id}-tipo`} checked={f.tipo === 'rede'} onChange={escolherRedeMinas}>
+                Rede Minas
               </Opcao>
             </div>
           </div>
@@ -354,7 +363,7 @@ export function DialogoItem({
           </Campo>
 
           <div className="col-span-2 border-t border-border pt-4">
-            {f.tipo === 'gravado' ? (
+            {f.tipo === 'gravado' && (
               <>
                 <CampoOrigem
                   rotulo="Vídeo"
@@ -364,26 +373,35 @@ export function DialogoItem({
                 />
                 <CamposDeCorte f={f} data={data} mudar={mudar} />
               </>
-            ) : (
-              <CamposDaLive f={f} data={data} mudar={mudar} />
+            )}
+            {f.tipo === 'live' && <CamposDaLive f={f} data={data} mudar={mudar} />}
+            {f.tipo === 'rede' && (
+              <p className="text-sm text-muted-foreground">
+                A Rede Minas fica no ar até o próximo item com horário fixo. Se for o último item, a grade acaba nele.
+              </p>
             )}
           </div>
 
-          <div className="col-span-2 border-t border-border pt-4">
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="accent-primary"
-                checked={f.gravar}
-                onChange={(e) => mudar({ gravar: e.target.checked })}
-              />
-              Gravar este item (o vMix grava a saída do programa enquanto ele está no ar)
-            </label>
-          </div>
+          {/* A Rede Minas não grava nem tem GC (a API recusa os dois). */}
+          {f.tipo !== 'rede' && (
+            <>
+              <div className="col-span-2 border-t border-border pt-4">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="accent-primary"
+                    checked={f.gravar}
+                    onChange={(e) => mudar({ gravar: e.target.checked })}
+                  />
+                  Gravar este item (o vMix grava a saída do programa enquanto ele está no ar)
+                </label>
+              </div>
 
-          <div className="col-span-2 border-t border-border pt-4">
-            <GcsDoItem gcs={f.gcs} mudar={mudar} />
-          </div>
+              <div className="col-span-2 border-t border-border pt-4">
+                <GcsDoItem gcs={f.gcs} mudar={mudar} />
+              </div>
+            </>
+          )}
         </div>
 
         {erros.length > 0 && (

@@ -8,6 +8,7 @@ import { dataBr, hora } from '@/lib/tempo';
 import { DialogoItem } from '@/telas/itens/DialogoItem';
 import { incluir, tirar, trocar } from '@/telas/itens/editar-lista';
 import { GravacoesSoltas } from '@/telas/itens/GravacoesSoltas';
+import { nomeDoTipo } from '@/telas/itens/tipo-do-item';
 import { CaixaDoArmar } from './CaixaDoArmar';
 
 /** O que a continuação manda, além da versão: só os itens e as gravações novos. */
@@ -142,7 +143,7 @@ export function ContinuarGrade({
               <div className="min-w-0 flex-1">
                 <span className="font-semibold">{item.nome}</span>{' '}
                 <span className="text-xs text-muted-foreground">
-                  {`(novo) · ${item.tipo === 'live' ? 'Ao vivo' : 'Gravado'}`}
+                  {`(novo) · ${nomeDoTipo(item.tipo)}`}
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-1">

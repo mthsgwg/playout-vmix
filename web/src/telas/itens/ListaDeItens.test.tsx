@@ -312,6 +312,42 @@ describe('ListaDeItens — modo data', () => {
   });
 });
 
+describe('ListaDeItens — o item Rede Minas', () => {
+  const REDE: ItemModelo = {
+    id: 'rede1',
+    nome: 'Rede Minas da tarde',
+    tipo: 'rede',
+    inicio: { tipo: 'fixo', horario: '11:00:00' },
+    transicao: { tipo: 'corte' },
+    gravar: false,
+    gcs: [],
+  };
+
+  it('a linha mostra Rede Minas como tipo e a fonte "até o próximo horário fixo"', () => {
+    desenhar({ itens: [MISSA, REDE], plano: { ...PLANO, itens: [PLANO.itens[0]] } });
+    expect(within(linha('Rede Minas da tarde')).getByText('· Rede Minas · corte')).toBeInTheDocument();
+    expect(within(linha('Rede Minas da tarde')).getByText('Rede Minas até o próximo horário fixo')).toBeInTheDocument();
+  });
+
+  it('no modelo também, e sem pasta, arquivo, input nem reserva', () => {
+    desenhar({ modo: 'modelo', dia: 'sábado', itens: [REDE], plano: undefined });
+    const l = linha('Rede Minas da tarde');
+    expect(l).toHaveTextContent('Rede Minas até o próximo horário fixo');
+    expect(l).not.toHaveTextContent(/Input|Reserva|📁|🎞|hoje seria/);
+  });
+
+  it('armada: o congelado do item não pede o selo "congelado" nem o aviso de episódio', () => {
+    desenhar({
+      itens: [MISSA, REDE],
+      plano: { ...PLANO, itens: [PLANO.itens[0]] },
+      armada: true,
+      previa: [previaDe('missa'), previaDe('rede1')],
+    });
+    expect(within(linha('Rede Minas da tarde')).queryByText('congelado')).toBeNull();
+    expect(within(linha('Rede Minas da tarde')).queryByRole('button', { name: /Trocar para este/ })).toBeNull();
+  });
+});
+
 describe('ListaDeItens — modo modelo', () => {
   it('o fixo com o horário dele e o em seguida com o segundo previsto, sem "≈"', () => {
     desenhar({ modo: 'modelo', dia: 'sábado', plano: PLANO_COM_SEGUNDOS });

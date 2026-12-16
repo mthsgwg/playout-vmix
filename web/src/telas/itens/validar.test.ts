@@ -49,6 +49,11 @@ describe('validarItem', () => {
     expect(validarItem({ ...VALIDO, cortarFim: 'abc' })).toBe('Corte inválido (use mm:ss ou hh:mm:ss).');
   });
 
+  it('a Rede Minas ainda pede nome e horário de início válidos', () => {
+    expect(validarItem({ ...VALIDO, tipo: 'rede', nome: ' ' })).toBe('Dê um nome ao item.');
+    expect(validarItem({ ...VALIDO, tipo: 'rede', horario: '25:00' })).toBe('Horário de início inválido (use HH:MM ou HH:MM:SS).');
+  });
+
   it('o primeiro problema é o que aparece', () => {
     expect(validarItem({ ...VALIDO, nome: '', horario: 'x', gcs: [{ ...GC, gcPadraoId: '' }] })).toBe('Dê um nome ao item.');
   });
@@ -70,5 +75,7 @@ describe('validarItem', () => {
     ['a live com o caminho do gravado vazio', { ...LIVE, origem: { tipo: 'pasta', caminho: '' } }],
     ['a live em seguida: o limite não se compara a início nenhum', { ...LIVE, inicio: 'emSeguida', limite: '00:30' }],
     ['o gravado com input e limite vazios', { input: '', limite: '' }],
+    ['a Rede Minas sem vídeo, input nem limite', { tipo: 'rede', origem: { tipo: 'pasta', caminho: '' }, input: '', limite: '' }],
+    ['a Rede Minas com o GC inválido que ficou no form (o item não leva GC)', { tipo: 'rede', gcs: [{ ...GC, gcPadraoId: '' }] }],
   ])('%s passa', (_, mudanca) => expect(validarItem({ ...VALIDO, ...mudanca })).toBeNull());
 });
