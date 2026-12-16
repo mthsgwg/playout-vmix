@@ -38,8 +38,11 @@ A grade do exemplo:
     (R3).
   - Se é em seguida, a Rede Minas entra quando o item anterior acaba (às 8h52).
 - **Fim.** A Rede Minas fica no ar até o horário do **próximo item FIXO**. Por isso o item seguinte ao Rede Minas
-  **precisa ser FIXO**, e o item Rede Minas **não pode ser o último** da grade: depois do último, a grade já fica na
-  Rede Minas (R6). A validação recusa as duas coisas com um problema novo.
+  **precisa ser FIXO**; a validação recusa um item EM SEGUIDA depois dele com um problema novo.
+- **Rede Minas como último item** (decisão minha): a grade acaba no início dele, e a Rede Minas fica no ar como depois
+  de qualquer último item (R6). Serve para "volta para a rede às 9h" no fim do dia (a sobra antes das 9h é
+  contingência, R3) e para o operador apagar o resto do dia com a Rede Minas já no ar: a edição apaga os itens
+  seguintes, e a grade acaba ali.
 - **Entrada.** A Rede Minas entra com a transição do item (corte, fade ou stinger), como os outros itens.
 - **Corte por FIXO.** Se o item anterior passa da hora, o item Rede Minas FIXO o corta na hora, como qualquer FIXO (R1,
   R4).
@@ -88,8 +91,8 @@ A grade do exemplo:
 ## Anti-objetivos
 
 - O trecho em rede **nunca** vira contingência.
-- A grade **nunca** dá "fim da grade" (fase `encerrada`, resumo no Telegram) no item Rede Minas: só depois do último
-  item.
+- A grade **nunca** dá "fim da grade" (fase `encerrada`, resumo no Telegram) num item Rede Minas que tem outro item
+  depois dele.
 
 ## Restrições
 
