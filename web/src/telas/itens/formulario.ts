@@ -89,8 +89,17 @@ export const novoGc = (): GcFormulario => ({
 });
 
 /**
+ * O início com que abre o item novo, que entra no fim da lista `itens`: horário fixo para o primeiro (que precisa de um)
+ * e para o que vem depois de uma Rede Minas (ela fica no ar até o próximo FIXO, e a API recusa um item em seguida ali);
+ * em seguida nos outros.
+ */
+export function inicioPadraoDoNovo(itens: readonly Pick<ItemModelo, 'tipo'>[]): ItemFormulario['inicio'] {
+  return itens.length === 0 || itens[itens.length - 1].tipo === 'rede' ? 'fixo' : 'emSeguida';
+}
+
+/**
  * O form de um item que existe; sem item (`null`), o de um item novo: gravado, `inicioPadrao` (em seguida, se não vier;
- * horário fixo para o primeiro do dia, que precisa de um), corte, pasta vazia, sem GC. O item que existe fica com o
+ * `inicioPadraoDoNovo` diz quando é fixo), corte, pasta vazia, sem GC. O item que existe fica com o
  * início dele.
  */
 export function doItem(item: ItemModelo | null, inicioPadrao: ItemFormulario['inicio'] = 'emSeguida'): ItemFormulario {

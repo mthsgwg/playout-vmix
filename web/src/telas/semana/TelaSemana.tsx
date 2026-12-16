@@ -29,6 +29,7 @@ import { DIAS, dataBr, dataCurta, dataDe, diaDaSemana, instante, somarDias } fro
 import { nomeDoCaminho } from '@/lib/texto';
 import { DialogoItem } from '@/telas/itens/DialogoItem';
 import { descer, incluir, subir, tirar, trocar } from '@/telas/itens/editar-lista';
+import { inicioPadraoDoNovo } from '@/telas/itens/formulario';
 import { GravacoesSoltas } from '@/telas/itens/GravacoesSoltas';
 import { ListaDeItens } from '@/telas/itens/ListaDeItens';
 import { CabecalhoDaData } from './CabecalhoDaData';
@@ -427,8 +428,8 @@ function DataEscolhida({ data, agora }: { data: string; agora: number }) {
               : `Editar "${editando.item.nome}" em ${dataBr(data)}`
           }
           inicial={editando.item}
-          // O primeiro item da grade precisa de horário fixo: o novo numa grade vazia já vem com ele.
-          inicioPadrao={grade.itens.length === 0 ? 'fixo' : 'emSeguida'}
+          // O primeiro item da grade precisa de horário fixo, e o que vem depois de uma Rede Minas também.
+          inicioPadrao={inicioPadraoDoNovo(grade.itens)}
           data={data}
           onSalvar={(item) => salvarDoDialogo(editando.item, item)}
           onFechar={() => setEditando(null)}

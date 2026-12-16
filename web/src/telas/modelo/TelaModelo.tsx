@@ -9,6 +9,7 @@ import { Cartao } from '@/componentes/ui/cartao';
 import { DIAS, DIAS_CURTOS, dataDe, diaDaSemana, somarDias } from '@/lib/tempo';
 import { cn } from '@/lib/utils';
 import { DialogoItem } from '@/telas/itens/DialogoItem';
+import { inicioPadraoDoNovo } from '@/telas/itens/formulario';
 import { descer, incluir, subir, tirar, trocar } from '@/telas/itens/editar-lista';
 import { GravacoesSoltas } from '@/telas/itens/GravacoesSoltas';
 import { ListaDeItens } from '@/telas/itens/ListaDeItens';
@@ -215,8 +216,8 @@ function Modelos({ modelos }: { modelos: readonly ModeloDoDia[] }) {
               : `Editar "${editando.item.nome}" (modelo de ${nome})`
           }
           inicial={editando.item}
-          // O primeiro item do dia precisa de horário fixo: o novo num dia vazio já vem com ele.
-          inicioPadrao={itens.length === 0 ? 'fixo' : 'emSeguida'}
+          // O primeiro item do dia precisa de horário fixo, e o que vem depois de uma Rede Minas também.
+          inicioPadrao={inicioPadraoDoNovo(itens)}
           data={proximaDataDoDia(dia)}
           onSalvar={(item) => salvarDoDialogo(editando.item, item)}
           onFechar={() => setEditando(null)}

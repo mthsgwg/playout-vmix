@@ -53,6 +53,16 @@ const JORNAL: ItemModelo = {
   gcs: [],
 };
 
+const REDE_DA_TARDE: ItemModelo = {
+  id: 'rede-tarde',
+  nome: 'Rede Minas',
+  tipo: 'rede',
+  inicio: { tipo: 'fixo', horario: '11:00:00' },
+  transicao: { tipo: 'corte' },
+  gravar: false,
+  gcs: [],
+};
+
 const semModelo = (diaSemana: number): ModeloDoDia => ({ diaSemana, itens: [], gravacoes: [], versao: null });
 const doSabado = (itens: ItemModelo[], extra: Partial<ModeloDoDia> = {}): ModeloDoDia => ({
   diaSemana: 6,
@@ -530,6 +540,15 @@ describe('Tela Grade modelo — o diálogo do item', () => {
     expect(itens.slice(0, 2)).toEqual([MISSA, NOVELA]);
     expect(itens[2]).toMatchObject({ nome: 'Extra', inicio: { tipo: 'emSeguida' }, origem: { tipo: 'pasta', caminho: 'D:\\P\\Extra' } });
     expect(await achar('Extra')).toBeInTheDocument();
+  });
+
+  it('+ Item depois de um item Rede Minas: o novo já vem com horário fixo (a Rede Minas fica no ar até ele)', async () => {
+    const { user } = abrir({ modelos: { 6: doSabado([MISSA, REDE_DA_TARDE]) } });
+    await achar('Rede Minas');
+    await user.click(screen.getByRole('button', { name: '+ Item' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Novo item no modelo de sábado' });
+    expect(within(dialogo).getByLabelText('Horário fixo')).toBeChecked();
+    expect(within(dialogo).getByLabelText('Em seguida')).not.toBeChecked();
   });
 
   it('+ Item num dia sem itens: o primeiro item já vem com horário fixo (o primeiro do dia precisa de um)', async () => {

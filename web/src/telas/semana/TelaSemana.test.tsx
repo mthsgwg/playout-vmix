@@ -70,6 +70,15 @@ const JORNAL: ItemModelo = {
   gcs: [],
 };
 const DO_MODELO = [MISSA, NOVELA, JORNAL];
+const REDE_DA_TARDE: ItemModelo = {
+  id: 'rede-tarde',
+  nome: 'Rede Minas',
+  tipo: 'rede',
+  inicio: { tipo: 'fixo', horario: '13:00:00' },
+  transicao: { tipo: 'corte' },
+  gravar: false,
+  gcs: [],
+};
 
 const EP2: InfoArquivo = { caminho: 'D:\\P\\Missa\\ep2.mp4', modificadoEm: t('08:00', '2026-12-09'), tamanho: 1000 };
 const EP3: InfoArquivo = { caminho: 'D:\\P\\Missa\\ep3.mp4', modificadoEm: t('09:00', '2026-12-11'), tamanho: 2000 };
@@ -877,6 +886,15 @@ describe('Tela Fim de semana — os itens', () => {
     expect(await within(await achar('Extra')).findByText('incluído só nesta data')).toBeInTheDocument();
   });
 
+  it('+ Incluir item depois de um item Rede Minas: o novo já vem com horário fixo (a Rede Minas fica no ar até ele)', async () => {
+    const { user } = abrir({ grades: [naoArmada(SABADO, [MISSA, REDE_DA_TARDE])] });
+    await achar('Rede Minas');
+    await user.click(screen.getByRole('button', { name: '+ Incluir item nesta data' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Incluir item em 12/12/2026' });
+    expect(within(dialogo).getByLabelText('Horário fixo')).toBeChecked();
+    expect(within(dialogo).getByLabelText('Em seguida')).not.toBeChecked();
+  });
+
   it('+ Incluir item numa grade sem itens: o primeiro já vem com horário fixo', async () => {
     const { user, chamadas } = abrir({ grades: [naoArmada(SABADO, [])] });
     await screen.findByText('Grade vazia.');
@@ -1087,6 +1105,22 @@ describe('Tela Fim de semana — continuar a grade', () => {
     expect(await botaoContinuar()).toBeEnabled();
     expect(chamadas(`POST /grades/${SABADO}/continuar`)).toHaveLength(0);
     expect(chamadas(`PUT /grades/${SABADO}`)).toHaveLength(0);
+  });
+
+  it('continuar: o item novo depois de um item Rede Minas novo já vem com horário fixo', async () => {
+    const { user } = abrir({ grades: [terminada()] });
+    await user.click(await botaoContinuar());
+    await user.click(painel().getByRole('button', { name: '+ Incluir item' }));
+    const dialogo = screen.getByRole('dialog', { name: 'Incluir item em 12/12/2026' });
+    await user.click(within(dialogo).getByLabelText('Rede Minas'));
+    await user.type(within(dialogo).getByLabelText('Horário de início'), '16:00');
+    await user.click(within(dialogo).getByRole('button', { name: 'Salvar' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(itensNovos()).toEqual(['Rede Minas']);
+
+    await user.click(painel().getByRole('button', { name: '+ Incluir item' }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('Horário fixo')).toBeChecked();
+    expect(within(screen.getByRole('dialog')).getByLabelText('Em seguida')).not.toBeChecked();
   });
 
   it('um item novo ao vivo aparece como "Ao vivo" no painel', async () => {

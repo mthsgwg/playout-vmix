@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ItemModelo } from '@/api/tipos';
-import { doItem, lerCorte, novoGc, paraItem, segundosParaMs, type ItemFormulario } from './formulario';
+import { doItem, inicioPadraoDoNovo, lerCorte, novoGc, paraItem, segundosParaMs, type ItemFormulario } from './formulario';
 
 describe('doItem e paraItem', () => {
   it('ida e volta de um item com GC e fade', () => {
@@ -309,4 +309,28 @@ describe('segundosParaMs', () => {
   it.each(['', ' ', '0', '-1', 'abc', '0.0001', '1s', 'Infinity'])('"%s" não é uma duração', (texto) =>
     expect(segundosParaMs(texto)).toBeNull(),
   );
+});
+
+describe('inicioPadraoDoNovo', () => {
+  const GRAVADO: Pick<ItemModelo, 'tipo'> = { tipo: 'gravado' };
+  const LIVE: Pick<ItemModelo, 'tipo'> = { tipo: 'live' };
+  const REDE: Pick<ItemModelo, 'tipo'> = { tipo: 'rede' };
+
+  it('a lista vazia: o primeiro item precisa de horário fixo', () => {
+    expect(inicioPadraoDoNovo([])).toBe('fixo');
+  });
+
+  it('depois de um gravado ou de uma live: em seguida', () => {
+    expect(inicioPadraoDoNovo([GRAVADO])).toBe('emSeguida');
+    expect(inicioPadraoDoNovo([GRAVADO, LIVE])).toBe('emSeguida');
+  });
+
+  it('depois de uma Rede Minas (o último da lista): fixo, porque a Rede Minas fica no ar até o FIXO seguinte', () => {
+    expect(inicioPadraoDoNovo([REDE])).toBe('fixo');
+    expect(inicioPadraoDoNovo([GRAVADO, REDE])).toBe('fixo');
+  });
+
+  it('uma Rede Minas no meio da lista não conta: o novo entra no fim, depois do último', () => {
+    expect(inicioPadraoDoNovo([REDE, GRAVADO])).toBe('emSeguida');
+  });
 });

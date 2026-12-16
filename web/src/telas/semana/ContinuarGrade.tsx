@@ -7,6 +7,7 @@ import { Selo } from '@/componentes/ui/selo';
 import { dataBr, hora } from '@/lib/tempo';
 import { DialogoItem } from '@/telas/itens/DialogoItem';
 import { incluir, tirar, trocar } from '@/telas/itens/editar-lista';
+import { inicioPadraoDoNovo } from '@/telas/itens/formulario';
 import { GravacoesSoltas } from '@/telas/itens/GravacoesSoltas';
 import { nomeDoTipo } from '@/telas/itens/tipo-do-item';
 import { CaixaDoArmar } from './CaixaDoArmar';
@@ -198,8 +199,9 @@ export function ContinuarGrade({
               : `Editar "${editando.item.nome}" em ${dataBr(data)}`
           }
           inicial={editando.item}
-          // O primeiro item novo precisa de horário fixo: a Rede Minas fica no ar até ele.
-          inicioPadrao={itens.length === 0 ? 'fixo' : 'emSeguida'}
+          // O primeiro item novo precisa de horário fixo (a Rede Minas fica no ar até ele), e o que vem depois de um item
+          // Rede Minas novo também.
+          inicioPadrao={inicioPadraoDoNovo(itens)}
           data={data}
           onSalvar={(item) => salvarDoDialogo(editando.item, item)}
           onFechar={() => setEditando(null)}
