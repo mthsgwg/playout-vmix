@@ -47,9 +47,19 @@ function cargasEm(linha: Linha, agora: Instante, tempos: Tempos): Carga[] {
   return [...cargas.values()];
 }
 
-/** Fim do conteúdo próprio do item: fim do arquivo (gravado, contado da entrada real) ou horário limite (live). */
+/**
+ * Fim do conteúdo próprio do item: fim do arquivo (gravado, contado da entrada real) ou horário limite (live). O item
+ * Rede Minas não tem GCs (nada mede a partir do fim dele); o `inicioNoAr` só completa o `switch`.
+ */
 function fimReferencia(item: Item, inicioNoAr: Instante): Instante {
-  return item.tipo === 'gravado' ? inicioNoAr + item.arquivo.duracaoMs : item.limite;
+  switch (item.tipo) {
+    case 'gravado':
+      return inicioNoAr + item.arquivo.duracaoMs;
+    case 'live':
+      return item.limite;
+    case 'rede':
+      return inicioNoAr;
+  }
 }
 
 /**

@@ -17,9 +17,19 @@ export function planoNominal(grade: GradeDoDia, tempos: Tempos): Linha {
   return linhaDoTempo(grade, fatos, tempos);
 }
 
-/** Onde o item terminaria se nada o cortasse: fim do arquivo (gravado) ou horário limite (live). */
+/**
+ * Onde o item terminaria se nada o cortasse: fim do arquivo (gravado), horário limite (live) ou, na Rede Minas, o fim da
+ * janela (ela fica no ar até o próximo FIXO, então nunca passa dele).
+ */
 function fimNatural(item: Item, janela: JanelaItem): Instante {
-  return item.tipo === 'gravado' ? janela.inicio + item.arquivo.duracaoMs : item.limite;
+  switch (item.tipo) {
+    case 'gravado':
+      return janela.inicio + item.arquivo.duracaoMs;
+    case 'live':
+      return item.limite;
+    case 'rede':
+      return janela.fim;
+  }
 }
 
 /**

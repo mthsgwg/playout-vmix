@@ -11,7 +11,8 @@ export type Problema =
         | 'fixosForaDeOrdem'
         | 'limiteInvalido'
         | 'duracaoInvalida'
-        | 'gcInvalido';
+        | 'gcInvalido'
+        | 'redeSemFixoDepois';
       itemId: string;
     };
 
@@ -21,7 +22,7 @@ const FORMATO_DATA = /^\d{4}-\d{2}-\d{2}$/;
 function valoresDoItem(item: Item): number[] {
   const valores = item.inicio.tipo === 'fixo' ? [item.inicio.horario] : [];
   if (item.tipo === 'gravado') valores.push(item.arquivo.duracaoMs);
-  else {
+  else if (item.tipo === 'live') {
     valores.push(item.limite);
     if (item.reserva) valores.push(item.reserva.duracaoMs);
   }
@@ -73,6 +74,11 @@ export function validarGrade(grade: GradeDoDia): Problema[] {
     }
 
     if (!item.gcs.every(gcValido)) problemas.push({ tipo: 'gcInvalido', itemId: item.id });
+
+    // A Rede Minas fica no ar até o próximo FIXO: um EM SEGUIDA depois dela não teria quando entrar.
+    if (item.tipo === 'rede' && grade.itens[indice + 1]?.inicio.tipo === 'emSeguida') {
+      problemas.push({ tipo: 'redeSemFixoDepois', itemId: item.id });
+    }
   });
 
   return problemas;

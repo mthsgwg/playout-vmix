@@ -8,6 +8,7 @@ const TEXTO_DO_PROBLEMA: Record<Exclude<Problema['tipo'], 'gradeVazia' | 'dataIn
   limiteInvalido: 'o limite da live precisa ser depois do início dela',
   duracaoInvalida: 'a duração do arquivo precisa ser maior que zero',
   gcInvalido: 'GC com deslocamento negativo ou duração zero',
+  redeSemFixoDepois: 'o item seguinte a uma Rede Minas precisa ter horário fixo (a Rede Minas fica no ar até ele)',
 };
 
 /** O problema que o `validarGrade` achou, em português, para o ensaio e para a API mostrarem. */

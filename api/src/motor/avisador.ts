@@ -67,8 +67,14 @@ export function descreverNoAr(grade: GradeDoDia, linha: Linha, agora: Instante):
       return `${nomeDe(grade, fonte.itemId)} no ar`;
     case 'reserva':
       return `reserva de ${nomeDe(grade, fonte.itemId)} no ar`;
-    case 'redeMinas':
-      return 'Rede Minas no ar';
+    case 'redeMinas': {
+      // A Rede Minas de um item (a do meio da grade) diz até quando fica e o que vem; a de antes e depois da grade, não.
+      const { itemId, fim } = segmentos[i];
+      if (itemId === null) return 'Rede Minas no ar';
+      const indice = grade.itens.findIndex((it) => it.id === itemId);
+      const proximo = grade.itens[indice + 1];
+      return `Rede Minas no ar até ${hora(fim)}${proximo ? ` (${proximo.nome})` : ''}`;
+    }
     case 'contingencia': {
       // Contingências seguidas (queda da live + sobra antes do fixo) contam como uma só.
       let ultimo = i;

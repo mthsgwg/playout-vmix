@@ -1,6 +1,7 @@
 import { conflitos, TEMPOS_PADRAO } from '../motor';
-import { gravado, grade, live } from '../motor/testes/fabricas';
+import { gravado, grade, live, rede } from '../motor/testes/fabricas';
 import { h } from '../motor/testes/tempo';
+import { descreverProblema } from '../runtime/textos-da-grade';
 import { textoDoConflito, textoDoProblemaDeEdicao } from './textos';
 
 describe('textoDoConflito', () => {
@@ -16,6 +17,11 @@ describe('textoDoConflito', () => {
     const [conflito] = conflitos(g, TEMPOS_PADRAO);
     expect(conflito.tipo).toBe('invadeFixo');
     expect(textoDoConflito(conflito, g)).toBe('live "L": o limite 11h20 passa do próximo fixo (11h00)');
+  });
+
+  it('o item Rede Minas nunca invade o fixo: o conflito dele é um erro, não um texto', () => {
+    const g = grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]);
+    expect(() => textoDoConflito({ tipo: 'invadeFixo', itemId: 'R', excessoMs: 60_000 }, g)).toThrow(/Rede Minas "R"/);
   });
 
   it('item pulado', () => {
@@ -58,5 +64,12 @@ describe('textoDoProblemaDeEdicao', () => {
   it('muda uma gravação que já passou', () =>
     expect(textoDoProblemaDeEdicao({ tipo: 'mudaGravacaoPassada', horario: h('09:55') }, antiga, nova)).toBe(
       'a gravação das 09h55 já passou e não pode mudar',
+    ));
+});
+
+describe('descreverProblema', () => {
+  it('Rede Minas seguida de um item em seguida', () =>
+    expect(descreverProblema({ tipo: 'redeSemFixoDepois', itemId: 'R' })).toBe(
+      'item "R": o item seguinte a uma Rede Minas precisa ter horário fixo (a Rede Minas fica no ar até ele)',
     ));
 });

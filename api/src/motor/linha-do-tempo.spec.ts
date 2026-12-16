@@ -1,8 +1,8 @@
-import { Fato, TEMPOS_PADRAO } from './tipos';
+import { Fato, Segmento, TEMPOS_PADRAO } from './tipos';
 import { linhaDoTempo } from './linha-do-tempo';
-import { falha, gravado, grade, live, reserva, sinal, video } from './testes/fabricas';
+import { falha, gravado, grade, live, rede, reserva, sinal, video } from './testes/fabricas';
 import { faixas } from './testes/faixas';
-import { h } from './testes/tempo';
+import { h, hms } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
 
@@ -862,5 +862,65 @@ describe('linhaDoTempo — contingência sai no fim do vídeo', () => {
       ]);
       expect(l.janelas[0]).toMatchObject({ fim: h('11:00'), inicioNoAr: null, desfecho: 'semSinal' });
     });
+  });
+});
+
+describe('item Rede Minas', () => {
+  /** Cada segmento como `[início, fim, fonte, itemId]`, com as horas de `hms`. */
+  const lidos = (segmentos: Segmento[]) =>
+    segmentos.map((s) => [hms(s.inicio), hms(s.fim), s.fonte.tipo, s.itemId]);
+  const G = () => grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]);
+
+  it('fixo: a sobra antes é contingência e a Rede Minas vai até o próximo fixo', () => {
+    const l = linhaDoTempo(G(), [], T);
+    expect(lidos(l.segmentos)).toEqual([
+      ['…', '08:00:00', 'redeMinas', null],
+      ['08:00:00', '08:50:00', 'gravado', 'A'],
+      ['08:50:00', '09:00:00', 'contingencia', null],
+      ['09:00:00', '14:00:00', 'redeMinas', 'R'],
+      ['14:00:00', '14:30:00', 'gravado', 'B'],
+      ['14:30:00', '…', 'redeMinas', null],
+    ]);
+    expect(l.janelas[1]).toEqual({ itemId: 'R', inicio: h('09:00'), fim: h('14:00'), inicioNoAr: h('09:00'), desfecho: 'ok' });
+  });
+
+  it('em seguida: entra quando o anterior acaba, sem contingência', () => {
+    const l = linhaDoTempo(grade([gravado('A', 50, '08:00'), rede('R'), gravado('B', 30, '14:00')]), [], T);
+    expect(l.janelas[1]).toEqual({ itemId: 'R', inicio: h('08:50'), fim: h('14:00'), inicioNoAr: h('08:50'), desfecho: 'ok' });
+    expect(l.segmentos.map((seg) => seg.fonte.tipo)).not.toContain('contingencia');
+  });
+
+  it('entra com a transição do item', () => {
+    const fade = { tipo: 'fade', duracaoMs: 1_000 } as const;
+    const l = linhaDoTempo(grade([gravado('A', 50, '08:00'), rede('R', '09:00', { transicao: fade }), gravado('B', 30, '14:00')]), [], T);
+    expect(l.segmentos.find((seg) => seg.itemId === 'R')?.entrada).toEqual(fade);
+  });
+
+  it('último item: a grade acaba no início dele', () => {
+    const l = linhaDoTempo(grade([gravado('A', 50, '08:00'), rede('R', '09:00')]), [], T);
+    expect(lidos(l.segmentos)).toEqual([
+      ['…', '08:00:00', 'redeMinas', null],
+      ['08:00:00', '08:50:00', 'gravado', 'A'],
+      ['08:50:00', '09:00:00', 'contingencia', null],
+      ['09:00:00', '…', 'redeMinas', null],
+    ]);
+    expect(l.janelas[1]).toEqual({ itemId: 'R', inicio: h('09:00'), fim: h('09:00'), inicioNoAr: h('09:00'), desfecho: 'ok' });
+  });
+
+  it('em seguida de uma live sem sinal: entra no fim do vídeo da contingência', () => {
+    const g = grade([live('L', 'SRT1', '10:00', '10:30'), rede('R'), gravado('B', 30, '14:00')]);
+    const l = linhaDoTempo(g, [video('10:29:50', '10:30:20', '10:29:51')], T);
+    expect(l.janelas[1].inicio).toBe(h('10:30:20') - T.antecipacaoSaidaMs);
+  });
+
+  it('fixo: corta o programa que passa da hora', () => {
+    const l = linhaDoTempo(grade([gravado('A', 70, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]), [], T);
+    expect(l.janelas[0]).toMatchObject({ itemId: 'A', fim: h('09:00'), desfecho: 'cortadoPorFixo' });
+    expect(l.janelas[1].inicio).toBe(h('09:00'));
+  });
+
+  it('pulado: não cabe antes do próximo fixo', () => {
+    const l = linhaDoTempo(grade([gravado('A', 70, '08:00'), rede('R'), gravado('B', 30, '09:00')]), [], T);
+    expect(l.janelas[1].desfecho).toBe('pulado');
   });
 });

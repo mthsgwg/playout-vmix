@@ -7,6 +7,7 @@ import {
   Item,
   ItemGravado,
   ItemLive,
+  ItemRede,
   JanelaItem,
   Linha,
   Segmento,
@@ -93,6 +94,23 @@ function trechoGravado(item: ItemGravado, inicio: Instante, proximoFixo: Instant
         ]
       : [],
     janela: { itemId: item.id, inicio, fim, inicioNoAr: noAr ? inicio : null, desfecho },
+  };
+}
+
+/**
+ * A Rede Minas do item, de `inicio` até o próximo FIXO (a Rede Minas no ar, com a transição do item). Sem FIXO depois
+ * (`Infinity`: o último item), a grade acaba no início dele: sem segmento, e a Rede Minas que fecha o dia segue dali.
+ * Não tem arquivo nem sinal que falhe: o desfecho é sempre `ok`.
+ */
+function trechoRede(item: ItemRede, inicio: Instante, proximoFixo: Instante): Trecho {
+  const ultimo = proximoFixo === Infinity;
+  const fim = ultimo ? inicio : proximoFixo;
+  return {
+    fim,
+    segmentos: ultimo
+      ? []
+      : [{ inicio, fim, fonte: { tipo: 'redeMinas' }, itemId: item.id, entrada: item.transicao }],
+    janela: { itemId: item.id, inicio, fim, inicioNoAr: inicio, desfecho: 'ok' },
   };
 }
 
@@ -435,10 +453,18 @@ export function linhaDoTempo(grade: GradeDoDia, fatos: readonly Fato[], tempos: 
       continue;
     }
 
-    const trecho =
-      item.tipo === 'live'
-        ? trechoLive(item, inicio, fimMaximo, fatos, tempos, videos, proximos[i], transicaoDoSeguinte(itens[i + 1]))
-        : trechoGravado(item, inicio, proximos[i], fatos);
+    let trecho: Trecho;
+    switch (item.tipo) {
+      case 'live':
+        trecho = trechoLive(item, inicio, fimMaximo, fatos, tempos, videos, proximos[i], transicaoDoSeguinte(itens[i + 1]));
+        break;
+      case 'gravado':
+        trecho = trechoGravado(item, inicio, proximos[i], fatos);
+        break;
+      case 'rede':
+        trecho = trechoRede(item, inicio, proximos[i]);
+        break;
+    }
     segmentos.push(...trecho.segmentos);
     janelas.push(trecho.janela);
     cursor = trecho.fim;

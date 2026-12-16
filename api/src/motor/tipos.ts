@@ -46,7 +46,15 @@ export interface ItemLive extends ItemBase {
   reserva: Arquivo | null;
 }
 
-export type Item = ItemGravado | ItemLive;
+/**
+ * A Rede Minas no ar do início do item até o horário do próximo item FIXO; no último item, a grade acaba no início
+ * dele (a Rede Minas segue, como depois de qualquer grade). Sem GCs nem `gravar` (quem recusa é a leitura do serviço).
+ */
+export interface ItemRede extends ItemBase {
+  tipo: 'rede';
+}
+
+export type Item = ItemGravado | ItemLive | ItemRede;
 
 export interface AcaoGravacao {
   horario: Instante;

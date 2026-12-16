@@ -28,6 +28,8 @@ export function textoDoConflito(c: Conflito, grade: GradeDoDia): string {
     case 'invadeFixo': {
       // Cortado pelo fixo: a janela do item termina no horário do fixo seguinte.
       const { item, fixo } = itemEFixoSeguinte(grade, c.itemId);
+      // Não acontece: a Rede Minas fica no ar até o fixo, nunca passa dele.
+      if (item.tipo === 'rede') throw new Error(`conflito "invadeFixo" do item Rede Minas "${c.itemId}"`);
       if (item.tipo === 'gravado') {
         return `"${item.nome}" passa das ${hora(fixo)} em ${Math.ceil(c.excessoMs / 60_000)} min`;
       }

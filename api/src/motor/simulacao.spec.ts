@@ -1,6 +1,6 @@
 import { Motor } from './motor';
 import { GradeDoDia, Instante } from './tipos';
-import { gravado, grade, live, programaG, reserva } from './testes/fabricas';
+import { gravado, grade, live, programaG, rede, reserva } from './testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso } from './testes/portas-falsas';
 import { simular } from './testes/simulador';
 import { h, hms } from './testes/tempo';
@@ -484,6 +484,44 @@ describe('contingência "quase no fim" posta durante uma confirmação, desfeita
       '10:44:59 noAr srt:SRT-1 corte pos:0',
       '11:00:00 noAr fixo:redeMinas corte pos:0',
     ]);
+  });
+});
+
+describe('Rede Minas no meio da grade (passos de 250 ms)', () => {
+  const sab = (hora: string) => `2026-11-28 ${hora}`;
+  const G2 = () =>
+    grade(
+      [gravado('A', 50, sab('08:00')), rede('R', sab('09:00')), gravado('B', 30, sab('14:00'))],
+      [],
+      '2026-11-28',
+    );
+
+  it('sábado: programa, Rede Minas das 9h às 14h, programa', async () => {
+    const { vmix, gc, motor } = montar(G2());
+
+    await simular({ motor, relogios: [vmix, gc], de: h(sab('07:55')), ate: h(sab('14:35')), passoMs: 250, sinais: [] });
+
+    expect(noAr(vmix.chamadas)).toEqual([
+      '08:00:00 noAr carregado:A:item corte pos:0',
+      '08:50:00 noAr fixo:contingencia corte pos:0',
+      '09:00:00 noAr fixo:redeMinas corte pos:0',
+      '14:00:00 noAr carregado:B:item corte pos:0',
+      '14:30:00 noAr fixo:redeMinas corte pos:0',
+    ]);
+    expect(registroLegivel(motor, h(sab('14:35')))).toEqual([
+      'A 08:00:00-08:50:00 ok',
+      'R 09:00:00-14:00:00 ok',
+      'B 14:00:00-14:30:00 ok',
+    ]);
+    expect(motor.encerrado(h(sab('12:00')))).toBe(false);
+  });
+
+  it('serviço reiniciado no meio da Rede Minas', async () => {
+    const { vmix, gc, motor } = montar(G2());
+
+    await simular({ motor, relogios: [vmix, gc], de: h(sab('12:00')), ate: h(sab('12:01')), passoMs: 250, sinais: [] });
+
+    expect(noAr(vmix.chamadas)).toEqual(['12:00:00 noAr fixo:redeMinas corte pos:0']);
   });
 });
 

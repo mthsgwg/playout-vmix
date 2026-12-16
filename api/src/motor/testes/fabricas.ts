@@ -1,4 +1,4 @@
-import { AcaoGravacao, Arquivo, Fato, GradeDoDia, Item, ItemGravado, ItemLive } from '../tipos';
+import { AcaoGravacao, Arquivo, Fato, GradeDoDia, Item, ItemGravado, ItemLive, ItemRede } from '../tipos';
 import { DIA_PADRAO, h } from './tempo';
 
 function inicioDe(fixoEm?: string): ItemGravado['inicio'] {
@@ -50,6 +50,20 @@ export function live(
     inputSrt: input,
     limite: h(limite),
     reserva: null,
+    ...extra,
+  };
+}
+
+/** O item Rede Minas: no ar do início dele até o próximo FIXO (`fixoEm` é o início dele; sem ele, entra em seguida). */
+export function rede(id: string, fixoEm?: string, extra: Partial<ItemRede> = {}): ItemRede {
+  return {
+    id,
+    nome: id,
+    tipo: 'rede',
+    inicio: inicioDe(fixoEm),
+    transicao: { tipo: 'corte' },
+    gravar: false,
+    gcs: [],
     ...extra,
   };
 }

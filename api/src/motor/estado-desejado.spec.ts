@@ -1,7 +1,7 @@
 import { estadoDesejado, fimDosGcsEm } from './estado-desejado';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
-import { gravado, grade, live, programaG, reserva, sinal } from './testes/fabricas';
+import { gravado, grade, live, programaG, rede, reserva, sinal } from './testes/fabricas';
 import { h } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
@@ -126,5 +126,15 @@ describe('fimDosGcsEm', () => {
     const outra = { ...gc1, deslocamentoMs: 7_000, duracaoMs: 20_000 };
     const g = grade([gravado('A', 30, '10:00', { gcs: [gc1, outra] })]);
     expect(fimDosGcsEm(g, linhaDoTempo(g, [], T), h('10:00:08'))).toEqual(new Map([['gc1', h('10:00:27')]]));
+  });
+
+  it('na Rede Minas do meio, sem GC e sem carga até 2 min antes do próximo', () => {
+    const g = grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]);
+    const meio = em(g, '12:00');
+    expect(meio.segmento.fonte).toEqual({ tipo: 'redeMinas' });
+    expect(meio.segmento.itemId).toBe('R');
+    expect(meio.gcs).toEqual([]);
+    expect(meio.preCarregar).toEqual([]);
+    expect(em(g, '13:58:30').preCarregar).toEqual([{ chave: 'B:item', caminho: 'C:/videos/B.mp4' }]);
   });
 });

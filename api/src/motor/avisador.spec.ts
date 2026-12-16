@@ -3,7 +3,7 @@ import { Ocorrencia } from './executor';
 import { diaMes, hora } from './hora';
 import { linhaDoTempo } from './linha-do-tempo';
 import { Fato, GradeDoDia, TEMPOS_PADRAO } from './tipos';
-import { falha, gravado, grade, live, reserva, sinal, video } from './testes/fabricas';
+import { falha, gravado, grade, live, rede, reserva, sinal, video } from './testes/fabricas';
 import { h, hms } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
@@ -57,6 +57,13 @@ describe('descreverNoAr', () => {
     const l = linhaDoTempo(g, [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:30')], T);
     expect(descreverNoAr(g, l, h('10:30:15'))).toBe('contingência no ar até 11h00 (D)');
     expect(descreverNoAr(g, l, h('10:50'))).toBe('contingência no ar até 11h00 (D)');
+  });
+
+  it('no ar, na Rede Minas do meio, diz até quando e o próximo', () => {
+    const g = grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]);
+    const l = linhaDoTempo(g, [], T);
+    expect(descreverNoAr(g, l, h('12:00'))).toBe('Rede Minas no ar até 14h00 (B)');
+    expect(descreverNoAr(g, l, h('14:40'))).toBe('Rede Minas no ar');
   });
 });
 

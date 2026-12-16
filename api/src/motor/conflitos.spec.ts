@@ -1,6 +1,6 @@
 import { conflitos, planoNominal } from './conflitos';
 import { TEMPOS_PADRAO } from './tipos';
-import { gravado, grade, live } from './testes/fabricas';
+import { gravado, grade, live, rede } from './testes/fabricas';
 import { h } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
@@ -106,4 +106,7 @@ describe('conflitos de montagem', () => {
       inicioNoAr: h('10:00'),
       fim: h('11:00'),
     }));
+
+  it('a Rede Minas até o próximo fixo não é conflito', () =>
+    expect(conflitos(grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]), T)).toEqual([]));
 });

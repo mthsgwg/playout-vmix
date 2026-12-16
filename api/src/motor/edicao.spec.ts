@@ -1,6 +1,7 @@
 import { conferirEdicao, EdicaoRecusada } from './edicao';
+import { linhaDoTempo } from './linha-do-tempo';
 import { AcaoGravacao, TEMPOS_PADRAO } from './tipos';
-import { gravado, grade, live, sinal } from './testes/fabricas';
+import { gravado, grade, live, rede, sinal } from './testes/fabricas';
 import { h } from './testes/tempo';
 
 const T = TEMPOS_PADRAO;
@@ -77,6 +78,23 @@ describe('conferirEdicao', () => {
     const nova = grade([live('L', 'SRT-1', '10:00', '11:00'), gravado('B', 25), gravado('C', 30, '12:00')]);
     expect(conferirEdicao(antiga, nova, fatos, T, h('10:15'))).toEqual([{ tipo: 'mudaOQueJaComecou', itemId: 'B' }]);
     expect(conferirEdicao(antiga, nova, [], T, h('10:15'))).toEqual([]);
+  });
+
+  describe('com a Rede Minas no ar', () => {
+    const agora = h('12:00');
+    const antiga = () => grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]);
+
+    it('apagar os itens depois da Rede Minas no ar é aceito', () => {
+      const nova = grade([gravado('A', 50, '08:00'), rede('R', '09:00')]);
+      expect(conferirEdicao(antiga(), nova, [], T, agora)).toEqual([]);
+      expect(linhaDoTempo(nova, [], T).janelas.at(-1)?.fim).toBe(h('09:00'));
+    });
+
+    it('mudar o fixo seguinte com a Rede Minas no ar é aceito', () => {
+      const nova = grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '13:00')]);
+      expect(conferirEdicao(antiga(), nova, [], T, agora)).toEqual([]);
+      expect(linhaDoTempo(nova, [], T).janelas[1].fim).toBe(h('13:00'));
+    });
   });
 
   it('outra data', () => {

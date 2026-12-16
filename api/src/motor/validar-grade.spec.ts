@@ -1,4 +1,4 @@
-import { gravado, live, grade, reserva } from './testes/fabricas';
+import { gravado, live, grade, rede, reserva } from './testes/fabricas';
 import { validarGrade } from './validar-grade';
 
 describe('validarGrade', () => {
@@ -92,5 +92,15 @@ describe('validarGrade', () => {
       { tipo: 'gcInvalido', itemId: 'D' },
       { tipo: 'gcInvalido', itemId: 'E' },
     ]);
+  });
+
+  it('Rede Minas seguida de um item em seguida', () =>
+    expect(validarGrade(grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30)]))).toEqual([
+      { tipo: 'redeSemFixoDepois', itemId: 'R' },
+    ]));
+
+  it('Rede Minas seguida de um fixo, ou como último item, não é problema', () => {
+    expect(validarGrade(grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]))).toEqual([]);
+    expect(validarGrade(grade([gravado('A', 50, '08:00'), rede('R', '09:00')]))).toEqual([]);
   });
 });
