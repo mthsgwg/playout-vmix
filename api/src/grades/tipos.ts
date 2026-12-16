@@ -38,7 +38,15 @@ export interface ItemModeloLive extends ItemModeloBase {
   reserva: Origem | null;
 }
 
-export type ItemModelo = ItemModeloGravado | ItemModeloLive;
+/**
+ * A Rede Minas no ar do início do item até o próximo item de horário fixo (no último item, a grade acaba no início
+ * dele). Não tem arquivo, input nem reserva, não grava e não tem GCs (`gravar` é sempre `false` e `gcs` sempre `[]`).
+ */
+export interface ItemModeloRede extends ItemModeloBase {
+  tipo: 'rede';
+}
+
+export type ItemModelo = ItemModeloGravado | ItemModeloLive | ItemModeloRede;
 
 export interface GravacaoModelo {
   horario: Horario;
@@ -54,9 +62,14 @@ export interface ModeloDoDia {
   versao: number | null;
 }
 
-/** O que o armar fixou de um item: o episódio escolhido (gravado) ou o input do vMix e a reserva escolhida (live). */
+/**
+ * O que o armar fixou de um item: o episódio escolhido (gravado), o input do vMix e a reserva escolhida (live), ou nada
+ * (Rede Minas: não há o que escolher, e o congelado só diz que o armar passou por ela).
+ */
 export type Congelado =
-  { tipo: 'gravado'; arquivo: Episodio } | { tipo: 'live'; inputKey: string; reserva: Episodio | null };
+  | { tipo: 'gravado'; arquivo: Episodio }
+  | { tipo: 'live'; inputKey: string; reserva: Episodio | null }
+  | { tipo: 'rede' };
 
 /** Um item da grade de uma data: o do modelo, e o que foi congelado quando a grade foi armada (`null` antes). */
 export type ItemDia = ItemModelo & { congelado: Congelado | null };
@@ -113,7 +126,7 @@ export function gerarGrade(modelo: ModeloDoDia, data: string): Omit<GradeSalva, 
 
 /** Um arquivo da prévia: o do gravado (na própria `Previa`) ou o da reserva da live. */
 export interface PreviaDoArquivo {
-  /** O arquivo escolhido. A live não tem arquivo próprio (só a reserva). */
+  /** O arquivo escolhido. A live não tem arquivo próprio (só a reserva), nem a Rede Minas. */
   arquivo: InfoArquivo | null;
   /** O episódio tem mais de 7 dias na data da grade. */
   antigo: boolean;
@@ -129,6 +142,6 @@ export interface PreviaDoArquivo {
 /** O que cada item da grade teria no ar, para a tela mostrar antes de armar (o que já foi armado vem do congelado). */
 export interface Previa extends PreviaDoArquivo {
   itemId: string;
-  /** A reserva da live; `null` se a live não tem reserva (e sempre `null` no gravado). */
+  /** A reserva da live; `null` se a live não tem reserva (e sempre `null` no gravado e na Rede Minas). */
   reserva: PreviaDoArquivo | null;
 }

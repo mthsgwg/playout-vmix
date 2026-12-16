@@ -79,7 +79,7 @@ const doArquivo = (arquivo: InfoArquivo, data: string): PreviaDoArquivo => ({
   maisNovo: null,
 });
 
-/** A parte de arquivo da live, que não tem arquivo próprio (só a reserva). */
+/** A parte de arquivo da live, que não tem arquivo próprio (só a reserva), e da Rede Minas, que não tem nenhum. */
 const SEM_ARQUIVO: PreviaDoArquivo = { arquivo: null, antigo: false, erro: null, maisNovo: null };
 
 const mesmoArquivo = (a: InfoArquivo, b: InfoArquivo): boolean =>
@@ -251,6 +251,7 @@ export class GradesService {
   private async previaDoDisco(item: ItemModelo, data: string): Promise<Previa> {
     if (item.tipo === 'gravado')
       return { itemId: item.id, ...(await this.arquivoDaOrigem(item.origem, data)), reserva: null };
+    if (item.tipo === 'rede') return { itemId: item.id, ...SEM_ARQUIVO, reserva: null };
     return {
       itemId: item.id,
       ...SEM_ARQUIVO,
@@ -273,6 +274,7 @@ export class GradesService {
       const origem = item.tipo === 'gravado' ? item.origem : null;
       return { itemId: item.id, ...(await this.arquivoCongelado(congelado.arquivo, origem, data)), reserva: null };
     }
+    if (congelado.tipo === 'rede') return { itemId: item.id, ...SEM_ARQUIVO, reserva: null };
     const reserva = item.tipo === 'live' ? item.reserva : null;
     return {
       itemId: item.id,

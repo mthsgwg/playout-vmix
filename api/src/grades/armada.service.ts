@@ -73,18 +73,22 @@ function recusarDesarmarSeJaComecou(data: string, itens: ItemModelo[], agora: In
 /** O item como o banco o devolve (`simple-json`): só o que o JSON guarda. */
 const comoJson = (valor: unknown): unknown => JSON.parse(JSON.stringify(valor));
 
-/** O que o `congelar` lê do item: a origem do gravado; o input e a reserva da live. */
-const oQueCongelaLe = (item: ItemModelo): unknown =>
-  comoJson(
-    item.tipo === 'gravado'
-      ? { tipo: item.tipo, origem: item.origem }
-      : { tipo: item.tipo, input: item.input, reserva: item.reserva },
-  );
+/** O que o `congelar` lê do item: a origem do gravado; o input e a reserva da live; da Rede Minas, nada (só o tipo). */
+function oQueCongelaLe(item: ItemModelo): unknown {
+  switch (item.tipo) {
+    case 'gravado':
+      return comoJson({ tipo: item.tipo, origem: item.origem });
+    case 'live':
+      return comoJson({ tipo: item.tipo, input: item.input, reserva: item.reserva });
+    case 'rede':
+      return { tipo: item.tipo };
+  }
+}
 
 /**
  * O congelado guardado, se o item novo tem o mesmo id, o mesmo tipo e o mesmo que o `congelar` lê (a origem do
- * gravado; o input e a reserva da live); senão `null`. Nome, início, limite, cortes e o resto mudam sem congelar de
- * novo (o episódio é o mesmo): o episódio mais novo de uma pasta só entra pelo reescolher.
+ * gravado; o input e a reserva da live; da Rede Minas, nada); senão `null`. Nome, início, limite, cortes e o resto
+ * mudam sem congelar de novo (o episódio é o mesmo): o episódio mais novo de uma pasta só entra pelo reescolher.
  */
 function congeladoQueServe(novo: ItemModelo, guardados: ReadonlyMap<string, ItemDia>): Congelado | null {
   const guardado = guardados.get(novo.id);

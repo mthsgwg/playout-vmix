@@ -189,6 +189,19 @@ const liveRascunho = (
     congelado: null,
   }) as ItemDia;
 
+/** O item Rede Minas: sem arquivo, input nem reserva; armado, o congelado dele é só o tipo. */
+const redeMinas = (id: string, horario: string | null, congelado: ItemDia['congelado'] = { tipo: 'rede' }): ItemDia =>
+  ({
+    id,
+    nome: 'Rede Minas',
+    tipo: 'rede',
+    inicio: inicioEm(horario),
+    transicao: { tipo: 'corte' },
+    gravar: false,
+    gcs: [],
+    congelado,
+  }) as ItemDia;
+
 /** A grade em que tudo está certo: o Jornal (gravado, com GC, que grava) e a Missa (live com reserva), armados. */
 const JORNAL = episodio('D:\\jornal.mp4', 30);
 const RESERVA = episodio('D:\\reserva.mp4', 20);
@@ -335,6 +348,21 @@ describe('conferência da grade', () => {
 
       expect(resultado).toEqual({ data: SABADO, em: EM, problemas: [], observacoes: [] });
       expect(textoDaConferencia(resultado)).toBe('12h00 — conferência de sábado 12/12: OK');
+    });
+
+    it('a grade com a Rede Minas no meio: nada a conferir por causa dela (armada)', async () => {
+      const servico = await subir();
+      await servico.armar([
+        gravadoArmado('a', 'A', '08:00:00', episodio('D:\\a.mp4', 30)),
+        redeMinas('r', '09:00:00'),
+        gravadoArmado('b', 'B', '14:00:00', episodio('D:\\b.mp4', 30)),
+      ]);
+
+      const resultado = await conferir(servico);
+
+      expect(resultado).toEqual({ data: SABADO, em: EM, problemas: [], observacoes: [] });
+      // O ffprobe só abriu os dois gravados.
+      expect(midia.duracaoMs.mock.calls.map(([caminho]) => caminho)).toEqual(['D:\\a.mp4', 'D:\\b.mp4']);
     });
 
     it('1 problema no singular', async () => {
@@ -613,6 +641,25 @@ describe('conferência da grade', () => {
       expect(resultado.problemas).toEqual(['a grade não está armada']);
       expect(resultado.observacoes).toEqual([]);
       expect(midia.duracaoMs.mock.calls.map(([caminho]) => caminho)).toEqual(['D:\\Jornal\\ep-2.mp4', 'D:\\reserva.mp4']);
+    });
+
+    it('a grade com a Rede Minas no meio: sem arquivo para ela, e os conflitos do rascunho são conferidos', async () => {
+      const servico = await subir();
+      infos.set('D:\\a.mp4', info('D:\\a.mp4'));
+      infos.set('D:\\b.mp4', info('D:\\b.mp4'));
+      duracoes.set('D:\\a.mp4', 90 * MIN);
+      await servico.rascunho([
+        gravadoRascunho('a', 'A', '08:00:00', arquivo('D:\\a.mp4')),
+        redeMinas('r', '09:00:00', null),
+        gravadoRascunho('b', 'B', '14:00:00', arquivo('D:\\b.mp4')),
+      ]);
+
+      const resultado = await conferir(servico);
+
+      // O A (1h30) passa das 09h00, quando a Rede Minas entra: o conflito é do A, e a Rede Minas não pede arquivo.
+      expect(resultado.problemas).toEqual(['a grade não está armada', '"A" passa das 09h00 em 30 min']);
+      expect(resultado.observacoes).toEqual([]);
+      expect(midia.duracaoMs.mock.calls.map(([caminho]) => caminho)).toEqual(['D:\\a.mp4', 'D:\\b.mp4']);
     });
 
     it('arquivo, pasta ou reserva que a prévia não acha: o motivo dela, sem ler a duração', async () => {

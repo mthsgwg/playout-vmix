@@ -453,6 +453,20 @@ describe('grades (a grade de cada data)', () => {
       expect(res.body.previa[1]).toMatchObject({ itemId: 'missa', erro: null });
     });
 
+    it('o item Rede Minas não tem arquivo nem reserva na prévia, e não vai ao disco', async () => {
+      pastas['D:\\Programas\\Jornal'] = [arq('D:\\Programas\\Jornal\\ep-10.mp4', RECENTE)];
+      const rede = { id: 'rede', nome: 'Rede Minas', tipo: 'rede', inicio: { tipo: 'fixo', horario: '09:00' } };
+      await modeloDoSabado([jornal({ id: 'jornal' }), rede, jornal({ id: 'fim', inicio: { tipo: 'fixo', horario: '14:00' } })]);
+      await teste.http.post(`/api/grades/${SABADO}/gerar`).send({});
+      jest.clearAllMocks();
+
+      const { previa } = (await teste.http.get(`/api/grades/${SABADO}`)).body;
+      expect(previa.map((p: { itemId: string }) => p.itemId)).toEqual(['jornal', 'rede', 'fim']);
+      expect(previa[1]).toEqual({ itemId: 'rede', arquivo: null, antigo: false, erro: null, maisNovo: null, reserva: null });
+      // Só as pastas dos dois gravados foram lidas.
+      expect(arquivos.listar).toHaveBeenCalledTimes(2);
+    });
+
     it('live sem reserva: reserva null; com pasta de reserva, o episódio mais recente e se é antigo', async () => {
       pastas['D:\\Reservas'] = [arq('D:\\Reservas\\r1.mp4', ANTIGO)];
       await modeloDoSabado([

@@ -71,6 +71,7 @@ export class PlanoService {
         const { reserva } = congelado;
         arquivos.set(item.id, { arquivo: null, reserva: arquivoPrevisto(reserva, reserva.duracaoMs, grade.data) });
       }
+      // A Rede Minas (`congelado.tipo === 'rede'`) não tem arquivo nem reserva: fica sem entrada.
     }
     const planos = trechosDaGrade(grade).map((trecho) =>
       montarPlano(paraGradeDoMotor(trecho), this.config.tempos, { arquivos, problemas: [] }),
@@ -102,9 +103,9 @@ export class PlanoService {
   }
 
   /**
-   * O vídeo (gravado) ou a reserva e o input (live) do item, e o texto de cada problema, na ordem em que aparecem. No
-   * gravado com a duração lida, os cortes que não deixam nada do vídeo também são um problema (e o item não ocupa tempo
-   * no plano: `gradeDoMotorPrevista`).
+   * O vídeo (gravado) ou a reserva e o input (live) do item (a Rede Minas, nada), e o texto de cada problema, na ordem
+   * em que aparecem. No gravado com a duração lida, os cortes que não deixam nada do vídeo também são um problema (e o
+   * item não ocupa tempo no plano: `gradeDoMotorPrevista`).
    */
   private async achar(
     item: ItemModelo,
@@ -120,6 +121,8 @@ export class PlanoService {
       }
       return { arquivo, reserva: null, textos };
     }
+    // A Rede Minas não tem arquivo, input nem reserva: não há o que achar nem o que conferir.
+    if (item.tipo === 'rede') return { arquivo: null, reserva: null, textos: [] };
     const textos: string[] = [];
     const problemaDoInput = this.conferirInput(item.input, estado);
     if (problemaDoInput !== null) textos.push(problemaDoInput);

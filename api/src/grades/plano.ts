@@ -13,9 +13,9 @@ export interface ItemPrevisto {
   inicio: Instante;
   fim: Instante;
   desfecho: Desfecho;
-  /** O gravado: o vídeo que entraria (`null`: não achou). A live não tem. */
+  /** O gravado: o vídeo que entraria (`null`: não achou). A live e a Rede Minas não têm. */
   arquivo: ArquivoPrevisto | null;
-  /** A live: a reserva que entraria (`null`: sem reserva ou não achou). O gravado não tem. */
+  /** A live: a reserva que entraria (`null`: sem reserva ou não achou). O gravado e a Rede Minas não têm. */
   reserva: ArquivoPrevisto | null;
 }
 

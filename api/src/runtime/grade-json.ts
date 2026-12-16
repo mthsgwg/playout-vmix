@@ -96,16 +96,18 @@ function lerGravacao(valor: unknown, caminho: string, data: string): AcaoGravaca
 const CAMPOS_COMUNS = ['id', 'nome', 'inicio', 'tipo', 'transicao', 'gravar', 'gcs'];
 const CAMPOS_GRAVADO = [...CAMPOS_COMUNS, 'arquivo', 'duracao'];
 const CAMPOS_LIVE = [...CAMPOS_COMUNS, 'input', 'limite', 'reserva'];
+/** A Rede Minas do ensaio não grava nem tem GC: só id, nome, tipo, início e transição. */
+const CAMPOS_REDE = ['id', 'nome', 'tipo', 'inicio', 'transicao'];
 
 function lerItem(valor: unknown, caminho: string, data: string, resolverInput: (ref: string) => string): Item {
   const o = objeto(valor, caminho);
   const campo = (nome: string): string => juntar(caminho, nome);
 
   const tipo = o.tipo;
-  if (tipo !== 'gravado' && tipo !== 'live') {
-    throw erroNoCampo(campo('tipo'), `deve ser "gravado" ou "live"${tipo === undefined ? ' (obrigatório)' : `, não ${valorEm(tipo)}`}`);
+  if (tipo !== 'gravado' && tipo !== 'live' && tipo !== 'rede') {
+    throw erroNoCampo(campo('tipo'), `deve ser "gravado", "live" ou "rede"${tipo === undefined ? ' (obrigatório)' : `, não ${valorEm(tipo)}`}`);
   }
-  somenteCampos(o, caminho, tipo === 'gravado' ? CAMPOS_GRAVADO : CAMPOS_LIVE);
+  somenteCampos(o, caminho, tipo === 'gravado' ? CAMPOS_GRAVADO : tipo === 'live' ? CAMPOS_LIVE : CAMPOS_REDE);
 
   const id = texto(o.id, campo('id'));
   const base = {
@@ -124,6 +126,9 @@ function lerItem(valor: unknown, caminho: string, data: string, resolverInput: (
       arquivo: { caminho: texto(o.arquivo, campo('arquivo')), duracaoMs: lerDuracao(o.duracao, campo('duracao')) },
     };
   }
+
+  // Sem arquivo, input nem reserva; `gravar` e `gcs` não são aceitos (acima), então ficam `false` e `[]`.
+  if (tipo === 'rede') return { ...base, tipo };
 
   const inputSrt = resolver(o.input, campo('input'), resolverInput);
   const limite = lerHorario(o.limite, campo('limite'), data);

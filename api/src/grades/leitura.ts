@@ -27,6 +27,8 @@ import { Cortes, GravacaoModelo, ItemModelo } from './tipos';
 const CAMPOS_COMUNS = ['id', 'nome', 'tipo', 'inicio', 'transicao', 'gravar', 'gcs', 'congelado'];
 const CAMPOS_GRAVADO = [...CAMPOS_COMUNS, 'origem', 'cortes'];
 const CAMPOS_LIVE = [...CAMPOS_COMUNS, 'input', 'limite', 'reserva'];
+// A Rede Minas só tem os campos comuns (a tela manda `gravar: false` e `gcs: []`; `lerItem` recusa o que não for isso).
+const CAMPOS_REDE = CAMPOS_COMUNS;
 
 /** `"a"`, `"b"` ou `"c"` (sempre há duas ou mais opções). */
 function opcoesEmTexto(opcoes: readonly string[]): string {
@@ -152,8 +154,8 @@ function lerItem(valor: unknown, caminho: string, usados: Set<string>): ItemMode
   const o = objeto(valor, caminho);
   const campo = (nome: string): string => juntar(caminho, nome);
 
-  const tipo = escolha(o.tipo, campo('tipo'), ['gravado', 'live']);
-  somenteCampos(o, caminho, tipo === 'gravado' ? CAMPOS_GRAVADO : CAMPOS_LIVE);
+  const tipo = escolha(o.tipo, campo('tipo'), ['gravado', 'live', 'rede']);
+  somenteCampos(o, caminho, tipo === 'gravado' ? CAMPOS_GRAVADO : tipo === 'live' ? CAMPOS_LIVE : CAMPOS_REDE);
 
   const base = {
     id: o.id === undefined ? novoId(usados) : texto(o.id, campo('id')),
@@ -170,6 +172,13 @@ function lerItem(valor: unknown, caminho: string, usados: Set<string>): ItemMode
     const cortes = lerCortes(o.cortes, campo('cortes'));
     // Sem cortes, sem a chave (nem `undefined`): a grade é comparada com `isDeepStrictEqual`.
     return cortes === undefined ? { ...base, tipo, origem } : { ...base, tipo, origem, cortes };
+  }
+
+  if (tipo === 'rede') {
+    // Sem arquivo, input nem reserva, e sem gravar nem GC: a Rede Minas só fica no ar.
+    if (base.gravar) throw erroNoCampo(campo('gravar'), 'o item Rede Minas não grava (use false ou tire o campo)');
+    if (base.gcs.length > 0) throw erroNoCampo(campo('gcs'), 'o item Rede Minas não tem GCs (use [] ou tire o campo)');
+    return { ...base, tipo };
   }
 
   const input = textoOuNumero(o.input, campo('input'));

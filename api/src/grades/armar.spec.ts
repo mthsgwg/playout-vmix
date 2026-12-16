@@ -49,6 +49,16 @@ const live = (id: string, nome: string, horario: string, limite: string, input: 
   reserva,
 });
 
+/** O item Rede Minas como a tela o manda: sem arquivo nem input, com `gravar: false` e `gcs: []`. */
+const redeMinas = (id: string, horario: string | null) => ({
+  id,
+  nome: 'Rede Minas',
+  tipo: 'rede',
+  inicio: inicioEm(horario),
+  gravar: false,
+  gcs: [],
+});
+
 const arq = (caminho: string, modificadoEm = RECENTE, tamanho = 1000): InfoArquivo => ({
   caminho,
   modificadoEm,
@@ -318,6 +328,39 @@ describe('armar, desarmar e editar a grade armada', () => {
       await servico.ciclo(t('05:50'));
       expect(servico.playout.runtime.motor?.grade.itens[0]).toMatchObject({
         arquivo: { caminho: 'D:\\jornal.mp4', duracaoMs: 30 * MIN - 15_000, inicioMs: 10_000 },
+      });
+    });
+
+    it('armar com a Rede Minas no meio: congela { tipo: "rede" } sem ler o vMix, o disco nem o ffprobe dela', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\a.mp4'), arq('D:\\b.mp4')];
+      await rascunho(servico, [
+        gravado('A', 'A', '08:00', arquivo('D:\\a.mp4')),
+        redeMinas('R', '09:00'),
+        gravado('B', 'B', '14:00', arquivo('D:\\b.mp4')),
+      ]);
+
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/armar`).send({});
+      expect(res.status).toBe(200);
+      expect(res.body.conflitos).toEqual([]);
+      expect(res.body.grade.itens[1]).toMatchObject({ id: 'R', tipo: 'rede', congelado: { tipo: 'rede' } });
+      expect(res.body.grade.itens[1].congelado).toEqual({ tipo: 'rede' });
+      expect((await guardada(servico)).itens[1].congelado).toEqual({ tipo: 'rede' });
+      // Nada é lido por causa dela: só os dois gravados vão ao disco e ao ffprobe, e sem live o vMix nem é lido.
+      expect(vmixEstado).not.toHaveBeenCalled();
+      expect(jest.mocked(arquivos.info).mock.calls).toEqual([['D:\\a.mp4'], ['D:\\b.mp4']]);
+      expect(midia.duracaoMs.mock.calls).toEqual([['D:\\a.mp4'], ['D:\\b.mp4']]);
+
+      // O item que vai ao motor: só as chaves do item Rede Minas, o horário das 09:00 do sábado.
+      await servico.ciclo(t('07:50'));
+      expect(servico.playout.runtime.motor?.grade.itens[1]).toStrictEqual({
+        id: 'R',
+        nome: 'Rede Minas',
+        tipo: 'rede',
+        inicio: { tipo: 'fixo', horario: t('09:00') },
+        transicao: { tipo: 'corte' },
+        gravar: false,
+        gcs: [],
       });
     });
 
@@ -595,6 +638,42 @@ describe('armar, desarmar e editar a grade armada', () => {
       });
       expect((await servico.teste.http.get(`/api/grades/${SABADO}`)).body.grade).toEqual(res.body);
       expect((await textosDosEventos(servico)).at(-1)).toBe('edicao: 10h05 — grade de 12/12 editada');
+    });
+
+    it('editar a armada: a Rede Minas muda de nome e de horário e fica com o congelado, sem disco, ffprobe nem vMix', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\a.mp4'), arq('D:\\b.mp4')];
+      const grade = await armada(servico, [
+        gravado('A', 'A', '08:00', arquivo('D:\\a.mp4')),
+        redeMinas('R', '09:00'),
+        gravado('B', 'B', '14:00', arquivo('D:\\b.mp4')),
+      ]);
+      jest.clearAllMocks();
+
+      const nova = { ...grade.itens[1], nome: 'Rede Minas do intervalo', inicio: { tipo: 'fixo' as const, horario: '10:00:00' } };
+      const res = await editar(servico, { ...grade, itens: [grade.itens[0], nova, grade.itens[2]] });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[1]).toMatchObject({ nome: 'Rede Minas do intervalo', congelado: { tipo: 'rede' } });
+      expect(midia.duracaoMs).not.toHaveBeenCalled();
+      expect(arquivos.info).not.toHaveBeenCalled();
+      expect(vmixEstado).not.toHaveBeenCalled();
+    });
+
+    it('editar a armada: trocar um gravado por Rede Minas (mesmo id) congela de novo, como Rede Minas', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\a.mp4'), arq('D:\\b.mp4')];
+      const grade = await armada(servico, [
+        gravado('A', 'A', '08:00', arquivo('D:\\a.mp4')),
+        gravado('R', 'R', '09:00', arquivo('D:\\a.mp4')),
+        gravado('B', 'B', '14:00', arquivo('D:\\b.mp4')),
+      ]);
+      const res = await editar(servico, {
+        ...grade,
+        itens: [grade.itens[0], redeMinas('R', '09:00'), grade.itens[2]],
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.itens[1]).toMatchObject({ id: 'R', tipo: 'rede', congelado: { tipo: 'rede' } });
+      expect(res.body.itens[1]).not.toHaveProperty('origem');
     });
 
     it('editar a armada: item que já começou dá 409 com o nome', async () => {
@@ -1252,6 +1331,19 @@ describe('armar, desarmar e editar a grade armada', () => {
       expect(vmixEstado).not.toHaveBeenCalled();
     });
 
+    it('reescolher a Rede Minas: 400, ela não vem de uma pasta', async () => {
+      const servico = await subir();
+      soltos = [arq('D:\\a.mp4'), arq('D:\\b.mp4')];
+      await armada(servico, [
+        gravado('A', 'A', '08:00', arquivo('D:\\a.mp4')),
+        redeMinas('R', '09:00'),
+        gravado('B', 'B', '14:00', arquivo('D:\\b.mp4')),
+      ]);
+      const res = await servico.teste.http.post(`/api/grades/${SABADO}/itens/R/reescolher`).send({});
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ statusCode: 400, message: ['o item não vem de uma pasta'] });
+    });
+
     it('reescolher um episódio mais curto que os cortes: 400 com o texto do problema, e fica o de antes', async () => {
       const servico = await subir();
       pastas['D:\\Jornal'] = [arq('D:\\Jornal\\ep-1.mp4', ANTES)];
@@ -1438,6 +1530,23 @@ describe('armar, desarmar e editar a grade armada', () => {
   describe('a prévia da grade armada e o episódio mais novo', () => {
     const previaDoSabado = async (servico: Servico) =>
       (await servico.teste.http.get(`/api/grades/${SABADO}`)).body.previa;
+
+    it('armada: a prévia da Rede Minas não tem arquivo nem reserva, e ela não vai ao disco', async () => {
+      const servico = await subir();
+      pastas['D:\\P\\A'] = [arq('D:\\P\\A\\ep1.mp4', ANTES)];
+      soltos = [arq('D:\\b.mp4')];
+      await armada(servico, [
+        gravado('a', 'A', '08:00', pasta('D:\\P\\A')),
+        redeMinas('r', '09:00'),
+        gravado('b', 'B', '14:00', arquivo('D:\\b.mp4')),
+      ]);
+      jest.clearAllMocks();
+      const previa = await previaDoSabado(servico);
+      expect(previa.map((p: Previa) => p.itemId)).toEqual(['a', 'r', 'b']);
+      expect(previa[1]).toEqual({ itemId: 'r', arquivo: null, antigo: false, erro: null, maisNovo: null, reserva: null });
+      // Só a pasta do gravado de pasta é olhada (o mais novo); o da Rede Minas não tem o que olhar.
+      expect(arquivos.listar).toHaveBeenCalledTimes(1);
+    });
 
     it('armada: a prévia mostra o episódio mais novo da pasta', async () => {
       const servico = await subir();

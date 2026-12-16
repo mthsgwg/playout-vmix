@@ -79,6 +79,55 @@ describe('lerGradeJson', () => {
     });
   });
 
+  it('lê o item Rede Minas do ensaio: só id, nome, tipo, inicio e transicao, com o padrão do que falta', () => {
+    const grade = lerGradeJson(
+      { data: '2026-12-12', itens: [{ id: 'r', tipo: 'rede', inicio: '09:00' }] },
+      resolver,
+    );
+    // toStrictEqual: sem arquivo, input, limite, reserva nem `undefined`.
+    expect(grade.itens).toStrictEqual([
+      {
+        id: 'r',
+        nome: 'r',
+        tipo: 'rede',
+        inicio: { tipo: 'fixo', horario: em('09:00:00') },
+        transicao: { tipo: 'corte' },
+        gravar: false,
+        gcs: [],
+      },
+    ]);
+  });
+
+  it('Rede Minas do ensaio com nome e transição, entre dois itens fixos: passa na validação do motor', () => {
+    const grade = lerGradeJson(
+      {
+        data: '2026-12-12',
+        itens: [
+          { id: 'a', tipo: 'gravado', inicio: '08:00', arquivo: 'C:\\videos\\a.mp4', duracao: '00:30:00' },
+          { id: 'r', nome: 'Rede Minas', tipo: 'rede', inicio: '09:00', transicao: 'fade:500' },
+          { id: 'b', tipo: 'gravado', inicio: '14:00', arquivo: 'C:\\videos\\b.mp4', duracao: '00:30:00' },
+        ],
+      },
+      resolver,
+    );
+    expect(grade.itens[1]).toStrictEqual({
+      id: 'r',
+      nome: 'Rede Minas',
+      tipo: 'rede',
+      inicio: { tipo: 'fixo', horario: em('09:00:00') },
+      transicao: { tipo: 'fade', duracaoMs: 500 },
+      gravar: false,
+      gcs: [],
+    });
+    expect(validarGrade(grade)).toEqual([]);
+  });
+
+  it('a Rede Minas do ensaio não chama o resolverInput', () => {
+    const resolverFalho = jest.fn((ref: string) => ref);
+    lerGradeJson({ data: '2026-12-12', itens: [{ id: 'r', tipo: 'rede', inicio: '09:00' }] }, resolverFalho);
+    expect(resolverFalho).not.toHaveBeenCalled();
+  });
+
   it('a grade do brief passa na validação do motor', () => {
     expect(validarGrade(ler())).toEqual([]);
   });
@@ -197,6 +246,11 @@ describe('lerGradeJson', () => {
       ['arquivo vazio', 'itens[0].arquivo', (g) => (g.itens[0].arquivo = '  ')],
       ['id ausente', 'itens[1].id', (g) => delete g.itens[1].id],
       ['tipo desconhecido', 'itens[1].tipo', (g) => (g.itens[1].tipo = 'ao-vivo')],
+      ['Rede Minas com arquivo', 'itens[0].arquivo', (g) => (g.itens[0] = { id: 'r', tipo: 'rede', inicio: '09:00', arquivo: 'x.mp4' })],
+      ['Rede Minas com input', 'itens[0].input', (g) => (g.itens[0] = { id: 'r', tipo: 'rede', inicio: '09:00', input: '19' })],
+      ['Rede Minas com GC', 'itens[0].gcs', (g) => (g.itens[0] = { id: 'r', tipo: 'rede', inicio: '09:00', gcs: [] })],
+      ['Rede Minas com gravar', 'itens[0].gravar', (g) => (g.itens[0] = { id: 'r', tipo: 'rede', inicio: '09:00', gravar: false })],
+      ['Rede Minas sem início', 'itens[0].inicio', (g) => (g.itens[0] = { id: 'r', tipo: 'rede' })],
       ['fade sem milissegundos', 'itens[0].transicao', (g) => (g.itens[0].transicao = 'fade')],
       ['fade com texto', 'itens[0].transicao', (g) => (g.itens[0].transicao = 'fade:longo')],
       ['fade com zero', 'itens[0].transicao', (g) => (g.itens[0].transicao = 'fade:0')],
@@ -229,6 +283,17 @@ describe('lerGradeJson', () => {
 
     it('a mensagem começa pelo caminho e diz o que esperava', () => {
       expect(() => ler((g) => (g.itens[1].limite = '25:00'))).toThrow(/^itens\[1\]\.limite: .*HH:MM/);
+    });
+
+    it('o tipo desconhecido diz as três opções; o que falta, também', () => {
+      expect(() => ler((g) => (g.itens[1].tipo = 'x'))).toThrow('itens[1].tipo: deve ser "gravado", "live" ou "rede", não "x"');
+      expect(() => ler((g) => delete g.itens[1].tipo)).toThrow('itens[1].tipo: deve ser "gravado", "live" ou "rede" (obrigatório)');
+    });
+
+    it('a Rede Minas do ensaio com "arquivo": campo desconhecido, com o que ela aceita', () => {
+      expect(() =>
+        ler((g) => (g.itens[0] = { id: 'r', tipo: 'rede', inicio: '09:00', arquivo: 'x.mp4' })),
+      ).toThrow('itens[0].arquivo: campo desconhecido (os aceitos aqui são: id, nome, tipo, inicio, transicao)');
     });
 
     it('a raiz que não é objeto', () => {

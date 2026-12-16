@@ -60,6 +60,19 @@ const terco = (extra: Partial<ItemDia> = {}): ItemDia =>
     ...extra,
   }) as ItemDia;
 
+const redeMinas = (extra: Partial<ItemDia> = {}): ItemDia =>
+  ({
+    id: 'rede',
+    nome: 'Rede Minas',
+    tipo: 'rede',
+    inicio: { tipo: 'fixo', horario: '09:00:00' },
+    transicao: { tipo: 'fade', duracaoMs: 500 },
+    gravar: false,
+    gcs: [],
+    congelado: { tipo: 'rede' },
+    ...extra,
+  }) as ItemDia;
+
 const grade = (itens: ItemDia[], extra: Partial<GradeSalva> = {}): GradeSalva => ({
   data: DATA,
   armada: true,
@@ -141,6 +154,25 @@ describe('paraGradeDoMotor', () => {
     };
     // toStrictEqual: uma chave a mais (tamanho, modificadoEm, origem, input) ou `{ x: undefined }` faria diferença.
     expect(paraGradeDoMotor(grade([jornal(), missa(), terco()]))).toStrictEqual(esperado);
+  });
+
+  it('o item Rede Minas: só as chaves dele, sem arquivo, input, limite nem reserva (nem undefined)', () => {
+    const esperado: GradeDoDia = {
+      data: DATA,
+      itens: [
+        {
+          id: 'rede',
+          nome: 'Rede Minas',
+          tipo: 'rede',
+          inicio: { tipo: 'fixo', horario: Date.parse('2026-12-12T09:00:00-03:00') },
+          transicao: { tipo: 'fade', duracaoMs: 500 },
+          gravar: false,
+          gcs: [],
+        },
+      ],
+      acoesGravacao: [],
+    };
+    expect(paraGradeDoMotor(grade([redeMinas()], { gravacoes: [] }))).toStrictEqual(esperado);
   });
 
   it('a mesma grade, lida do banco (JSON) ou da memória, dá a mesma GradeDoDia para o isDeepStrictEqual', () => {
@@ -229,6 +261,26 @@ describe('paraGradeDoMotor sem congelado', () => {
     );
   });
 
+  it('item Rede Minas com congelado de outro tipo: erro', () => {
+    const comCongeladoDeGravado = redeMinas({ congelado: { tipo: 'gravado', arquivo: episodio('D:\\a.mp4', 1) } });
+    expect(() => paraGradeDoMotor(grade([comCongeladoDeGravado]))).toThrow(
+      'o item "Rede Minas" tem um congelado que não é de um item Rede Minas',
+    );
+    const comCongeladoDeLive = redeMinas({ congelado: { tipo: 'live', inputKey: 'x', reserva: null } });
+    expect(() => paraGradeDoMotor(grade([comCongeladoDeLive]))).toThrow(
+      'o item "Rede Minas" tem um congelado que não é de um item Rede Minas',
+    );
+  });
+
+  it('gravado e live com o congelado da Rede Minas: erro', () => {
+    expect(() => paraGradeDoMotor(grade([jornal({ congelado: { tipo: 'rede' } })]))).toThrow(
+      'o item "Jornal" tem um congelado que não é de um item gravado',
+    );
+    expect(() => paraGradeDoMotor(grade([missa({ congelado: { tipo: 'rede' } })]))).toThrow(
+      'o item "Missa" tem um congelado que não é de um item live',
+    );
+  });
+
   it('congelado de outro tipo que o item: erro', () => {
     const gravadoComCongeladoDeLive = jornal({ congelado: { tipo: 'live', inputKey: 'x', reserva: null } });
     expect(() => paraGradeDoMotor(grade([gravadoComCongeladoDeLive]))).toThrow(
@@ -304,6 +356,15 @@ describe('gradeDoMotorPrevista', () => {
     const prevista = gradeDoMotorPrevista(DATA, doModelo, gravacoes, new Map([['missa', sem]]));
     expect(prevista.itens[0]).toMatchObject({ tipo: 'gravado', arquivo: { caminho: '', duracaoMs: 0 } });
     expect(prevista.itens[1]).toMatchObject({ tipo: 'live', inputSrt: 'SRT-1', reserva: null });
+  });
+
+  it('o item Rede Minas não tem arquivo escolhido: entra igual ao da grade armada', () => {
+    const doModelo = redeMinas({ congelado: null });
+    const armada = paraGradeDoMotor(grade([redeMinas()], { gravacoes: [] }));
+    expect(gradeDoMotorPrevista(DATA, [doModelo], [], new Map())).toStrictEqual(armada);
+    // Escolhido que não é dele (o plano só escolhe para gravado e live) não muda nada.
+    const escolhidos: Escolhidos = new Map([['rede', { item: episodio('D:\\a.mp4', 1), reserva: null }]]);
+    expect(gradeDoMotorPrevista(DATA, [doModelo], [], escolhidos)).toStrictEqual(armada);
   });
 
   it('não muda o que recebeu, e vale o congelado que o item tenha por nada', () => {

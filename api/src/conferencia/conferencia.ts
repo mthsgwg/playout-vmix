@@ -96,13 +96,17 @@ function avisarSeAntigo(nome: string, arquivo: InfoArquivo, antigo: boolean, ach
   );
 }
 
-/** Cada arquivo de um item armado: o episódio congelado e a origem de onde ele veio. A live só tem a reserva. */
+/**
+ * Cada arquivo de um item armado: o episódio congelado e a origem de onde ele veio. A live só tem a reserva, e a Rede
+ * Minas nenhum arquivo.
+ */
 function arquivosCongelados(item: ItemDia): Array<{ origem: Origem; episodio: Episodio }> {
   const { congelado } = item;
   if (item.tipo === 'gravado' && congelado?.tipo === 'gravado') return [{ origem: item.origem, episodio: congelado.arquivo }];
   if (item.tipo === 'live' && congelado?.tipo === 'live') {
     return item.reserva !== null && congelado.reserva !== null ? [{ origem: item.reserva, episodio: congelado.reserva }] : [];
   }
+  if (item.tipo === 'rede' && congelado?.tipo === 'rede') return [];
   throw new Error(`o item "${item.nome}" está sem o que foi congelado ao armar`);
 }
 
@@ -203,7 +207,7 @@ export async function conferirArquivos(
     const previa = previas[i];
     if (item.tipo === 'gravado') {
       await arquivoDoRascunho(item.nome, chaveDoArquivo(item.id, 'item'), previa, deps.midia, achados, episodios);
-    } else if (previa.reserva !== null) {
+    } else if (item.tipo === 'live' && previa.reserva !== null) {
       await arquivoDoRascunho(item.nome, chaveDoArquivo(item.id, 'reserva'), previa.reserva, deps.midia, achados, episodios);
     }
   }
@@ -217,7 +221,7 @@ export async function conferirArquivos(
 /**
  * A grade do rascunho como o motor a lê, com as durações de `episodios`; `null` se falta a de algum arquivo. Passa pelo
  * mesmo `paraGradeDoMotor` da grade armada, com um congelado de mentira (o input da live vale como a key dela: só a
- * identidade importa para os conflitos).
+ * identidade importa para os conflitos); a Rede Minas leva o congelado dela, que é só o tipo.
  */
 function gradeDoRascunho(grade: GradeSalva, episodios: ReadonlyMap<string, Episodio>): GradeDoDia | null {
   const itens: ItemDia[] = [];
@@ -226,6 +230,8 @@ function gradeDoRascunho(grade: GradeSalva, episodios: ReadonlyMap<string, Episo
       const arquivo = episodios.get(chaveDoArquivo(item.id, 'item'));
       if (arquivo === undefined) return null;
       itens.push({ ...item, congelado: { tipo: 'gravado', arquivo } });
+    } else if (item.tipo === 'rede') {
+      itens.push({ ...item, congelado: { tipo: 'rede' } });
     } else {
       const reserva = item.reserva === null ? null : (episodios.get(chaveDoArquivo(item.id, 'reserva')) ?? undefined);
       if (reserva === undefined) return null;

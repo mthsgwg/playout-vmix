@@ -75,6 +75,12 @@ function itemDoMotor(item: ItemDia, data: string): Item {
     }
     return { ...base, tipo: 'gravado', arquivo: arquivoCortado(congelado.arquivo, item.cortes) };
   }
+  if (item.tipo === 'rede') {
+    if (congelado.tipo !== 'rede') {
+      throw new Error(`o item "${item.nome}" tem um congelado que não é de um item Rede Minas`);
+    }
+    return { ...base, tipo: 'rede' };
+  }
   if (congelado.tipo !== 'live') throw new Error(`o item "${item.nome}" tem um congelado que não é de um item live`);
   return {
     ...base,
@@ -121,6 +127,7 @@ export function gradeDoMotorPrevista(
       const arquivo = arquivoCortado(escolhido?.item ?? { caminho: '', duracaoMs: 0 }, item.cortes);
       return { ...base, tipo: 'gravado', arquivo };
     }
+    if (item.tipo === 'rede') return { ...base, tipo: 'rede' };
     const reserva = escolhido?.reserva ?? null;
     return {
       ...base,

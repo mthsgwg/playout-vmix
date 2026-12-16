@@ -28,6 +28,13 @@ const live = (extra: object = {}) => ({
   ...extra,
 });
 
+const rede = (extra: object = {}) => ({
+  nome: 'Rede Minas',
+  tipo: 'rede',
+  inicio: { tipo: 'fixo', horario: '09:00' },
+  ...extra,
+});
+
 describe('lerItens', () => {
   describe('o que cada tipo de item leva', () => {
     it('gravado: o que falta recebe o padrão (corte, sem gravar, sem GCs) e o horário vira HH:MM:SS', () => {
@@ -84,8 +91,68 @@ describe('lerItens', () => {
       expect(item).toMatchObject({ gravar: true, transicao: { tipo: 'fade', duracaoMs: 500 }, gcs: [gc] });
     });
 
+    it('lê o item Rede Minas: só os campos comuns, com o padrão do que falta', () => {
+      const [item] = lerItens([rede()], 'itens');
+      expect(item).toEqual({
+        id: expect.stringMatching(/^[0-9a-f]{8}$/),
+        nome: 'Rede Minas',
+        tipo: 'rede',
+        inicio: { tipo: 'fixo', horario: '09:00:00' },
+        transicao: { tipo: 'corte' },
+        gravar: false,
+        gcs: [],
+      });
+      // Sem chave de arquivo, input ou reserva, nem `undefined`: a grade é comparada com `isDeepStrictEqual`.
+      expect(Object.keys(item).sort()).toEqual(['gcs', 'gravar', 'id', 'inicio', 'nome', 'tipo', 'transicao']);
+    });
+
+    it('Rede Minas: o que a tela manda (gravar false, gcs [], transição, id e em seguida) é lido como veio', () => {
+      const [item] = lerItens(
+        [rede({ id: 'r', gravar: false, gcs: [], transicao: { tipo: 'fade', duracaoMs: 500 }, inicio: { tipo: 'emSeguida' } })],
+        'itens',
+      );
+      expect(item).toEqual({
+        id: 'r',
+        nome: 'Rede Minas',
+        tipo: 'rede',
+        inicio: { tipo: 'emSeguida' },
+        transicao: { tipo: 'fade', duracaoMs: 500 },
+        gravar: false,
+        gcs: [],
+      });
+    });
+
+    it('Rede Minas com gravar true: erro no campo gravar', () => {
+      expect(erroDe(() => lerItens([rede({ gravar: true })], 'itens'))).toBe(
+        'itens[0].gravar: o item Rede Minas não grava (use false ou tire o campo)',
+      );
+    });
+
+    it('Rede Minas com GC: erro no campo gcs', () => {
+      const gc = { gcPadraoId: 'gc-1', referencia: 'fim', deslocamentoMs: 0, duracaoMs: 5000 };
+      expect(erroDe(() => lerItens([rede({ gcs: [gc] })], 'itens'))).toBe(
+        'itens[0].gcs: o item Rede Minas não tem GCs (use [] ou tire o campo)',
+      );
+    });
+
+    it('Rede Minas com origem, input, limite, reserva ou cortes: campo desconhecido', () => {
+      expect(erroDe(() => lerItens([rede({ origem: { tipo: 'arquivo', caminho: 'x' } })], 'itens'))).toBe(
+        'itens[0].origem: campo desconhecido (os aceitos aqui são: id, nome, tipo, inicio, transicao, gravar, gcs, congelado)',
+      );
+      for (const campo of ['input', 'limite', 'reserva', 'cortes']) {
+        expect(erroDe(() => lerItens([rede({ [campo]: 'x' })], 'itens'))).toMatch(
+          new RegExp(`^itens\\[0\\]\\.${campo}: campo desconhecido`),
+        );
+      }
+    });
+
     it('"congelado" (que a tela devolve do que leu) é aceito e ignorado', () => {
       const [item] = lerItens([gravado({ congelado: { tipo: 'gravado', arquivo: { caminho: 'x' } } })], 'itens');
+      expect(item).not.toHaveProperty('congelado');
+    });
+
+    it('"congelado" do Rede Minas também é aceito e ignorado', () => {
+      const [item] = lerItens([rede({ congelado: { tipo: 'rede' } })], 'itens');
       expect(item).not.toHaveProperty('congelado');
     });
 
@@ -341,7 +408,9 @@ describe('lerItens', () => {
 
   describe('erros com o caminho', () => {
     it('o caminho recebido é o prefixo (a PUT da grade do dia usa o mesmo leitor)', () => {
-      expect(erroDe(() => lerItens([{}], 'itens'))).toBe('itens[0].tipo: obrigatório (use "gravado" ou "live")');
+      expect(erroDe(() => lerItens([{}], 'itens'))).toBe(
+        'itens[0].tipo: obrigatório (use "gravado", "live" ou "rede")',
+      );
       expect(erroDe(() => lerItens([gravado({ nome: undefined })], 'corpo.itens'))).toBe(
         'corpo.itens[0].nome: obrigatório',
       );
@@ -365,7 +434,7 @@ describe('lerItens', () => {
 
     it('tipo desconhecido', () => {
       expect(erroDe(() => lerItens([gravado({ tipo: 'filme' })], 'itens'))).toBe(
-        'itens[0].tipo: deve ser "gravado" ou "live", não "filme"',
+        'itens[0].tipo: deve ser "gravado", "live" ou "rede", não "filme"',
       );
     });
 

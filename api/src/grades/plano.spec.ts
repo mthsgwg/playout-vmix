@@ -52,6 +52,16 @@ const live = (id: string, nome: string, horario: string, limite: string, input: 
   reserva,
 });
 
+/** O item Rede Minas como a tela o manda: sem arquivo nem input. */
+const redeMinas = (id: string, horario: string) => ({
+  id,
+  nome: 'Rede Minas',
+  tipo: 'rede',
+  inicio: inicioEm(horario),
+  gravar: false,
+  gcs: [],
+});
+
 /** A: fixo 10:00, a pasta de A; B: em seguida, um arquivo solto; C: fixo 11:00, a pasta de C. */
 const ITEM_A = gravado('a', 'A', '10:00', pasta('D:\\P\\A'));
 const ITEM_B = gravado('b', 'B', null, arquivo(B));
@@ -126,6 +136,29 @@ describe('plano previsto', () => {
       expect(body.itens[1].arquivo).toMatchObject({ caminho: B, duracaoMs: 20 * MIN });
       expect(body.conflitos).toEqual([]);
       expect(body.problemas).toEqual([]);
+    });
+
+    it('o plano com a Rede Minas no meio: o item vai até o próximo fixo, sem arquivo nem reserva, e não lê o vMix', async () => {
+      await subir({ [B]: 20 * MIN });
+      await salvarModelo(6, [
+        gravado('a', 'A', '08:00', pasta('D:\\P\\A')),
+        redeMinas('r', '09:00'),
+        gravado('b', 'B', '14:00', arquivo(B)),
+      ]);
+
+      const { body } = await http.get('/api/modelos/6/plano').expect(200);
+      expect(janelas(body.itens)).toEqual([
+        ['a', '08:00', '08:30', 'ok'],
+        ['r', '09:00', '14:00', 'ok'],
+        ['b', '14:00', '14:20', 'ok'],
+      ]);
+      expect(body.itens[1].arquivo).toBeNull();
+      expect(body.itens[1].reserva).toBeNull();
+      // A contingência é a do buraco antes da Rede Minas; a própria Rede Minas não conta como contingência.
+      expect(body.contingencias.map((c: { inicio: number; fim: number }) => [hm(c.inicio), hm(c.fim)])).toEqual([['08:30', '09:00']]);
+      expect(body.conflitos).toEqual([]);
+      expect(body.problemas).toEqual([]);
+      expect(vmixEstado).not.toHaveBeenCalled();
     });
 
     it('o dia de hoje é a data de hoje', async () => {
@@ -378,6 +411,26 @@ describe('plano previsto', () => {
       expect(hm(body.itens[1].inicio)).toBe('10:30');
       expect(body.itens[0].arquivo).toEqual({ caminho: A1, modificadoEm: ANTES, tamanho: 1000, duracaoMs: 30 * MIN, antigo: true });
       expect(body.itens[2].reserva).toMatchObject({ caminho: 'D:\\P\\reserva.mp4', duracaoMs: 15 * MIN, antigo: false });
+      expect(body.problemas).toEqual([]);
+    });
+
+    it('grade armada com a Rede Minas no meio: pelo congelado, o item vai até o próximo fixo sem arquivo nem reserva', async () => {
+      await subir({ [B]: 20 * MIN });
+      await salvarModelo(6, [
+        gravado('a', 'A', '08:00', pasta('D:\\P\\A')),
+        redeMinas('r', '09:00'),
+        gravado('b', 'B', '14:00', arquivo(B)),
+      ]);
+      await gerarSabado();
+      await http.post(`/api/grades/${SABADO}/armar`).send({}).expect(200);
+      const { body } = await http.get(`/api/grades/${SABADO}/plano`).expect(200);
+      expect(janelas(body.itens)).toEqual([
+        ['a', '08:00', '08:30', 'ok'],
+        ['r', '09:00', '14:00', 'ok'],
+        ['b', '14:00', '14:20', 'ok'],
+      ]);
+      expect(body.itens[1].arquivo).toBeNull();
+      expect(body.itens[1].reserva).toBeNull();
       expect(body.problemas).toEqual([]);
     });
 

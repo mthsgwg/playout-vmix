@@ -24,6 +24,13 @@ const missa = (extra: object = {}) => ({
   ...extra,
 });
 
+const redeMinas = (extra: object = {}) => ({
+  nome: 'Rede Minas',
+  tipo: 'rede',
+  inicio: { tipo: 'fixo', horario: '09:00' },
+  ...extra,
+});
+
 const VAZIO = (diaSemana: number) => ({ diaSemana, itens: [], gravacoes: [], versao: null });
 
 describe('modelos (grade modelo por dia da semana)', () => {
@@ -95,6 +102,29 @@ describe('modelos (grade modelo por dia da semana)', () => {
       const get = await teste.http.get('/api/modelos/6');
       expect(get.status).toBe(200);
       expect(get.body).toEqual(put.body); // os ids gerados ficam: o GET devolve os mesmos
+    });
+
+    it('PUT do modelo com a Rede Minas no meio: 200, e o GET devolve o item como foi mandado', async () => {
+      const itens = [
+        jornal({ id: 'A', nome: 'A', inicio: { tipo: 'fixo', horario: '08:00' } }),
+        redeMinas({ id: 'R', gravar: false, gcs: [] }),
+        jornal({ id: 'B', nome: 'B', inicio: { tipo: 'fixo', horario: '14:00' } }),
+      ];
+      const put = await teste.http.put('/api/modelos/6').send({ itens });
+      expect(put.status).toBe(200);
+      const esperado = {
+        id: 'R',
+        nome: 'Rede Minas',
+        tipo: 'rede',
+        inicio: { tipo: 'fixo', horario: '09:00:00' },
+        transicao: { tipo: 'corte' },
+        gravar: false,
+        gcs: [],
+      };
+      expect(put.body.itens[1]).toEqual(esperado);
+      const get = await teste.http.get('/api/modelos/6');
+      expect(get.body.itens.map((i: { id: string }) => i.id)).toEqual(['A', 'R', 'B']);
+      expect(get.body.itens[1]).toEqual(esperado);
     });
 
     it('as respostas são ModeloDoDia: diaSemana, itens, gravacoes e versao, sem mais nada', async () => {
@@ -329,6 +359,33 @@ describe('modelos (grade modelo por dia da semana)', () => {
       const res = await teste.http.put('/api/modelos/6').send({ itens: [jornal({ inicio: { tipo: 'emSeguida' } })] });
       expect(res.status).toBe(400);
       expect(linhas(res)).toContain('o primeiro item da grade precisa ter horário fixo');
+    });
+
+    it('Rede Minas seguida de um item em seguida: 400 com o texto do problema, e nada é guardado', async () => {
+      const res = await teste.http.put('/api/modelos/6').send({
+        itens: [
+          jornal({ id: 'A', inicio: { tipo: 'fixo', horario: '08:00' } }),
+          redeMinas({ id: 'R' }),
+          jornal({ id: 'B', inicio: { tipo: 'emSeguida' } }),
+        ],
+      });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({
+        statusCode: 400,
+        message: ['item "R": o item seguinte a uma Rede Minas precisa ter horário fixo (a Rede Minas fica no ar até ele)'],
+      });
+      expect((await teste.http.get('/api/modelos/6')).body).toEqual(VAZIO(6));
+    });
+
+    it('Rede Minas que grava ou tem GC: 400 com o caminho do campo', async () => {
+      const grava = await teste.http.put('/api/modelos/6').send({ itens: [redeMinas({ gravar: true })] });
+      expect(grava.status).toBe(400);
+      expect(grava.body.message).toEqual(['itens[0].gravar: o item Rede Minas não grava (use false ou tire o campo)']);
+
+      const gc = { gcPadraoId: 'g', referencia: 'inicio', deslocamentoMs: 0, duracaoMs: 1000 };
+      const comGc = await teste.http.put('/api/modelos/6').send({ itens: [redeMinas({ gcs: [gc] })] });
+      expect(comGc.status).toBe(400);
+      expect(comGc.body.message).toEqual(['itens[0].gcs: o item Rede Minas não tem GCs (use [] ou tire o campo)']);
     });
 
     it('limite antes do início: 400', async () => {

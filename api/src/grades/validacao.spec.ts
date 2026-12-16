@@ -12,6 +12,16 @@ const gravado = (id: string, horario: string | null): ItemModelo => ({
   origem: { tipo: 'pasta', caminho: 'D:\\Programas' },
 });
 
+const rede = (id: string, horario: string | null): ItemModelo => ({
+  id,
+  nome: 'Rede Minas',
+  tipo: 'rede',
+  inicio: horario === null ? { tipo: 'emSeguida' } : { tipo: 'fixo', horario },
+  transicao: { tipo: 'corte' },
+  gravar: false,
+  gcs: [],
+});
+
 describe('problemasDosItens', () => {
   it('lista vazia: nada a dizer (o dia sem itens fica sem modelo)', () => {
     expect(problemasDosItens([], [])).toEqual([]);
@@ -65,5 +75,20 @@ describe('problemasDosItens', () => {
       gcs: [{ gcPadraoId: 'gc', referencia: 'inicio' as const, deslocamentoMs: 0, duracaoMs: 0 }],
     };
     expect(problemasDosItens([item], [])).toEqual(['item "a": GC com deslocamento negativo ou duração zero']);
+  });
+
+  it('Rede Minas no meio, entre dois itens fixos: sem problemas', () => {
+    expect(problemasDosItens([gravado('A', '08:00:00'), rede('R', '09:00:00'), gravado('B', '14:00:00')], [])).toEqual([]);
+  });
+
+  it('Rede Minas como último item, ou seguida de um item fixo: sem problemas', () => {
+    expect(problemasDosItens([gravado('A', '08:00:00'), rede('R', '09:00:00')], [])).toEqual([]);
+    expect(problemasDosItens([rede('R', '09:00:00'), gravado('B', '14:00:00')], [])).toEqual([]);
+  });
+
+  it('Rede Minas seguida de um em seguida: a Rede Minas fica no ar até um fixo, que esse item não tem', () => {
+    expect(problemasDosItens([gravado('A', '08:00:00'), rede('R', '09:00:00'), gravado('B', null)], [])).toEqual([
+      'item "R": o item seguinte a uma Rede Minas precisa ter horário fixo (a Rede Minas fica no ar até ele)',
+    ]);
   });
 });

@@ -26,6 +26,7 @@ function paraOMotor(item: ItemModelo): Item {
   if (item.tipo === 'gravado') {
     return { ...base, tipo: 'gravado', arquivo: { caminho: item.origem.caminho, duracaoMs: DURACAO_PROVISORIA_MS } };
   }
+  if (item.tipo === 'rede') return { ...base, tipo: 'rede' };
   return {
     ...base,
     tipo: 'live',
