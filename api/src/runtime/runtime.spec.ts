@@ -3,7 +3,7 @@ import { AoMudarSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { EstadoVmix, LeituraDoVideo } from '../adaptadores/vmix/estado-vmix';
 import { OlharDoWindows } from '../adaptadores/windows/windows-do-vmix';
 import { Aviso, EdicaoRecusada, Fato, GradeDoDia, Instante } from '../motor';
-import { grade, gravado, live, programaG, reserva, sinal } from '../motor/testes/fabricas';
+import { grade, gravado, live, programaG, rede, reserva, sinal } from '../motor/testes/fabricas';
 import { AvisosFalsos, GcFalso, VmixFalso, esvaziar, terminou } from '../motor/testes/portas-falsas';
 import { h, hms } from '../motor/testes/tempo';
 import { chaveDoTrecho, DependenciasRuntime, Runtime } from './runtime';
@@ -1419,6 +1419,61 @@ describe('Runtime — troca de grade em andamento', () => {
     await ler(h('09:50:03'));
     expect(detectores[0].observacoes).toHaveLength(1);
     expect(detectores[1].observacoes).toHaveLength(1);
+  });
+
+  describe('a edição que acaba a grade com ela em andamento (o motor já vinha ticando)', () => {
+    const RESUMO = 'resumo:2026-11-29';
+    const resumos = (avisos: AvisosFalsos) => avisos.avisos.filter((a) => a.chave === RESUMO);
+
+    // A Rede Minas das 9h fica no ar até o B, das 14h. Sem o B, o último item é ela: a grade acaba às 9h, no passado.
+    const comB = () => grade([gravado('A', 50, '08:00'), rede('R', '09:00'), gravado('B', 30, '14:00')]);
+    const semB = () => grade([gravado('A', 50, '08:00'), rede('R', '09:00')]);
+
+    it.each([['09:10'], ['12:00']])(
+      'o operador apaga o que vem depois da Rede Minas já no ar, às %s: o ciclo seguinte ainda dá o tick, manda o resumo e encerra',
+      async (hora) => {
+        const { runtime, vmix, avisos, linhas, ciclo } = montar(comB());
+        await ciclo(h('07:50'));
+        await ciclo(h('08:00'));
+        await ciclo(h('08:50'));
+        await ciclo(h('09:00'));
+        expect(noAr(vmix.chamadas).slice(-1)).toEqual(['09:00:00 noAr fixo:redeMinas corte pos:0']);
+        expect(resumos(avisos)).toEqual([]);
+
+        runtime.trocarGrade(semB(), h(hora));
+        expect(runtime.motor!.grade).toEqual(semB());
+        await ciclo(h(hora));
+
+        const texto = resumos(avisos).map((a) => a.texto);
+        expect(texto).toHaveLength(1);
+        expect(texto[0]).toContain('fim da grade de 29/11: 2 itens, 2 ok, 0 com ocorrência');
+        expect(runtime.motor).toBeNull();
+        expect(linhas).toContain('info: Grade de 2026-11-29 encerrada');
+        expect(runtime.trechoEncerrado('2026-11-29')).toBe('2026-11-29#A');
+        // A Rede Minas já estava no ar: o tick da edição não corta de novo.
+        expect(noAr(vmix.chamadas).filter((c) => c.startsWith(hms(h(hora))))).toEqual([]);
+      },
+    );
+
+    it('o último item que o operador deixa é uma live que acabou há mais de 30 min, com a contingência no ar: corta para a Rede Minas e manda o resumo', async () => {
+      // O L acaba às 9h; a sobra até o B, das 14h, é contingência. O vMix ficou na contingência (sem ciclos entre 8h e 9h40).
+      const comLive = () => grade([live('L', 'SRT-1', '08:00', '09:00'), gravado('B', 30, '14:00')]);
+      const soLive = () => grade([live('L', 'SRT-1', '08:00', '09:00')]);
+      const { runtime, vmix, avisos, detectores, ciclo } = montar(comLive());
+      await ciclo(h('07:50'));
+      detectores[0].decidir('SRT-1', false, h('07:50:01'));
+      await ciclo(h('08:00:05'));
+      expect(noAr(vmix.chamadas).slice(-1)).toEqual(['08:00:05 noAr fixo:contingencia corte pos:0']);
+
+      runtime.trocarGrade(soLive(), h('09:40'));
+      await ciclo(h('09:40'));
+
+      // O ar não fica na contingência: o tick põe a Rede Minas e só depois o runtime encerra.
+      expect(noAr(vmix.chamadas).slice(-1)).toEqual(['09:40:00 noAr fixo:redeMinas corte pos:0']);
+      expect(resumos(avisos)).toHaveLength(1);
+      expect(resumos(avisos)[0].texto).toContain('fim da grade de 29/11:');
+      expect(runtime.motor).toBeNull();
+    });
   });
 
   it('dataEmAndamento: a data do motor corrente, ou null fora da grade', async () => {

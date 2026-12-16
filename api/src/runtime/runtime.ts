@@ -727,9 +727,11 @@ export class Runtime {
 
   private async avancar(corrente: Corrente, agora: Instante): Promise<void> {
     const { motor } = corrente;
-    // Encerrado sem precisar de tick: num motor recém-criado, só quando o serviço subiu 30 min ou mais depois do fim da
-    // grade (aí nada a fazer no vMix). Num motor que vem ticando, o fim já é visto logo depois do tick, abaixo.
-    if (motor.encerrado(agora)) {
+    // Encerrado sem precisar de tick: só o motor que nunca ticou, quando o serviço subiu 30 min ou mais depois do fim
+    // da grade (aí nada a fazer no vMix). O motor que vem ticando dá mais um tick e o fim é visto logo depois dele,
+    // abaixo: uma edição que acaba a grade no passado (o operador apaga o que vem depois da Rede Minas já no ar, ou
+    // depois de uma live que acabou há mais de 30 min) precisa dele para o ar ficar limpo e o resumo do fim sair.
+    if (corrente.ultimoTickOk === null && motor.encerrado(agora)) {
       this.encerrar(corrente);
       return;
     }
