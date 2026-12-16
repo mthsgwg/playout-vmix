@@ -384,6 +384,57 @@ campo `cortes`, em milissegundos inteiros, maiores ou iguais a zero:
 - Na grade armada, mudar os cortes de um item que **ainda não começou** fica com o episódio congelado (sem disco nem
   `ffprobe`) e vale no ar. Mudar os cortes do item que **já começou** é recusado (409), como qualquer mudança nele.
 
+### Item Rede Minas
+
+Um terceiro tipo de item (`"tipo": "rede"`, no modelo e na grade de uma data), ao lado do gravado e do ao vivo, põe a
+**Rede Minas** no ar no início dele e a deixa no ar até o horário do **próximo item FIXO**. Serve para o dia de
+programação partida: um programa às 8h, a Rede Minas das 9h às 14h e o resto da programação só às 14h. Sem o item, o
+buraco das 9h às 14h seria contingência (R3 do [desenho](../docs/superpowers/specs/2026-11-25-playout-vmix-design.md)).
+O desenho do item está em
+[`2026-12-16-cortar-para-rede-design.md`](../docs/superpowers/specs/2026-12-16-cortar-para-rede-design.md).
+
+```
+{ "id": "rede-manha", "nome": "Rede Minas", "tipo": "rede", "inicio": { "tipo": "fixo", "horario": "09:00" } }
+```
+
+- **Os campos** são só os comuns: `id`, `nome`, `tipo`, `inicio` (fixo ou em seguida, como nos outros itens) e
+  `transicao` (padrão `corte`: a Rede Minas entra com a transição do item). `gravar` e `gcs` podem faltar, e a API
+  devolve `gravar: false` e `gcs: []`. `origem`, `cortes`, `input`, `limite` e `reserva` são campos desconhecidos
+  (`itens[0].origem: campo desconhecido (os aceitos aqui são: id, nome, tipo, inicio, transicao, gravar, gcs,
+  congelado)`). O item não tem arquivo, input nem reserva.
+- **Sem gravar nem GCs.** `gravar: true` é recusado (400) com `itens[0].gravar: o item Rede Minas não grava (use false
+  ou tire o campo)`, e `gcs` com algum GC, com `itens[0].gcs: o item Rede Minas não tem GCs (use [] ou tire o campo)`.
+  As gravações soltas (`gravacoes`) valem na hora em que estão marcadas, com o item Rede Minas no ar ou não.
+- **O item seguinte precisa ser FIXO.** Um item em seguida depois do item Rede Minas é um problema da validação
+  (`redeSemFixoDepois`), recusado com 400 no `PUT` do modelo e da grade, no armar e na continuação. O texto leva o `id`
+  do item **Rede Minas**, não o do seguinte:
+
+  ```
+  item "rede-manha": o item seguinte a uma Rede Minas precisa ter horário fixo (a Rede Minas fica no ar até ele)
+  ```
+
+- **O último item acaba a grade.** Sem item FIXO depois, o item Rede Minas não ocupa tempo: a grade acaba no início
+  dele, e a Rede Minas segue no ar, como depois de qualquer último item. Serve para "volta para a rede às 9h" no fim do
+  dia (a sobra antes das 9h é contingência, R3) e para apagar o resto do dia com a Rede Minas já no ar: o motor aceita
+  a edição da grade armada que tira os itens depois dela, e a grade acaba ali (`fimDaGrade`, a fase `encerrada` e o
+  resumo de "fim da grade" vêm do início do item).
+- **No meio da grade, a grade segue.** A fase é `noAr`, o vigia continua vigiando o vMix, o próximo item é pré-carregado
+  2 min antes como sempre, e o "fim da grade" só vem com o último item. O trecho em rede não vira contingência.
+- **O que está no ar.** Durante o item, `GET /api/no-ar` diz em `noAr` `Rede Minas no ar até 14h00 (Programa)`: a hora
+  do fim do item e o nome do item seguinte. A Rede Minas de antes do primeiro item e de depois do último segue
+  `Rede Minas no ar`. O trecho de agora (`atual`) é de fonte `redeMinas`, com o `itemId` e o nome do item, e o item tem
+  a linha dele na `lista` e no registro (`GET /api/registro/:data`), com o previsto e o real (início e fim), como os
+  outros.
+- **Se a Rede Minas não entra** (o vMix não a põe no ar), o executor tenta a tela de segurança, como em qualquer
+  Rede Minas: o aviso é `10h47 — Rede Minas falhou → tela de segurança no ar`.
+- **Armar.** O congelado do item é `{ "tipo": "rede" }`: não há o que escolher, e o armar não lê o disco, não roda o
+  `ffprobe` nem lê o vMix por ele (o vMix só é lido se a grade tem uma live). O reescolher não vale para ele (400, `o
+  item não vem de uma pasta`), e mudar o item na grade armada segue a regra de todo item: o que ainda não começou
+  muda, e o que já começou é recusado (409).
+- **Plano e conferência.** O plano põe o item do início ao próximo FIXO, com `desfecho: 'ok'`, `arquivo: null` e
+  `reserva: null`. A conferência não acha nada a conferir nele (não tem arquivo nem input próprio). Um item Rede Minas
+  que não cabe antes do próximo FIXO (o início dele é igual ou depois do FIXO) é `pulado`, como os outros.
+
 ### Continuar a grade
 
 A grade armada de hoje que **já terminou** pode seguir no mesmo dia: o operador acrescenta programas depois do último, e

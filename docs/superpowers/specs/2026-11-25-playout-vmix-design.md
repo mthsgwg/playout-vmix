@@ -155,6 +155,8 @@ DOMINGO (modelo)
   input). Tem **horário limite obrigatório** (usado também para planejar e nos avisos de
   conflito) e um **programa reserva opcional** (gravado: arquivo fixo ou pasta). Termina no que
   vier primeiro: o sinal cai de vez (§6.5), chega o horário limite, ou um item fixo corta.
+- **Rede Minas:** a Rede Minas no ar do início do item até o próximo item FIXO (R6, §6.3). Não
+  tem arquivo, GC nem gravação.
 - **Ação solta com horário fixo:** iniciar gravação / parar gravação num horário, fora de um
   item.
 
@@ -172,9 +174,19 @@ O tipo de fonte deve ser extensível (no futuro: link do YouTube, outros protoco
 - **R5 — Live tem limite de tempo:** sai do ar no horário limite, mesmo com sinal (protege
   contra quem continua mandando tela parada ou barras depois do programa). Se o limite for
   depois do próximo fixo, o fixo corta antes (R1) e a montagem avisa o conflito.
-- **R6 — Fora da grade, Rede Minas:** antes do primeiro item do dia o que está no ar é a Rede
-  Minas; o primeiro item entra cortando dela. Ao fim do último item, o playout corta para o
-  input da Rede Minas e para de agir.
+- **R6 — Rede Minas, fora da grade e no meio dela:** antes do primeiro item do dia o que está no
+  ar é a Rede Minas; o primeiro item entra cortando dela. Ao fim do último item, o playout corta
+  para o input da Rede Minas e para de agir.
+  - **No meio da grade**, o item **Rede Minas** (o terceiro tipo de item, §6.2) põe a Rede Minas
+    no ar no início dele e a deixa até o horário do **próximo item FIXO**. Por isso o item
+    seguinte precisa ser FIXO: a validação recusa um EM SEGUIDA depois dele.
+  - **Como último item**, a grade acaba no início dele, e a Rede Minas segue como depois de
+    qualquer último item.
+  - O item não tem arquivo, GC nem gravação (as gravações soltas valem). O playout segue ligado
+    durante o trecho em rede: o "fim da grade" só vem com o último item, e o trecho nunca
+    vira contingência. A sobra antes de um item Rede Minas FIXO segue a R3 (contingência até
+    ele).
+  - Desenho: `2026-12-16-cortar-para-rede-design.md`.
 
 ### 6.4 Contingência
 

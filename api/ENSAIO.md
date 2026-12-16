@@ -144,7 +144,8 @@ existe é erro.
 Copie `exemplos/grade.json` para a mesma pasta e edite. **A `data` precisa ser a de hoje** e os horários são de
 Brasília (`HH:MM` ou `HH:MM:SS`). Uma grade de uma data que já passou não faz nada (o ensaio avisa). Uma grade que
 terminou há **menos de 30 min** ainda mexe no vMix: o ensaio só fecha a grade (Rede Minas no ar, gravação parada, GCs
-fora do ar). Uma grade de ensaio que cobre todas as conferências abaixo:
+fora do ar). Uma grade de ensaio que cobre as conferências abaixo (a do item 11, a Rede Minas no meio, usa uma grade
+curta, que está nele):
 
 ```json
 {
@@ -191,17 +192,23 @@ Os campos:
 | `id` | item | Nome curto e **único** de cada item. |
 | `nome` | item | Como o item aparece nos avisos. Se faltar, usa o `id`. |
 | `inicio` | item | `"14:00"` (horário fixo) ou `"emSeguida"` (logo depois do item anterior). **O primeiro item precisa ter horário fixo.** |
-| `tipo` | item | `"gravado"` (um arquivo) ou `"live"` (um input do vMix, SRT ou SDI). |
+| `tipo` | item | `"gravado"` (um arquivo), `"live"` (um input do vMix, SRT ou SDI) ou `"rede"` (a Rede Minas no ar do início do item até o próximo item de horário fixo; veja abaixo). |
 | `arquivo`, `duracao` | gravado | O caminho do arquivo **na máquina do vMix** e a duração dele, `HH:MM:SS`. Use a duração **real** do arquivo: se a `duracao` for maior, o vídeo acaba antes e o **último quadro fica parado e mudo no ar** até o próximo item. |
 | `input`, `limite` | live | O input do vMix (SRT ou SDI; número, título ou key) e o horário limite da live. |
 | `reserva` | live | Opcional: `{ "arquivo": "...", "duracao": "HH:MM:SS" }`, o programa que entra se a live não chegar. |
 | `transicao` | item | `"corte"` (padrão), `"fade:1000"` (fade de 1000 ms) ou `"stinger:2"` (stinger de 1 a 4). |
-| `gravar` | item | `true` grava o vMix enquanto o item está no ar. Padrão `false`. |
-| `gcs` | item | Lista de GCs: `gc` (o id do GC padrão no NTV-GC), `de` (`"inicio"` ou `"fim"` do item), `deslocamento` e `duracao` (`HH:MM:SS`). Com `"de": "fim"`, o deslocamento conta **para trás**, a partir do fim. |
+| `gravar` | gravado, live | `true` grava o vMix enquanto o item está no ar. Padrão `false`. |
+| `gcs` | gravado, live | Lista de GCs: `gc` (o id do GC padrão no NTV-GC), `de` (`"inicio"` ou `"fim"` do item), `deslocamento` e `duracao` (`HH:MM:SS`). Com `"de": "fim"`, o deslocamento conta **para trás**, a partir do fim. |
 | `gravacoes` | grade | Opcional. Gravação por horário: `[{ "horario": "14:00", "comando": "iniciar" }, { "horario": "14:15", "comando": "parar" }]`. **Todo `iniciar` precisa de um `parar` depois:** sem ele, a gravação segue **até alguém parar à mão** no vMix, mesmo depois do fim da grade (e o ensaio fica ativo por mais 30 min, tentando fechar a grade). |
 
 Limites do formato:
 
+- A **Rede Minas** (`"tipo": "rede"`) só leva `id`, `nome`, `tipo`, `inicio` e `transicao`: não tem arquivo, input,
+  `gravar` nem `gcs`, e um desses campos é erro. Ela fica no ar até o horário do **próximo item**, que **precisa ter
+  horário fixo**: com `"emSeguida"` depois dela, o ensaio não começa e diz `A grade tem 1 problema` com a linha
+  `item "r": o item seguinte a uma Rede Minas precisa ter horário fixo (a Rede Minas fica no ar até ele)` (o `r` é o
+  `id` da Rede Minas). No **último** item, a grade acaba nele. Veja o item 11 de
+  [O que conferir e anotar](#o-que-conferir-e-anotar).
 - O `limite` de uma live precisa ser **depois** do início dela, no mesmo dia: uma live que passa da meia-noite não é
   aceita neste formato. Para testar perto da meia-noite, escolha outro horário.
 - Um campo escrito errado (por exemplo `"transicoes"`) é **erro**, não é ignorado. O ensaio diz o caminho do campo,
@@ -308,7 +315,7 @@ O ensaio escreve `Erro: ...` e termina **sem ter mexido no vMix**.
 | `campo desconhecido` | Um campo foi escrito errado; a mensagem lista os que valem. |
 | `Não consegui ler o estado do vMix em ...` | O vMix não está aberto, a API web está desligada, ou o endereço está errado. |
 | `Input fixo da configuração com problema` ou `não achei o input "..."` | Veja a lista de `número "título"` que o ensaio mostra e corrija o nome ou o número no arquivo. |
-| `A grade tem N problemas` | A lista diz o que está errado (por exemplo, dois itens com o mesmo `id`, ou horários fixos fora de ordem). |
+| `A grade tem N problemas` | A lista diz o que está errado (por exemplo, dois itens com o mesmo `id`, horários fixos fora de ordem, ou um item `emSeguida` depois da Rede Minas). |
 
 ## O que conferir e anotar
 
@@ -438,6 +445,45 @@ interessa. Mande as anotações junto com o texto do log.
        desenho conta com `state="Running"` e com `position` e `duration` do **vídeo da vez**, em ms, a `position`
        voltando a zero a cada vídeo. Anote também se a lista **continua rodando fora do ar** ou pausa. Se o vMix não
        der a duração do vídeo da vez, a contingência sai na hora de sempre: anote isso.
+11. **A Rede Minas no meio da grade.** O item `"tipo": "rede"` põe a Rede Minas no ar no início dele e a deixa até o
+    horário do próximo item de horário fixo (veja [Escrever a grade](#4-escrever-a-grade)). Use esta grade curta: o
+    programa A de 2 min, a Rede Minas 3 min depois do início do A e o programa B 10 min depois do início do A (para
+    rodar às 14:00, deixe as horas como estão; senão, mude as três, mantendo as distâncias). Use a duração **real** de
+    cada arquivo (2 min):
+
+    ```json
+    {
+      "data": "2026-12-12",
+      "itens": [
+        { "id": "a", "nome": "Programa A", "inicio": "14:00", "tipo": "gravado", "arquivo": "C:\\videos\\a.mp4", "duracao": "00:02:00" },
+        { "id": "r", "nome": "Rede Minas", "inicio": "14:03", "tipo": "rede" },
+        { "id": "b", "nome": "Programa B", "inicio": "14:10", "tipo": "gravado", "arquivo": "C:\\videos\\b.mp4", "duracao": "00:02:00" }
+      ]
+    }
+    ```
+
+    O log da partida deve dizer `3 itens, primeiro às 14h00, fim previsto às 14h12`. Anote o horário de cada passo:
+    1. **A contingência na sobra.** O A acaba às 14:02, e a sobra até as 14:03 é contingência (R3): ela entra às 14:02 e
+       fica no ar até as 14:03 (o texto do ar, nos avisos, é `contingência no ar até 14h03 (Rede Minas)`). Com a lista
+       `CONTINGENCIA` (item 10), o corte para a Rede Minas às 14:03 é **na hora**, mesmo no meio de um vídeo: o item
+       Rede Minas de horário fixo corta como qualquer fixo.
+    2. **A Rede Minas no horário.** Às 14:03 o log escreve `vMix: no ar <número> "<título do input da Rede Minas>"
+       (corte)`; o atraso é o do item 2. Ela fica no ar até as 14:10, **sem contingência no meio** e **sem** o aviso de
+       fim da grade: o ensaio segue ligado, e o B é pré-carregado às 14:08, com a Rede Minas no ar.
+    3. **O programa no horário dele.** Às 14:10 o B entra, com o atraso de sempre, e a Rede Minas sai.
+    4. **O fim da grade só depois do B.** O aviso `14h12 — fim da grade de 12/12: 3 itens, 3 ok, 0 com ocorrência` sai
+       às 14:12, e não às 14:03 nem às 14:10; depois dele, a Rede Minas do fim do dia.
+    5. **A tela No ar** (só no serviço: o ensaio não tem tela, e os dois não rodam juntos). Monte esta grade como modelo
+       de um dia e arme a data, como nos passos de 2 a 7 do [Roteiro das telas](#roteiro-das-telas), com o tipo **Rede
+       Minas** no diálogo do item (ele mostra só o nome, o início e a transição, e a ajuda `A Rede Minas fica no ar até
+       o próximo item com horário fixo. Se for o último item, a grade acaba nele.`; na lista, o item diz `Rede Minas até
+       o próximo horário fixo`). Das 14:03 às 14:10, a aba **No ar** mostra o cartão com o título `Rede Minas`, o texto
+       `Rede Minas no ar até 14h10 (Programa B)` (a hora do fim do item e o nome do item seguinte) e `14:03 → 14:10`.
+       Este é o mesmo texto que fecha os avisos enquanto o item está no ar. Anote o que a tela mostrou.
+
+    Numa segunda rodada, apague o B: com a Rede Minas como **último** item, a grade acaba nela. O log da partida diz
+    `2 itens, primeiro às 14h00, fim previsto às 14h03`, e o aviso `14h03 — fim da grade de 12/12: 2 itens, 2 ok, 0 com
+    ocorrência` sai às 14:03, com a Rede Minas no ar dali em diante.
 
 Anote também **qualquer outra coisa estranha**: um input que sumiu ou foi renomeado sem você pedir, uma tela preta,
 um erro no log, um atraso grande.
