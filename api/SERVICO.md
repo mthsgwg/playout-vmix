@@ -398,10 +398,12 @@ O desenho do item está em
 ```
 
 - **Os campos** são só os comuns: `id`, `nome`, `tipo`, `inicio` (fixo ou em seguida, como nos outros itens) e
-  `transicao` (padrão `corte`: a Rede Minas entra com a transição do item). `gravar` e `gcs` podem faltar, e a API
-  devolve `gravar: false` e `gcs: []`. `origem`, `cortes`, `input`, `limite` e `reserva` são campos desconhecidos
-  (`itens[0].origem: campo desconhecido (os aceitos aqui são: id, nome, tipo, inicio, transicao, gravar, gcs,
-  congelado)`). O item não tem arquivo, input nem reserva.
+  `transicao` (padrão `corte`: no meio da grade, a Rede Minas entra com a transição do item; como **último** item, ele
+  não tem trecho próprio, e a Rede Minas que fecha a grade entra sempre com corte, qualquer que seja a transição).
+  `gravar` e `gcs` podem faltar, e a API devolve `gravar: false` e `gcs: []`. `origem`, `cortes`, `input`, `limite` e
+  `reserva` são campos desconhecidos (`itens[0].origem:
+  campo desconhecido (os aceitos aqui são: id, nome, tipo, inicio, transicao, gravar, gcs, congelado)`). O item não tem
+  arquivo, input nem reserva.
 - **Sem gravar nem GCs.** `gravar: true` é recusado (400) com `itens[0].gravar: o item Rede Minas não grava (use false
   ou tire o campo)`, e `gcs` com algum GC, com `itens[0].gcs: o item Rede Minas não tem GCs (use [] ou tire o campo)`.
   As gravações soltas (`gravacoes`) valem na hora em que estão marcadas, com o item Rede Minas no ar ou não.
@@ -417,7 +419,10 @@ O desenho do item está em
   dele, e a Rede Minas segue no ar, como depois de qualquer último item. Serve para "volta para a rede às 9h" no fim do
   dia (a sobra antes das 9h é contingência, R3) e para apagar o resto do dia com a Rede Minas já no ar: o motor aceita
   a edição da grade armada que tira os itens depois dela, e a grade acaba ali (`fimDaGrade`, a fase `encerrada` e o
-  resumo de "fim da grade" vêm do início do item).
+  resumo de "fim da grade" vêm do início do item). Numa grade que já nasce com a Rede Minas por último, o resumo sai no
+  início dela. Se a edição acaba a grade **depois** desse início (o operador apaga o resto do dia às 9h10, com a Rede
+  Minas no ar desde as 9h), o resumo sai no **ciclo seguinte à edição** (uns 250 ms depois): o motor que já vinha
+  ticando dá mais um tick antes de encerrar, mesmo com o fim no passado.
 - **No meio da grade, a grade segue.** A fase é `noAr`, o vigia continua vigiando o vMix, o próximo item é pré-carregado
   2 min antes como sempre, e o "fim da grade" só vem com o último item. O trecho em rede não vira contingência.
 - **O que está no ar.** Durante o item, `GET /api/no-ar` diz em `noAr` `Rede Minas no ar até 14h00 (Programa)`: a hora

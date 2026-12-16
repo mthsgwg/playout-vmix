@@ -43,7 +43,8 @@ A grade do exemplo:
   de qualquer último item (R6). Serve para "volta para a rede às 9h" no fim do dia (a sobra antes das 9h é
   contingência, R3) e para o operador apagar o resto do dia com a Rede Minas já no ar: a edição apaga os itens
   seguintes, e a grade acaba ali.
-- **Entrada.** A Rede Minas entra com a transição do item (corte, fade ou stinger), como os outros itens.
+- **Entrada.** No meio da grade, a Rede Minas entra com a transição do item (corte, fade ou stinger), como os outros
+  itens. Como último item, ele não tem trecho próprio, e a Rede Minas que fecha a grade entra sempre com corte.
 - **Corte por FIXO.** Se o item anterior passa da hora, o item Rede Minas FIXO o corta na hora, como qualquer FIXO (R1,
   R4).
 - **Contingência antes dele.** Com a contingência no ar antes de um item Rede Minas EM SEGUIDA (por exemplo, depois de
