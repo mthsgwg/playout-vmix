@@ -6,6 +6,7 @@ import { CentralFalsa } from '../adaptadores/testes/central-falsa';
 import { EstadoVmix, InputVmix } from '../adaptadores/vmix/estado-vmix';
 import { ConferenciaService } from '../conferencia/conferencia.service';
 import { ConfigPlayout, lerConfig } from '../runtime/config';
+import { segredosDoAmbiente } from '../segredos-do-ambiente';
 import { criarApp } from './app';
 import { DEPENDENCIAS, DependenciasServico } from './dependencias';
 import { EventosService } from './eventos.service';
@@ -38,7 +39,7 @@ describe('serviço', () => {
   });
 
   describe('GET /api/configuracao', () => {
-    it('GET /api/configuracao traz avisos { ligada, ambiente } e não traz telegram nem sinalDeVida', async () => {
+    it('GET /api/configuracao traz avisos { ligada, ambiente }; telegram e sinalDeVida só como "não configurado", para as telas abertas antes da atualização', async () => {
       // A configuração instalada antes da central de avisos, com o token e a URL do monitor ainda nos campos velhos.
       const config = lerConfig({
         vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
@@ -54,9 +55,14 @@ describe('serviço', () => {
       for (const segredo of [TOKEN, CHAT_ID, URL_SINAL, 'TOKEN-SECRETO', 'CHAVE-SECRETA']) {
         expect(res.text).not.toContain(segredo);
       }
-      expect(res.body).toEqual({ ...config, avisos: { ligada: true, ambiente: 'teste' } });
-      expect(res.body).not.toHaveProperty('telegram');
-      expect(res.body).not.toHaveProperty('sinalDeVida');
+      // A tela anterior lia telegram.configurado e sinalDeVida.configurado: sem eles, ela quebrava. Valores fixos, mesmo
+      // com a configuração antiga preenchida.
+      expect(res.body).toEqual({
+        ...config,
+        avisos: { ligada: true, ambiente: 'teste' },
+        telegram: { configurado: false },
+        sinalDeVida: { configurado: false },
+      });
     });
 
     it('a central desligada: ligada false e o ambiente padrão, e o resto como está', async () => {
@@ -83,7 +89,7 @@ describe('serviço', () => {
       const res = await teste.http.get('/api/configuracao').expect(200);
 
       expect(res.body).not.toHaveProperty('extra');
-      expect(res.body).not.toHaveProperty('telegram');
+      expect(res.body.telegram).toEqual({ configurado: false });
       for (const segredo of ['TOKEN-123', '-100999', 'NAO-MOSTRAR']) expect(JSON.stringify(res.body)).not.toContain(segredo);
     });
 
@@ -586,16 +592,34 @@ describe('serviço', () => {
         texto: 'sem resposta desde 10h47',
         motivo: 'sem internet, proxy errado ou a central fora; os relatos esperam (até 100)',
       });
-      expect(res.body).not.toHaveProperty('telegram');
+      expect(res.body).toHaveProperty('telegram', null);
+    });
+
+    it('telegram sempre null, para as telas abertas antes da atualização, mesmo com o telegram na configuração antiga', async () => {
+      const config = lerConfig({
+        vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
+        telegram: { token: TOKEN, chatId: CHAT_ID },
+        sinalDeVida: { url: URL_SINAL },
+      });
+      teste = await criarAppDeTeste({ config });
+
+      const res = await teste.http.get('/api/servicos');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveProperty('telegram', null);
+      for (const segredo of [TOKEN, CHAT_ID, URL_SINAL]) expect(res.text).not.toContain(segredo);
     });
   });
 
   describe('criarApp', () => {
-    it('a AVISOS_CHAVE e o proxy entram nos segredos do filtro: um 500 com eles no texto loga ***', async () => {
+    it('a AVISOS_CHAVE e o proxy entram nos segredos do filtro: um 500 com eles no texto loga e relata ***', async () => {
       const CHAVE = 'ntv_CHAVE-SECRETA-DA-CENTRAL';
-      const PROXY = 'http://usuario:SENHA-DO-PROXY@proxy.emissora:3128';
+      const PROXY = 'http://usuario:SENHA%40DO-PROXY@proxy.emissora:3128';
+      // A senha como um cliente HTTP a manda (decodificada), que é como ela pode aparecer num erro.
+      const SENHA = 'SENHA@DO-PROXY';
       const linhas: string[] = [];
       const log: Registrador = { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) };
+      const central = new CentralFalsa();
       const config = lerConfig({ vmix: { inputs: { redeMinas: '2', contingencia: 'C', telaSeguranca: 'T' } } });
       // Uma porta onde nada responde: nenhum pedido sai neste teste, e se saísse não chegaria a lugar nenhum.
       const app = await criarApp({
@@ -603,20 +627,28 @@ describe('serviço', () => {
         banco: ':memory:',
         lacos: false,
         avisos: { url: 'http://127.0.0.1:9', chave: ` ${CHAVE} ` },
-        segredos: [PROXY, '  '],
-        dependencias: { log },
+        segredos: [...segredosDoAmbiente({ HTTPS_PROXY: PROXY }), '  '],
+        dependencias: { log, central },
       });
       try {
         jest
           .spyOn(app.get(ConferenciaService), 'servicos')
-          .mockRejectedValue(new Error(`a central (${CHAVE}) não respondeu pelo proxy ${PROXY}`));
+          .mockRejectedValue(new Error(`a central (${CHAVE}) não respondeu pelo proxy ${PROXY} (senha ${SENHA})`));
 
         const res = await request(app.getHttpServer()).get('/api/servicos');
 
         expect(res.status).toBe(500);
         expect(res.body).toEqual({ statusCode: 500, message: ['erro interno do serviço'] });
-        expect(linhas).toContain('Erro interno em GET /api/servicos: Error: a central (***) não respondeu pelo proxy ***');
-        for (const segredo of [CHAVE, PROXY, 'SENHA-DO-PROXY']) expect(linhas.join('\n')).not.toContain(segredo);
+        expect(linhas).toContain(
+          'Erro interno em GET /api/servicos: Error: a central (***) não respondeu pelo proxy *** (senha ***)',
+        );
+        // O relato à central, pelo filtro de verdade do criarApp: o mesmo texto, com os três trocados.
+        expect(central.falhas).toHaveLength(1);
+        expect(central.falhas[0].detalhe).toContain('Error: a central (***) não respondeu pelo proxy *** (senha ***)');
+        for (const segredo of [CHAVE, PROXY, SENHA, 'SENHA%40DO-PROXY', 'DO-PROXY']) {
+          expect(linhas.join('\n')).not.toContain(segredo);
+          expect(JSON.stringify(central.falhas)).not.toContain(segredo);
+        }
       } finally {
         await app.close();
       }

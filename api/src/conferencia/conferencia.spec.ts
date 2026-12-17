@@ -1237,6 +1237,7 @@ describe('conferência da grade', () => {
         vmix: { ok: true, motivo: null },
         ntvGc: { ok: true, motivo: null },
         avisos: { ok: true, texto: 'ok', motivo: null },
+        telegram: null,
       });
     });
 
@@ -1251,6 +1252,7 @@ describe('conferência da grade', () => {
         vmix: { ok: true, motivo: null },
         ntvGc: { ok: false, motivo: 'NTV-GC listar: ECONNREFUSED' },
         avisos: { ok: true, texto: 'ok', motivo: null },
+        telegram: null,
       });
     });
 
@@ -1267,6 +1269,7 @@ describe('conferência da grade', () => {
           texto: 'chave recusada',
           motivo: 'a central recusou a AVISOS_CHAVE: rode deploy\\avisos.bat com a chave certa',
         },
+        telegram: null,
       });
 
       central.situacao = { situacao: 'desligada' };

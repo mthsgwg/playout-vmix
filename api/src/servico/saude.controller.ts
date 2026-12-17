@@ -20,6 +20,13 @@ export interface ConfiguracaoPublica {
   servico: { porta: number; banco: string };
   midia: { ffprobe: string; ffmpeg: string; pastas: string[] };
   conferencia: ConfigPlayout['conferencia'];
+  /**
+   * Fixos, nunca lidos da configuração: só para as telas abertas antes da atualização, cuja versão lia
+   * `telegram.configurado` e `sinalDeVida.configurado` e ficava em branco sem eles. As telas novas não os leem (fora
+   * dos tipos da web). Saem numa versão seguinte.
+   */
+  telegram: { configurado: false };
+  sinalDeVida: { configurado: false };
 }
 
 /**
@@ -56,6 +63,8 @@ export function configuracaoPublica(
     servico: { porta: servico.porta, banco: servico.banco },
     midia: { ffprobe: midia.ffprobe, ffmpeg: midia.ffmpeg, pastas: [...midia.pastas] },
     conferencia: { semanal: { ...conferencia.semanal }, espacoMinimoGb: conferencia.espacoMinimoGb },
+    telegram: { configurado: false },
+    sinalDeVida: { configurado: false },
   };
 }
 

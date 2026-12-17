@@ -310,7 +310,10 @@ export interface EstadoDaCentralNaTela {
   motivo: string | null;
 }
 
-/** `api/src/conferencia/conferencia.service.ts`: `GET /api/servicos`; a central de avisos vem sempre (desligada é um estado). */
+/**
+ * `api/src/conferencia/conferencia.service.ts`: `GET /api/servicos`; a central de avisos vem sempre (desligada é um
+ * estado). A API manda também `telegram: null`, só para as telas abertas antes da atualização: fora daqui de propósito.
+ */
 export interface EstadoDosServicos {
   vmix: EstadoDeUmServico;
   ntvGc: EstadoDeUmServico;
@@ -467,7 +470,11 @@ export interface Tempos {
   videoMaximoContingenciaMs: number;
 }
 
-/** `api/src/servico/saude.controller.ts`: `GET /api/configuracao`; a central de avisos só diz se está ligada e o ambiente. */
+/**
+ * `api/src/servico/saude.controller.ts`: `GET /api/configuracao`; a central de avisos só diz se está ligada e o ambiente.
+ * A API manda também `telegram` e `sinalDeVida` com `configurado: false`, só para as telas abertas antes da
+ * atualização: fora daqui de propósito.
+ */
 export interface ConfiguracaoPublica {
   vmix: {
     url: string;

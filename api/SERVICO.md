@@ -333,7 +333,7 @@ desarmar ou assumir o manual.
 | Método e rota | O que faz |
 | --- | --- |
 | `GET /api/saude` | O serviço está de pé, e a versão. |
-| `GET /api/configuracao` | A configuração, com as URLs sem usuário e senha; da central de avisos, só `avisos: { ligada, ambiente }` (o endereço e a chave nunca saem). |
+| `GET /api/configuracao` | A configuração, com as URLs sem usuário e senha; da central de avisos, só `avisos: { ligada, ambiente }` (o endereço e a chave nunca saem). Também `telegram` e `sinalDeVida` com `configurado: false`, fixos, só para as telas abertas antes da atualização (saem numa versão seguinte). |
 | `GET /api/modelos` | Os 7 modelos de dia da semana, cada um com a `versao`. |
 | `GET /api/modelos/:dia` | O modelo de um dia da semana, com a `versao` (`null`: o dia não tem modelo). |
 | `GET /api/modelos/:dia/plano` | O plano do modelo na próxima data com esse dia da semana (hoje, se hoje é ele): o horário previsto de cada item, as contingências, os conflitos e os problemas, com os vídeos que as pastas têm hoje. Dia sem modelo: 404. |
@@ -360,7 +360,7 @@ desarmar ou assumir o manual.
 | `GET /api/registro/:data` | O registro do que foi ao ar na data, por item e GC, e os eventos; só da grade armada (senão, 404). Na grade continuada, o dia inteiro: os itens de todos os trechos, e o evento `continuar` de cada continuação. |
 | `GET /api/registro/:data/csv` | O mesmo registro, para baixar em CSV. |
 | `POST /api/conferencia` | Confere a grade de uma data (`{ "data": "2026-12-12" }`), armada ou não, e mostra o resultado, sem mandar aviso. |
-| `GET /api/servicos` | O vMix e o NTV-GC respondem? E `avisos`, como a central de avisos respondeu por último: `{ ok, texto, motivo }`, com `ok` `null` desligada ou aguardando (sem pedido à central). |
+| `GET /api/servicos` | O vMix e o NTV-GC respondem? E `avisos`, como a central de avisos respondeu por último: `{ ok, texto, motivo }`, com `ok` `null` desligada ou aguardando (sem pedido à central). Também `telegram: null`, fixo, só para as telas abertas antes da atualização (sai numa versão seguinte). |
 | `GET /api/gcs` | Os GCs padrão do NTV-GC, para escolher o de um item. |
 
 ### Edição ao mesmo tempo (`versao`)

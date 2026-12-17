@@ -41,6 +41,11 @@ export interface EstadoDosServicos {
   ntvGc: EstadoDeUmServico;
   /** A central de avisos, pelo estado guardado (sempre presente: desligada é um estado). */
   avisos: EstadoDaCentralNaTela;
+  /**
+   * Sempre `null`, nunca lido da configuração: só para as telas abertas antes da atualização, cuja versão lia
+   * `telegram` e ficava em branco sem ele. As telas novas não o leem (fora dos tipos da web). Sai numa versão seguinte.
+   */
+  telegram: null;
 }
 
 const estadoDe = (resultado: PromiseSettledResult<void>): EstadoDeUmServico =>
@@ -85,7 +90,7 @@ export class ConferenciaService {
       (async () => void (await vmixEstado()))(),
       (async () => void (await gcs.listar()))(),
     ]);
-    return { vmix: estadoDe(vmix), ntvGc: estadoDe(ntvGc), avisos: estadoNaTela(central.estado()) };
+    return { vmix: estadoDe(vmix), ntvGc: estadoDe(ntvGc), avisos: estadoNaTela(central.estado()), telegram: null };
   }
 
   /** Os GCs padrão do NTV-GC, para a tela escolher o GC de um item. NTV-GC fora: 422. */
