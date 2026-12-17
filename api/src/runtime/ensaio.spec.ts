@@ -57,8 +57,6 @@ function configJson(vmixUrl: string, gcUrl: string, extras: Record<string, unkno
       pastaSnapshots: 'snapshots-do-teste',
     },
     ntvGc: { url: `${gcUrl}/api` },
-    telegram: null,
-    sinalDeVida: null,
     tempos: {},
     ...extras,
   };
@@ -229,7 +227,7 @@ describe('prepararEnsaio', () => {
     expect(erro.message).toMatch(/vMix/);
   });
 
-  it('antes da hora: uma só leitura do estado do vMix (a da partida) e nenhum comando; o Telegram e o NTV-GC ficam quietos', async () => {
+  it('antes da hora: uma só leitura do estado do vMix (a da partida) e nenhum comando; o NTV-GC fica quieto', async () => {
     ensaio = await prepararEnsaio(configJson(vmixUrl, gcUrl), gradeDeAmanha(), { log: registro.log });
     expect(vmix.leiturasDeEstado).toBe(1);
     ensaio.iniciar();
@@ -263,23 +261,23 @@ describe('prepararEnsaio', () => {
     expect(ensaio.runtime.estadoDoVigia()).toBeNull();
   });
 
-  it('o log da partida resume o que foi resolvido e nunca mostra token nem URL do sinal de vida', async () => {
-    const telegram = new ServidorHttpFalso();
-    const urlTelegram = await telegram.iniciar();
-    try {
-      const config = configJson(vmixUrl, gcUrl, {
-        telegram: { token: TOKEN, chatId: '-100123' },
-        sinalDeVida: { url: `${gcUrl}/ping/CHAVE-DO-MONITOR` },
-      });
-      ensaio = await prepararEnsaio(config, gradeDeAmanha(), { log: registro.log, telegramUrlBase: urlTelegram });
-      const texto = registro.linhas.join('\n');
-      expect(texto).toContain('Rede Minas');
-      expect(texto).toMatch(/Telegram/);
-      expect(texto).not.toContain(TOKEN);
-      expect(texto).not.toContain('CHAVE-DO-MONITOR');
-    } finally {
-      await telegram.parar();
-    }
+  // A configuração instalada antes da central de avisos ainda tem os campos velhos: o ensaio sobe, ignora os dois e
+  // nunca repete o que eles guardam.
+  it('o log da partida resume o que foi resolvido e nunca mostra o token nem a URL dos campos velhos', async () => {
+    const config = configJson(vmixUrl, gcUrl, {
+      telegram: { token: TOKEN, chatId: '-100123' },
+      sinalDeVida: { url: `${gcUrl}/ping/CHAVE-DO-MONITOR` },
+    });
+    ensaio = await prepararEnsaio(config, gradeDeAmanha(), { log: registro.log });
+    ensaio.iniciar();
+    await dormir(300);
+    const texto = registro.linhas.join('\n');
+    expect(texto).toContain('Rede Minas');
+    expect(registro.linhas).toContain('Avisos: só no log (o ensaio não liga a central de avisos)');
+    expect(texto).not.toMatch(/Sinal de vida:/);
+    expect(texto).not.toContain(TOKEN);
+    expect(texto).not.toContain('CHAVE-DO-MONITOR');
+    expect(gc.requisicoes).toEqual([]);
   });
 
   it('grade de dia que já passou: o log avisa que não há nada a fazer', async () => {
@@ -303,72 +301,63 @@ describe('prepararEnsaio', () => {
     expect(texto).toMatch(/Rede Minas/);
   });
 
-  describe('Telegram', () => {
+  describe('avisos', () => {
     /** A data da grade que a porta de avisos recebe junto com cada aviso. */
     const DATA = '2026-12-17';
-    let telegram: ServidorHttpFalso;
-    let urlTelegram: string;
+    const VARIAVEIS = ['AVISOS_URL', 'AVISOS_CHAVE', 'AVISOS_AMBIENTE'];
+    let guardadas: Array<[string, string | undefined]> = [];
 
-    beforeEach(async () => {
-      telegram = new ServidorHttpFalso();
-      urlTelegram = await telegram.iniciar();
+    beforeEach(() => {
+      guardadas = VARIAVEIS.map((nome) => [nome, process.env[nome]]);
     });
 
-    afterEach(async () => {
-      await telegram.parar();
-    });
-
-    // O token nunca vai ao log, nem quando o envio dá certo nem quando falha.
-    it('com Telegram, o aviso sai pela fila; nenhuma linha do log tem o token, nem quando o envio falha', async () => {
-      const config = configJson(vmixUrl, gcUrl, { telegram: { token: TOKEN, chatId: '-100123' } });
-      ensaio = await prepararEnsaio(config, gradeDeAmanha(), { log: registro.log, telegramUrlBase: urlTelegram });
-      ensaio.iniciar();
-
-      await ensaio.avisos.enviar(
-        { chave: 'um', tipo: 'falhou', texto: '14h00 — primeiro aviso', em: Date.now() },
-        DATA,
-      );
-      await ate(() => telegram.requisicoes.length === 1, 5000, 'o primeiro aviso chegar ao Telegram');
-      expect(telegram.requisicoes[0].caminho).toBe(`/bot${TOKEN}/sendMessage`);
-      expect(JSON.parse(telegram.requisicoes[0].corpo)).toEqual({ chat_id: '-100123', text: '14h00 — primeiro aviso' });
-
-      telegram.status = 500;
-      await ensaio.avisos.enviar(
-        { chave: 'dois', tipo: 'falhou', texto: '14h01 — segundo aviso', em: Date.now() },
-        DATA,
-      );
-      await ate(() => registro.linhas.some((l) => l.includes('Telegram: não consegui enviar')), 5000, 'o erro do Telegram ir ao log');
-      expect(telegram.requisicoes[1].caminho).toBe(`/bot${TOKEN}/sendMessage`);
-
-      for (const linha of registro.linhas) {
-        expect(linha).not.toContain(TOKEN);
-        expect(linha).not.toContain(encodeURIComponent(TOKEN));
+    afterEach(() => {
+      for (const [nome, valor] of guardadas) {
+        if (valor === undefined) delete process.env[nome];
+        else process.env[nome] = valor;
       }
     });
 
-    it('parar desliga o laço da fila do Telegram', async () => {
-      const config = configJson(vmixUrl, gcUrl, { telegram: { token: TOKEN, chatId: '-100123' } });
-      ensaio = await prepararEnsaio(config, gradeDeAmanha(), { log: registro.log, telegramUrlBase: urlTelegram });
-      ensaio.iniciar();
-      await ensaio.avisos.enviar({ chave: 'um', tipo: 'falhou', texto: 'antes de parar', em: Date.now() }, DATA);
-      await ate(() => telegram.requisicoes.length === 1, 5000, 'o aviso chegar com o laço ligado');
-      // Um envio em andamento termina (e esvazia a fila que houver) mesmo depois do `parar`: espera ele acabar.
-      await ate(() => telegram.emAtendimento === 0, 5000, 'o envio terminar');
-      await dormir(100);
+    // O ensaio roda num terminal, fora do serviço: não pode mandar sinal de vida nem relatos em nome dele, nem quando a
+    // máquina tem as variáveis da central.
+    it('o ensaio monta a central desligada mesmo com AVISOS_URL e AVISOS_CHAVE no ambiente', async () => {
+      const central = new ServidorHttpFalso();
+      const urlCentral = await central.iniciar();
+      try {
+        process.env.AVISOS_URL = urlCentral;
+        process.env.AVISOS_CHAVE = 'ntv_CHAVE-DO-AMBIENTE';
+        process.env.AVISOS_AMBIENTE = 'producao';
+        ensaio = await prepararEnsaio(configJson(vmixUrl, gcUrl), gradeDeAmanha(), { log: registro.log });
+        await ensaio.avisos.enviar({ chave: 'um', tipo: 'falhou', texto: '14h00 — aviso de teste', em: Date.now() }, DATA);
+        // Um ciclo bom e a saúde vista (o laço real faz isso a cada 5 s): com a central ligada, o sinal de vida
+        // sairia já.
+        await ensaio.runtime.ciclo(Date.now());
+        ensaio.runtime.cuidarDoSinal(Date.now());
+        await dormir(300);
 
-      ensaio.parar();
-      await ensaio.avisos.enviar({ chave: 'dois', tipo: 'falhou', texto: 'depois de parar', em: Date.now() }, DATA);
-      await dormir(1500);
-      expect(telegram.requisicoes).toHaveLength(1);
+        expect(central.requisicoes).toEqual([]);
+        expect(registro.linhas).toContain('Avisos: só no log (o ensaio não liga a central de avisos)');
+        expect(registro.linhas).toContain('Aviso: 14h00 — aviso de teste');
+        expect(registro.linhas.join('\n')).not.toContain('ntv_CHAVE-DO-AMBIENTE');
+      } finally {
+        await central.parar();
+      }
     });
 
-    it('sem Telegram, os avisos vão para o log', async () => {
+    it('sem a central, os avisos vão para o log', async () => {
       ensaio = await prepararEnsaio(configJson(vmixUrl, gcUrl), gradeDeAmanha(), { log: registro.log });
       await ensaio.avisos.enviar(
         { chave: 'um', tipo: 'falhou', texto: '14h00 — aviso de teste', em: Date.now() },
         DATA,
       );
       expect(registro.linhas).toContain('Aviso: 14h00 — aviso de teste');
+    });
+
+    it('parar desliga os laços e pode ser chamado mais de uma vez', async () => {
+      ensaio = await prepararEnsaio(configJson(vmixUrl, gcUrl), gradeDeAmanha(), { log: registro.log });
+      ensaio.iniciar();
+      ensaio.parar();
+      expect(() => ensaio!.parar()).not.toThrow();
     });
   });
 
@@ -437,7 +426,7 @@ describe('prepararEnsaio', () => {
       await expect(execucao).resolves.toBe(0);
     });
 
-    // Ctrl+C e SIGTERM: o runtime para (a fila do Telegram é a do teste de `parar`, acima) e o main devolve 0.
+    // Ctrl+C e SIGTERM: o runtime para e o main devolve 0.
     it.each(['SIGINT', 'SIGTERM'])('%s: para o runtime e sai com 0', async (sinal) => {
       const inicio = (Math.floor(Date.now() / 1000) + 1) * 1000 + 1000;
       const { data, hora } = brasilia(inicio);
@@ -543,7 +532,7 @@ describe('prepararEnsaio', () => {
       'POST /api/operador/gcs-padrao/gc-ensaio/off-air',
     ]);
 
-    // Os avisos vão para o log, porque não há Telegram.
+    // Os avisos vão para o log: o ensaio não liga a central de avisos.
     expect(registro.linhas.some((l) => l.startsWith('Aviso: ') && l.includes('fim da grade'))).toBe(true);
 
     ensaio.parar();

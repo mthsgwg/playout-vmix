@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
+import { CentralDeAvisos } from '../adaptadores/central-de-avisos';
 import { GradeEntidade } from '../grades/grade.entity';
 import { ModeloEntidade } from '../grades/modelo.entity';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
@@ -15,7 +16,7 @@ import { ConfigPlayout, lerConfig } from '../runtime/config';
 import { DependenciasRuntime } from '../runtime/runtime';
 import { EstadoDoVigia } from '../runtime/vigia-do-vmix';
 import { criarApp } from '../servico/app';
-import { DependenciasServico } from '../servico/dependencias';
+import { DEPENDENCIAS, DependenciasServico } from '../servico/dependencias';
 import { Evento, TipoEvento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
 import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
@@ -155,9 +156,14 @@ describe('no ar (o runtime dentro do serviço)', () => {
 
   it('fatos e avisos vão para o banco com a data', async () => {
     const linhas: string[] = [];
+    // A configuração instalada antes da central de avisos, com o token e a URL do monitor ainda nos campos velhos.
     const [token, chatId, url] = ['123456:TOKEN-SECRETO', '-100987654', 'https://monitor.exemplo/pulso/CHAVE-SECRETA'];
     const servico = await subir(iso(SABADO, '09:55:00'), {
-      config: { telegram: { token, chatId }, sinalDeVida: { url } },
+      config: lerConfig({
+        vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
+        telegram: { token, chatId },
+        sinalDeVida: { url },
+      }),
       dependencias: { log: { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) } },
     });
     await armar(servico, SABADO, [missa()]);
@@ -1127,6 +1133,35 @@ describe('no ar (o runtime dentro do serviço)', () => {
       `Grade de ${SABADO}: armada, mas não pôde ser carregada (o item "Abertura" não está congelado (a grade ` +
         'precisa estar armada)); ela não vai ao ar',
     ]);
+  });
+
+  it('desligar chama central.encerrar; ligar não faz nada (o sinal de vida quem liga é o runtime)', async () => {
+    const rt = criarRuntimeDeTeste();
+    const config = lerConfig({ vmix: { inputs: { redeMinas: '2', contingencia: 'C', telaSeguranca: 'T' } } });
+    // As dependências reais (`criarDependencias`), menos o runtime: a central é a de verdade, desligada.
+    const app = await criarApp({
+      config,
+      banco,
+      lacos: true,
+      dependencias: {
+        relogio: () => t('09:00'),
+        log: { info: () => undefined, erro: () => undefined },
+        criarRuntime: (fonte, ganchos) => {
+          const runtime = rt.criarRuntime(fonte, ganchos);
+          jest.spyOn(runtime, 'iniciar').mockImplementation(() => undefined);
+          return runtime;
+        },
+      },
+    });
+    const { central } = app.get<DependenciasServico>(DEPENDENCIAS);
+    expect(central).toBeInstanceOf(CentralDeAvisos);
+    const encerrar = jest.spyOn(central, 'encerrar');
+    const manterSinal = jest.spyOn(central, 'manterSinal');
+
+    await app.close();
+
+    expect(encerrar).toHaveBeenCalledTimes(1);
+    expect(manterSinal).not.toHaveBeenCalled();
   });
 
   it('com laços: liga a fila e o runtime; ao fechar, para o runtime, espera as gravações e desliga a fila', async () => {

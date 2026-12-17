@@ -1,8 +1,8 @@
 import { AxiosError, AxiosHeaders, InternalAxiosRequestConfig } from 'axios';
 import { motivoDaFalha } from './falha-http';
 
-const SEGREDO = '123456:AAE-segredo_do_bot';
-const config = { url: `https://api.telegram.org/bot${SEGREDO}/sendMessage`, headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
+const SEGREDO = 'gc:senha-do-ntv-gc';
+const config = { url: `http://${SEGREDO}@ntv.exemplo:3100/api/operador/gcs-padrao`, headers: new AxiosHeaders() } as InternalAxiosRequestConfig;
 
 function falha(codigo?: string, status?: number): AxiosError {
   const resposta = status === undefined ? undefined : { status, statusText: '', data: '', headers: {}, config };

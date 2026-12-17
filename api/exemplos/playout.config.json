@@ -11,8 +11,6 @@
     }
   },
   "ntvGc": { "url": "http://localhost:3100/api" },
-  "telegram": null,
-  "sinalDeVida": null,
   "tempos": {},
   "servico": { "porta": 3200, "banco": "dados/playout.sqlite" },
   "midia": { "ffprobe": "ffprobe", "ffmpeg": "ffmpeg", "pastas": ["D:\\Programas"] },

@@ -17,7 +17,7 @@ import { criarApp } from '../servico/app';
 import { DependenciasServico } from '../servico/dependencias';
 import { Evento } from '../servico/evento.entity';
 import { EventosService } from '../servico/eventos.service';
-import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
+import { AppDeTeste, criarAppDeTeste, semACentralDesligada } from '../servico/testes/app-de-teste';
 import { criarRuntimeDeTeste } from '../servico/testes/runtime-de-teste';
 import { Calendario, chaveDaTarefa, tarefasEm } from './agenda';
 import { AgendaService, INTERVALO_DA_AGENDA_MS } from './agenda.service';
@@ -133,7 +133,7 @@ describe('agenda: as tarefas de um instante', () => {
 
 
 describe('agenda: o serviço', () => {
-  // O mundo de fora, falso: nenhum teste chega ao disco, ao ffprobe, ao vMix, ao NTV-GC nem ao Telegram.
+  // O mundo de fora, falso: nenhum teste chega ao disco, ao ffprobe, ao vMix, ao NTV-GC nem à central de avisos.
   const avisos = { enviar: jest.fn<Promise<void>, [Aviso, string]>() } satisfies PortaAvisos;
   const arquivos = {
     info: jest.fn(async (caminho: string) => {
@@ -148,7 +148,7 @@ describe('agenda: o serviço', () => {
 
   const linhasDoLog: string[] = [];
   const log: Registrador = { info: (m) => linhasDoLog.push(m), erro: (m) => linhasDoLog.push(m) };
-  const dependencias = (): Partial<DependenciasServico> => ({ log, arquivos, midia, avisos, telegram: null });
+  const dependencias = (): Partial<DependenciasServico> => ({ log, arquivos, midia, avisos });
 
   let pasta: string;
   let banco: string;
@@ -642,6 +642,7 @@ describe('agenda: o serviço', () => {
 
     it('nada do que a agenda grava, avisa ou escreve no log repete um segredo da configuração', async () => {
       const [token, chatId, url] = ['123456:TOKEN-SECRETO', '-100987654', 'https://monitor.exemplo/pulso/CHAVE-SECRETA'];
+      // A configuração instalada antes da central de avisos, com os campos velhos ainda preenchidos (são ignorados).
       const config = lerConfig({
         vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
         telegram: { token, chatId },
@@ -681,7 +682,7 @@ describe('agenda: o serviço', () => {
       return { pedidos, cancelados };
     }
 
-    /** O serviço com os laços ligados (o runtime e a fila do Telegram parados), às 09:00 de sábado, no `banco` em arquivo. */
+    /** O serviço com os laços ligados (o runtime parado), às 09:00 de sábado, no `banco` em arquivo. */
     async function subirComLacos(lacos: boolean): Promise<Servico> {
       const rt = criarRuntimeDeTeste();
       const app = await criarApp({
@@ -690,6 +691,8 @@ describe('agenda: o serviço', () => {
         lacos,
         dependencias: {
           ...dependencias(),
+          // Como o `criarAppDeTeste`: o log do teste sem a linha da central desligada, que sai em toda partida.
+          log: semACentralDesligada(log),
           relogio: () => em(SABADO, '09:00:00'),
           criarRuntime: (fonte, ganchos) => {
             const runtime = rt.criarRuntime(fonte, ganchos);

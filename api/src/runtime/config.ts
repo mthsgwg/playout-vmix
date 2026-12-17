@@ -24,10 +24,6 @@ export interface ConfigPlayout {
     reabrir: { tarefa: string; programa: string; preset: string } | null;
   };
   ntvGc: { url: string };
-  /** `null` = os avisos vão só para o log. */
-  telegram: { token: string; chatId: string } | null;
-  /** `null` = sem sinal de vida externo. */
-  sinalDeVida: { url: string } | null;
   /** Sempre completo: `TEMPOS_PADRAO` com o que a configuração sobrescreveu. */
   tempos: Tempos;
   servico: {
@@ -79,20 +75,55 @@ const PAPEIS: Array<keyof InputsFixosConfig> = ['redeMinas', 'contingencia', 'te
 const HOSTS_DESTA_MAQUINA = ['127.0.0.1', 'localhost', '::1'];
 
 /**
+ * Os campos da configuração que não valem mais: os avisos e o sinal de vida vão pela central de avisos, configurada no
+ * ambiente do serviço (`deploy\avisos.bat`). Continuam aceitos, com qualquer valor, e nunca são lidos: toda
+ * configuração instalada tem os dois (o instalador antigo os escrevia como `null`), e sem aceitá-los o serviço não
+ * subiria depois do `atualizar`.
+ */
+const CAMPOS_OBSOLETOS = ['telegram', 'sinalDeVida'] as const;
+
+export interface CampoObsoleto {
+  campo: (typeof CAMPOS_OBSOLETOS)[number];
+  /** Diferente de `null`: pode guardar um segredo velho (o token do bot, a URL de um monitor). */
+  comValor: boolean;
+}
+
+/** O que foi para o lugar de cada campo obsoleto, para a mensagem. */
+const NO_LUGAR_DE: Record<CampoObsoleto['campo'], string> = {
+  telegram: 'os avisos vão pela central de avisos',
+  sinalDeVida: 'o sinal de vida vai pela central de avisos',
+};
+
+/** Os campos obsoletos que o JSON da configuração tem, na ordem de `CAMPOS_OBSOLETOS`. Raiz que não é objeto: nada. */
+export function camposObsoletos(raiz: unknown): CampoObsoleto[] {
+  if (typeof raiz !== 'object' || raiz === null || Array.isArray(raiz)) return [];
+  const campos = raiz as Objeto;
+  return CAMPOS_OBSOLETOS.filter((campo) => Object.hasOwn(campos, campo)).map((campo) => ({
+    campo,
+    comValor: campos[campo] !== null,
+  }));
+}
+
+/** A linha que diz que o campo não vale mais (a partida do serviço, o `conferir-config`). Nunca repete o valor. */
+export function textoDoCampoObsoleto({ campo, comValor }: CampoObsoleto): string {
+  const texto = `o campo "${campo}" não é mais usado (${NO_LUGAR_DE[campo]})`;
+  return comValor ? `${texto} e guarda um segredo velho: apague-o` : texto;
+}
+
+/**
  * `playout.config.json` (ver `exemplos/playout.config.json`) para `ConfigPlayout`. Só os três inputs fixos são
- * obrigatórios; o resto tem padrão. Campo inválido ou desconhecido lança um `Error` com o caminho do campo.
+ * obrigatórios; o resto tem padrão. Campo inválido ou desconhecido lança um `Error` com o caminho do campo. Os campos
+ * obsoletos (`camposObsoletos`) são aceitos com qualquer valor e ignorados.
  *
- * O arquivo pode ter o token do Telegram e a chave do monitor: **nenhuma mensagem de erro daqui repete o que foi
- * escrito num campo**, só o caminho dele.
+ * O arquivo instalado pode ter ainda o token do Telegram e a URL de um monitor nos campos obsoletos: **nenhuma mensagem
+ * de erro daqui repete o que foi escrito num campo**, só o caminho dele.
  */
 export function lerConfig(json: unknown): ConfigPlayout {
   const raiz = objeto(json, '');
-  somenteCampos(raiz, '', ['vmix', 'ntvGc', 'telegram', 'sinalDeVida', 'tempos', 'servico', 'midia', 'conferencia']);
+  somenteCampos(raiz, '', ['vmix', 'ntvGc', ...CAMPOS_OBSOLETOS, 'tempos', 'servico', 'midia', 'conferencia']);
   return {
     vmix: lerVmix(raiz.vmix),
     ntvGc: lerNtvGc(raiz.ntvGc),
-    telegram: lerTelegram(raiz.telegram),
-    sinalDeVida: lerSinalDeVida(raiz.sinalDeVida),
     tempos: lerTempos(raiz.tempos),
     servico: lerServico(raiz.servico),
     midia: lerMidia(raiz.midia),
@@ -198,18 +229,6 @@ function lerVmix(valor: unknown): ConfigPlayout['vmix'] {
 function lerNtvGc(valor: unknown): ConfigPlayout['ntvGc'] {
   const ntvGc = bloco(valor, 'ntvGc', ['url']);
   return { url: url(ntvGc.url, 'ntvGc.url', NTV_GC_URL_PADRAO) };
-}
-
-function lerTelegram(valor: unknown): ConfigPlayout['telegram'] {
-  if (valor === undefined || valor === null) return null;
-  const telegram = bloco(valor, 'telegram', ['token', 'chatId']);
-  return { token: texto(telegram.token, 'telegram.token'), chatId: textoOuNumero(telegram.chatId, 'telegram.chatId') };
-}
-
-function lerSinalDeVida(valor: unknown): ConfigPlayout['sinalDeVida'] {
-  if (valor === undefined || valor === null) return null;
-  const sinal = bloco(valor, 'sinalDeVida', ['url']);
-  return { url: url(sinal.url, 'sinalDeVida.url') };
 }
 
 function lerTempos(valor: unknown): Tempos {

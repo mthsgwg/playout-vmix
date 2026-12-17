@@ -28,7 +28,10 @@ export class ConferenciaController {
     return this.conferencia.conferir(data, { avisar: false });
   }
 
-  /** vMix, NTV-GC e Telegram respondem? Serviço fora é `ok: false` com o motivo, nunca erro. */
+  /**
+   * vMix e NTV-GC respondem, e como a central de avisos respondeu por último? Serviço fora é `ok: false` com o motivo,
+   * nunca erro.
+   */
   @Get('servicos')
   servicos(): Promise<EstadoDosServicos> {
     return this.conferencia.servicos();

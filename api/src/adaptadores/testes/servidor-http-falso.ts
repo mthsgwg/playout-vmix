@@ -20,7 +20,7 @@ export interface RespostaFalsa {
 }
 
 /**
- * Servidor HTTP de mentira em `node:http` (porta 0) para os testes de NTV-GC, Telegram e sinal de vida: registra
+ * Servidor HTTP de mentira em `node:http` (porta 0) para os testes de NTV-GC e da central de avisos: registra
  * cada requisição (método, caminho e corpo) e responde com o status, o corpo e o atraso configurados. As respostas
  * de `proximas` valem uma vez cada, em ordem; acabando elas, vale o padrão (`status`, `corpo`, `atrasoMs`).
  */

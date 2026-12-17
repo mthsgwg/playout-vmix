@@ -20,20 +20,20 @@ npm run build
 npm run servico -- --config playout.config.json
 ```
 
-- Sem `--config`, ele lê `playout.config.json` da pasta de onde roda. O arquivo de exemplo, sem segredos, é
-  `exemplos/playout.config.json`; sobre o token do Telegram e o endereço do monitor, veja
-  [Segredos](ENSAIO.md#segredos-token-do-telegram-e-url-do-sinal-de-vida) no guia do ensaio.
+- Sem `--config`, ele lê `playout.config.json` da pasta de onde roda. O arquivo de exemplo é
+  `exemplos/playout.config.json`. A configuração não tem segredo: a central de avisos fica no ambiente do serviço (veja
+  [A central de avisos](#a-central-de-avisos)).
 - Ele ouve na porta de `servico.porta` (todas as interfaces) e cria a pasta do banco se ela não existir. Se o banco
   não abre ou a configuração tem um campo errado, escreve `Erro: ...` e termina sem ter feito nada.
 - As telas abrem em `http://<máquina>:3200`, no navegador; veja [As telas](#as-telas).
 - **Não rode o ensaio (`npm run ensaio`) junto**: os dois mandam no mesmo vMix.
-- Para parar, aperte **Ctrl+C**. O que já está no vMix fica como está. Os avisos que ainda esperavam na fila do
-  Telegram (o Telegram fora do ar, por exemplo) se perdem: a fila fica só na memória, e depois de reiniciar o serviço
-  não os manda de novo.
+- Para parar, aperte **Ctrl+C**. O que já está no vMix fica como está. Os relatos que ainda esperavam a central de
+  avisos (sem internet, por exemplo) se perdem: o reenvio fica só na memória, e depois de reiniciar o serviço não os
+  manda de novo. Todo aviso continua no log e no registro da data.
 
 ## Configuração
 
-Os campos de `vmix`, `ntvGc`, `telegram`, `sinalDeVida` e `tempos` são os do [ensaio](ENSAIO.md#3-escrever-a-configuração).
+Os campos de `vmix`, `ntvGc` e `tempos` são os do [ensaio](ENSAIO.md#3-escrever-a-configuração).
 O serviço acrescenta estes (todos opcionais):
 
 | Campo | Padrão | O que é |
@@ -54,6 +54,41 @@ O serviço acrescenta estes (todos opcionais):
 Sem `vmix.reabrir` (o padrão), o playout não reabre o vMix. Com ele, `vmix.url` precisa apontar para **esta máquina**
 (`127.0.0.1`, `localhost`, `::1` ou o nome dela): o playout não fecha nem abre o vMix de outra máquina, e o serviço não
 sobe com a `vmix.url` de outra.
+
+Os campos `telegram` e `sinalDeVida` não valem mais (os avisos e o sinal de vida vão pela
+[central de avisos](#a-central-de-avisos)). A configuração que ainda os tem sobe do mesmo jeito: os dois são ignorados,
+com qualquer valor, e a partida escreve uma linha por campo, sem repetir o valor:
+
+```
+Configuração: o campo "telegram" não é mais usado (os avisos vão pela central de avisos) e guarda um segredo velho: apague-o
+```
+
+(sem `e guarda um segredo velho: apague-o` quando o campo é `null`). Apague os dois do arquivo.
+
+### A central de avisos
+
+Os avisos que pedem atenção e o sinal de vida do serviço vão para a central de avisos da NTV (o NTV Avisos), que avisa
+por WhatsApp e e-mail e percebe quando o serviço para de mandar sinal. Ela não fica na configuração, e sim no ambiente
+do serviço do Windows, onde o `deploy\avisos.bat` a põe (veja [`deploy/README.md`](../deploy/README.md)):
+
+| Variável | O que é |
+| --- | --- |
+| `AVISOS_URL` | O endereço da central (`https://avisos.ntv.tv.br`). |
+| `AVISOS_CHAVE` | A chave do projeto na central. É segredo: nunca vai ao log, à tela nem a uma resposta da API. |
+| `AVISOS_AMBIENTE` | `producao` (o padrão) na máquina do ar; `teste` numa máquina de teste, cujos relatos a central só grava. |
+
+- **Sem `AVISOS_URL` ou `AVISOS_CHAVE`**, a central fica desligada: os avisos ficam só no log e no registro, e a partida
+  diz `Central de avisos desligada: sem AVISOS_URL ou AVISOS_CHAVE; os avisos ficam só no log`. Rodando o serviço à mão
+  (`npm run servico`), é o normal.
+- **Todo aviso** continua no log (`Aviso: <texto>`) e no registro da data; os que pedem atenção vão também à central,
+  sem esperar por ela: sem internet, nada atrasa nem trava, e o relato espera (até 100) para ser reenviado.
+- **O sinal de vida** vai ao monitor `servico` da central, um por minuto, enquanto o serviço está saudável; com o motor
+  travado, ele para, e a central avisa.
+- **O estado da central** (como o último pedido a ela terminou) aparece em `GET /api/servicos` (`avisos`, o ponto
+  "Avisos" da tela **No ar**) e no último passo da conferência: `chave recusada` ou `monitor não cadastrado` é problema;
+  `desligada` ou `sem resposta desde 10h47`, observação. Nenhum dos dois faz pedido à central.
+- **O ensaio** (`npm run ensaio`) nunca liga a central, nem com as variáveis no ambiente: os avisos dele ficam só no
+  log.
 
 ## As telas
 
@@ -154,8 +189,8 @@ caminho inteiro de cada executável vai em `midia.ffprobe` e `midia.ffmpeg`, por
 ## A agenda
 
 O serviço confere sozinho, olhando o relógio a cada 30 s. Cada tarefa vale por 10 min depois da hora e, feita, não se
-repete (nem depois de um reinício). O resumo de cada conferência vai para o Telegram (ou só para o log, sem Telegram)
-e fica no registro da data.
+repete (nem depois de um reinício). O resumo de cada conferência fica no registro da data, e o resumo que aponta
+problema vai também para a [central de avisos](#a-central-de-avisos).
 
 - **Semanal**: no dia e na hora de `conferencia.semanal`, confere cada data dos próximos 7 dias que tem grade ou modelo.
 - **1 h antes**: confere uma grade **armada** 1 h antes do primeiro item. Na grade
@@ -167,8 +202,8 @@ e fica no registro da data.
 
 A conferência de uma data **sem grade armada** não falha: com a grade ainda rascunho, ela aponta "a grade não está
 armada" e confere o resto do mesmo jeito (os arquivos que a prévia escolheria, os conflitos, o vMix, o NTV-GC, o disco e
-o Telegram); sem grade nenhuma (só o modelo), aponta só "não há grade de ...". Já o registro (`GET /api/registro/:data`)
-só existe para a grade armada: de outra data, 404.
+a central de avisos); sem grade nenhuma (só o modelo), aponta só "não há grade de ...". Já o registro
+(`GET /api/registro/:data`) só existe para a grade armada: de outra data, 404.
 
 O que a agenda **não** faz, sem avisar:
 
@@ -264,8 +299,8 @@ vem a seguinte, e é fechado.
 ### Os avisos
 
 Seguem o formato dos outros avisos (`HHhMM — o que aconteceu → o que o sistema fez / o que está no ar`, hora de
-Brasília), saem pelo Telegram (ou só pelo log, sem Telegram) e ficam no registro da data como eventos `aviso`. Cada tipo
-sai **uma vez por falta**, nunca repetido:
+Brasília), vão para o log e para a [central de avisos](#a-central-de-avisos) e ficam no registro da data como eventos
+`aviso`. Cada tipo sai **uma vez por falta**, nunca repetido:
 
 - o início: `10h47 — vMix fechou → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar` (ou `vMix sem resposta há
   30 s`, ou `o vMix não abriu depois do login → abrindo o vMix`);
@@ -298,7 +333,7 @@ desarmar ou assumir o manual.
 | Método e rota | O que faz |
 | --- | --- |
 | `GET /api/saude` | O serviço está de pé, e a versão. |
-| `GET /api/configuracao` | A configuração, sem o token, o chat e o endereço do monitor (só diz se estão configurados). |
+| `GET /api/configuracao` | A configuração, com as URLs sem usuário e senha; da central de avisos, só `avisos: { ligada, ambiente }` (o endereço e a chave nunca saem). |
 | `GET /api/modelos` | Os 7 modelos de dia da semana, cada um com a `versao`. |
 | `GET /api/modelos/:dia` | O modelo de um dia da semana, com a `versao` (`null`: o dia não tem modelo). |
 | `GET /api/modelos/:dia/plano` | O plano do modelo na próxima data com esse dia da semana (hoje, se hoje é ele): o horário previsto de cada item, as contingências, os conflitos e os problemas, com os vídeos que as pastas têm hoje. Dia sem modelo: 404. |
@@ -325,7 +360,7 @@ desarmar ou assumir o manual.
 | `GET /api/registro/:data` | O registro do que foi ao ar na data, por item e GC, e os eventos; só da grade armada (senão, 404). Na grade continuada, o dia inteiro: os itens de todos os trechos, e o evento `continuar` de cada continuação. |
 | `GET /api/registro/:data/csv` | O mesmo registro, para baixar em CSV. |
 | `POST /api/conferencia` | Confere a grade de uma data (`{ "data": "2026-12-12" }`), armada ou não, e mostra o resultado, sem mandar aviso. |
-| `GET /api/servicos` | O vMix, o NTV-GC e o Telegram respondem? |
+| `GET /api/servicos` | O vMix e o NTV-GC respondem? E `avisos`, como a central de avisos respondeu por último: `{ ok, texto, motivo }`, com `ok` `null` desligada ou aguardando (sem pedido à central). |
 | `GET /api/gcs` | Os GCs padrão do NTV-GC, para escolher o de um item. |
 
 ### Edição ao mesmo tempo (`versao`)

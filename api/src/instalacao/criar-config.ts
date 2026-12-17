@@ -7,7 +7,8 @@ import { lerConfig } from '../runtime/config';
  *
  *   node api/dist/instalacao/criar-config.js --saida <arquivo> --programa <exe> --preset <vmix> --ffmpeg <pasta bin> --dados <pasta>
  *
- * Nunca recebe nem escreve segredo: o token do Telegram, o chat e a URL do sinal de vida ficam `null`, para escrever à mão.
+ * Nunca recebe nem escreve segredo: a central de avisos (a URL e a chave) fica no ambiente do serviço, e quem a põe
+ * lá é o `deploy\avisos.bat`.
  */
 
 const USO = `Uso: node api/dist/instalacao/criar-config.js --saida <arquivo> --programa <exe> --preset <vmix> --ffmpeg <pasta bin> --dados <pasta>
@@ -44,7 +45,7 @@ function bloco(valor: unknown, nome: string): Objeto {
 
 /**
  * O modelo com os campos desta máquina: o vMix que a tarefa reabre, os snapshots e o ffmpeg dentro das pastas do
- * playout, nenhuma pasta de vídeos nem de gravações, e os segredos `null`. O resto fica como no modelo. Os caminhos são
+ * playout, e nenhuma pasta de vídeos nem de gravações. O resto fica como no modelo. Os caminhos são
  * do Windows em qualquer sistema (`win32`), e o `JSON.stringify` escapa as barras, os espaços e os acentos.
  */
 export function configNova(modelo: unknown, o: OpcoesDaConfigNova): string {
@@ -59,8 +60,6 @@ export function configNova(modelo: unknown, o: OpcoesDaConfigNova): string {
       pastaGravacoes: null,
       reabrir: { tarefa: 'PlayoutReabrirVmix', programa: o.programa, preset: o.preset },
     },
-    telegram: null,
-    sinalDeVida: null,
     servico: { porta: 3200, banco: 'dados/playout.sqlite' },
     midia: {
       ...midia,
@@ -166,8 +165,8 @@ export function main(argv: readonly string[], deps: DependenciasCriar = {}): num
     return 1;
   }
   saida(
-    `Configuração criada em ${arquivo}. Escreva à mão o token do Telegram, o chat e a URL do sinal de vida ` +
-      '(veja api/ENSAIO.md, Segredos).',
+    `Configuração criada em ${arquivo}. A central de avisos não fica nela: depois de instalar o serviço, ` +
+      'rode deploy\\avisos.bat.',
   );
   return 0;
 }

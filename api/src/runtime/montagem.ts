@@ -1,7 +1,7 @@
+import { hostname } from 'node:os';
+import { CentralDeAvisos, OpcoesDaCentral } from '../adaptadores/central-de-avisos';
 import { AdaptadorGc } from '../adaptadores/ntv-gc';
 import { Registrador } from '../adaptadores/registrador';
-import { SinalDeVida } from '../adaptadores/sinal-de-vida';
-import { AvisosNoLog, AvisosTelegram } from '../adaptadores/telegram';
 import { AdaptadorVmix } from '../adaptadores/vmix/adaptador-vmix';
 import { ClienteVmix } from '../adaptadores/vmix/cliente-vmix';
 import { DetectorDeSinal } from '../adaptadores/vmix/detector-de-sinal';
@@ -9,6 +9,7 @@ import { CinzaFfmpeg } from '../adaptadores/vmix/cinza-ffmpeg';
 import { SnapshotsVmix } from '../adaptadores/vmix/snapshots-vmix';
 import { WindowsDoVmix } from '../adaptadores/windows/windows-do-vmix';
 import { PortaAvisos } from '../motor';
+import { VERSAO } from '../versao';
 import { ConfigPlayout, nomeDoProcesso } from './config';
 import { DependenciasRuntime, FonteDeGrades, Runtime } from './runtime';
 import { VigiaDoVmix } from './vigia-do-vmix';
@@ -17,57 +18,44 @@ export const TIMEOUT_VMIX_MS = 2000;
 /** O ffmpeg lê um snapshot em ~30 ms; o detector tira um por segundo. */
 export const TIMEOUT_FFMPEG_MS = 2000;
 const TIMEOUT_GC_MS = 1000;
-const TIMEOUT_TELEGRAM_MS = 10_000;
-const TIMEOUT_SINAL_DE_VIDA_MS = 10_000;
 
-/** Os adaptadores reais, montados uma vez só: o runtime e o serviço usam os mesmos (a mesma fila de avisos). */
+/** Os adaptadores reais, montados uma vez só: o runtime e o serviço usam os mesmos (a mesma central de avisos). */
 export interface Adaptadores {
   cliente: ClienteVmix;
   vmix: AdaptadorVmix;
   gc: AdaptadorGc;
-  /** A fila do Telegram; `null` sem Telegram na configuração. */
-  telegram: AvisosTelegram | null;
-  /** Por onde os avisos saem: a fila do Telegram, ou o log. */
+  /** A central de avisos: os relatos, as falhas, o sinal de vida e o estado para a tela. Desligada sem URL ou chave. */
+  central: CentralDeAvisos;
+  /** Por onde os avisos saem: a própria `central` (que escreve todo aviso no log e relata os que saem). */
   avisos: PortaAvisos;
   snapshots: SnapshotsVmix;
-  sinalDeVida: SinalDeVida | null;
 }
 
 /** O que o runtime chama para guardar e retomar a grade em andamento (as sementes, os fatos e os avisos). */
 export type GanchosRuntime = Pick<DependenciasRuntime, 'sementes' | 'aoAcrescentarFatos' | 'aoAvisar'>;
 
 /**
- * vMix, NTV-GC, avisos (Telegram com fila, ou o log), snapshots do detector de sinal e sinal de vida. Só constrói: nenhuma
- * chamada sai daqui, e a fila do Telegram só anda depois de `telegram.iniciar()`.
+ * vMix, NTV-GC, a central de avisos e os snapshots do detector de sinal. Só constrói: nenhuma chamada sai daqui (a
+ * central só manda o que lhe pedem: um aviso, uma falha, o sinal de vida que o runtime liga). `central` são as opções
+ * que o `main.ts` lê do ambiente; sem elas (o ensaio, os testes), a central fica desligada e os avisos, só no log.
  */
 export function montarAdaptadores(
   config: ConfigPlayout,
-  deps: { log: Registrador; telegramUrlBase?: string },
+  deps: { log: Registrador; central?: OpcoesDaCentral },
 ): Adaptadores {
   const { log } = deps;
   const cliente = new ClienteVmix({ url: config.vmix.url, timeoutMs: TIMEOUT_VMIX_MS });
-  const telegram = config.telegram
-    ? new AvisosTelegram({
-        token: config.telegram.token,
-        chatId: config.telegram.chatId,
-        urlBase: deps.telegramUrlBase,
-        timeoutMs: TIMEOUT_TELEGRAM_MS,
-        log,
-      })
-    : null;
+  const central = new CentralDeAvisos({ ...deps.central, maquina: hostname(), versao: VERSAO, log });
   return {
     cliente,
     vmix: new AdaptadorVmix(cliente, config.vmix.inputs, { log }),
     gc: new AdaptadorGc({ url: config.ntvGc.url, timeoutMs: TIMEOUT_GC_MS }),
-    telegram,
-    avisos: telegram ?? new AvisosNoLog(log),
+    central,
+    avisos: central,
     snapshots: new SnapshotsVmix(cliente, config.vmix.pastaSnapshots, {
       cinza: new CinzaFfmpeg({ ffmpeg: config.midia.ffmpeg, timeoutMs: TIMEOUT_FFMPEG_MS }),
       log,
     }),
-    sinalDeVida: config.sinalDeVida
-      ? new SinalDeVida({ url: config.sinalDeVida.url, timeoutMs: TIMEOUT_SINAL_DE_VIDA_MS, log })
-      : null,
   };
 }
 
@@ -107,8 +95,7 @@ export function montarRuntime(
     },
     vigia: montarVigia(config, a, log),
     criarDetector: (inputs, aoMudar) => new DetectorDeSinal(inputs, a.snapshots, aoMudar, { log }),
-    // Ainda sem a central de avisos: nenhum sinal de vida, e as falhas ficam só no log.
-    central: null,
+    central: a.central,
     log,
     tempos: config.tempos,
     // Presos a `ganchos`: um método de classe continua com o `this` dela.

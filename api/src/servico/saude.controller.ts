@@ -1,11 +1,7 @@
 import { Controller, Get, Inject } from '@nestjs/common';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { ConfigPlayout } from '../runtime/config';
-import { CONFIG } from './dependencias';
-
-// De `src/servico` e de `dist/servico`, o `package.json` fica dois níveis acima.
-const VERSAO = (JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8')) as { version: string }).version;
+import { VERSAO } from '../versao';
+import { CONFIG, DEPENDENCIAS, DependenciasServico } from './dependencias';
 
 /** A configuração como a tela a vê. Cada campo é escolhido aqui: o que a configuração ganhar depois não sai sozinho. */
 export interface ConfiguracaoPublica {
@@ -18,8 +14,8 @@ export interface ConfiguracaoPublica {
     reabrir: ConfigPlayout['vmix']['reabrir'];
   };
   ntvGc: { url: string };
-  telegram: { configurado: boolean };
-  sinalDeVida: { configurado: boolean };
+  /** A central de avisos: se está ligada e o ambiente. A URL e a chave (do ambiente do serviço) nunca saem. */
+  avisos: { ligada: boolean; ambiente: string };
   tempos: ConfigPlayout['tempos'];
   servico: { porta: number; banco: string };
   midia: { ffprobe: string; ffmpeg: string; pastas: string[] };
@@ -35,11 +31,14 @@ function semCredenciais(url: string): string {
 }
 
 /**
- * A configuração como a tela a vê: monta campo a campo (nunca `...resto`), URLs sem usuário e senha, e Telegram e
- * sinal de vida só dizem se estão configurados; nenhum segredo sai.
+ * A configuração como a tela a vê: monta campo a campo (nunca `...resto`), URLs sem usuário e senha, e da central de
+ * avisos só se está ligada e o ambiente; nenhum segredo sai.
  */
-export function configuracaoPublica(config: ConfigPlayout): ConfiguracaoPublica {
-  const { vmix, ntvGc, telegram, sinalDeVida, tempos, servico, midia, conferencia } = config;
+export function configuracaoPublica(
+  config: ConfigPlayout,
+  central: { ligada: boolean; ambiente: string },
+): ConfiguracaoPublica {
+  const { vmix, ntvGc, tempos, servico, midia, conferencia } = config;
   return {
     vmix: {
       url: semCredenciais(vmix.url),
@@ -52,8 +51,7 @@ export function configuracaoPublica(config: ConfigPlayout): ConfiguracaoPublica 
           : { tarefa: vmix.reabrir.tarefa, programa: vmix.reabrir.programa, preset: vmix.reabrir.preset },
     },
     ntvGc: { url: semCredenciais(ntvGc.url) },
-    telegram: { configurado: telegram !== null },
-    sinalDeVida: { configurado: sinalDeVida !== null },
+    avisos: { ligada: central.ligada, ambiente: central.ambiente },
     tempos: { ...tempos },
     servico: { porta: servico.porta, banco: servico.banco },
     midia: { ffprobe: midia.ffprobe, ffmpeg: midia.ffmpeg, pastas: [...midia.pastas] },
@@ -64,7 +62,10 @@ export function configuracaoPublica(config: ConfigPlayout): ConfiguracaoPublica 
 /** As duas rotas sem estado do serviço: se está de pé e com que configuração. */
 @Controller()
 export class SaudeController {
-  constructor(@Inject(CONFIG) private readonly config: ConfigPlayout) {}
+  constructor(
+    @Inject(CONFIG) private readonly config: ConfigPlayout,
+    @Inject(DEPENDENCIAS) private readonly dependencias: DependenciasServico,
+  ) {}
 
   @Get('saude')
   saude(): { ok: true; versao: string } {
@@ -73,6 +74,6 @@ export class SaudeController {
 
   @Get('configuracao')
   configuracao(): ConfiguracaoPublica {
-    return configuracaoPublica(this.config);
+    return configuracaoPublica(this.config, this.dependencias.central);
   }
 }

@@ -3,9 +3,8 @@ import { Repository } from 'typeorm';
 import { GcPadrao } from '../adaptadores/ntv-gc';
 import { Registrador } from '../adaptadores/registrador';
 import { EstadoVmix, InputVmix } from '../adaptadores/vmix/estado-vmix';
-import { AvisosTelegram } from '../adaptadores/telegram';
-import { isolarProxyDoAmbiente } from '../adaptadores/testes/proxy-do-ambiente';
-import { ServidorHttpFalso } from '../adaptadores/testes/servidor-http-falso';
+import { CentralDeAvisos, EstadoDaCentral } from '../adaptadores/central-de-avisos';
+import { CentralFalsa } from '../adaptadores/testes/central-falsa';
 import { GradeEntidade } from '../grades/grade.entity';
 import { GravacaoModelo, ItemDia } from '../grades/tipos';
 import { InfoArquivo, SistemaDeArquivos } from '../midia/arquivos';
@@ -13,10 +12,11 @@ import { Episodio, Origem } from '../midia/episodio';
 import { LeitorDeMidia } from '../midia/leitor-de-midia';
 import { Aviso, PortaAvisos } from '../motor';
 import { ConfigPlayout, lerConfig } from '../runtime/config';
+import { DependenciasServico } from '../servico/dependencias';
 import { EventosService } from '../servico/eventos.service';
 import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
 import { ConferenciaService } from './conferencia.service';
-import { ResultadoConferencia } from './conferencia';
+import { conferirCentral, EstadoDaCentralNaTela, estadoNaTela, ResultadoConferencia } from './conferencia';
 import { textoDaConferencia } from './textos';
 
 const QUINTA = '2026-12-10T12:00:00-03:00';
@@ -214,9 +214,6 @@ const gradeOk = (): ItemDia[] => [
 ];
 
 describe('conferência da grade', () => {
-  // Só o teste do Telegram de verdade chega a uma conexão (ao servidor falso, na própria máquina).
-  isolarProxyDoAmbiente();
-
   // O mundo de fora, falso: o teste muda o que precisa antes de conferir.
   let infos: Map<string, InfoArquivo | Error>;
   let pastas: Map<string, InfoArquivo[]>;
@@ -248,7 +245,8 @@ describe('conferência da grade', () => {
   } satisfies LeitorDeMidia;
   const vmixEstado = jest.fn<Promise<EstadoVmix>, []>();
   const gcs = { listar: jest.fn<Promise<GcPadrao[]>, []>() };
-  const telegram = { conferir: jest.fn<Promise<void>, []>() };
+  /** A central de avisos de mentira; cada teste começa com ela ligada e respondendo. */
+  let central: CentralFalsa;
   const avisos = { enviar: jest.fn<Promise<void>, [Aviso, string]>() } satisfies PortaAvisos;
 
   const abertos: AppDeTeste[] = [];
@@ -264,7 +262,9 @@ describe('conferência da grade', () => {
     espacoLivre = 200 * GB;
     vmixEstado.mockResolvedValue(VMIX_OK);
     gcs.listar.mockResolvedValue(GCS_OK);
-    telegram.conferir.mockResolvedValue(undefined);
+    central = new CentralFalsa();
+    central.ligada = true;
+    central.situacao = { situacao: 'respondendo' };
     avisos.enviar.mockResolvedValue(undefined);
   });
 
@@ -286,7 +286,7 @@ describe('conferência da grade', () => {
   }
 
   async function subir(
-    extras: { config?: ConfigPlayout; telegram?: { conferir(): Promise<void> } | null; avisos?: PortaAvisos } = {},
+    extras: { config?: ConfigPlayout; central?: DependenciasServico['central']; avisos?: PortaAvisos } = {},
   ): Promise<Servico> {
     const teste = await criarAppDeTeste({
       agora: QUINTA,
@@ -297,7 +297,7 @@ describe('conferência da grade', () => {
         midia,
         vmixEstado,
         gcs,
-        telegram: extras.telegram === undefined ? telegram : extras.telegram,
+        central: extras.central ?? central,
         avisos: extras.avisos ?? avisos,
       },
     });
@@ -378,28 +378,28 @@ describe('conferência da grade', () => {
       );
     });
 
-    it('vMix fora: um problema, e NTV-GC e Telegram ainda são conferidos', async () => {
+    it('vMix fora: um problema, e NTV-GC e a central de avisos ainda são conferidos', async () => {
       const servico = await subir();
       await servico.armar(gradeOk());
       vmixEstado.mockRejectedValue(new Error('vMix estado: ECONNREFUSED'));
       gcs.listar.mockResolvedValue([]);
-      telegram.conferir.mockRejectedValue(new Error('Telegram getMe: HTTP 401: Unauthorized'));
+      central.situacao = { situacao: 'chaveRecusada' };
 
       const resultado = await conferir(servico);
 
       // O vMix só dá um problema (os inputs fixos, o input da live e a saída externa ficam sem conferir), e as conferências
-      // seguintes rodam: o GC `gc1` do Jornal não está na lista, e o Telegram não responde.
+      // seguintes rodam: o GC `gc1` do Jornal não está na lista, e a central recusou a chave.
       expect(resultado.problemas).toEqual([
         'vMix não responde (vMix estado: ECONNREFUSED)',
         'GC gc1 (de "Jornal") não existe no NTV-GC',
-        'Telegram não responde (Telegram getMe: HTTP 401: Unauthorized)',
+        'Central de avisos recusou a chave (AVISOS_CHAVE)',
       ]);
       expect(gcs.listar).toHaveBeenCalledTimes(1);
-      expect(telegram.conferir).toHaveBeenCalledTimes(1);
     });
 
-    it('as conferências saem na ordem do brief: grade, arquivos, conflitos, vMix, NTV-GC, disco, Telegram', async () => {
-      const servico = await subir({ telegram: null });
+    it('as conferências saem na ordem do brief: grade, arquivos, conflitos, vMix, NTV-GC, disco, central de avisos', async () => {
+      central.situacao = { situacao: 'desligada' };
+      const servico = await subir();
       const jornal = gravadoArmado('jornal', 'Jornal', '09:00:00', episodio('D:\\jornal.mp4', 90, ANTIGO), undefined, {
         gravar: true,
         gcs: [gcDoInicio('gc9')],
@@ -420,7 +420,7 @@ describe('conferência da grade', () => {
       ]);
       expect(resultado.observacoes).toEqual([
         '"Jornal": o episódio jornal.mp4 é de 03/12 e pode ser repetido',
-        'Telegram não configurado: os avisos só vão para o log',
+        'Central de avisos desligada: os avisos só vão para o log',
       ]);
     });
 
@@ -441,15 +441,16 @@ describe('conferência da grade', () => {
 
   describe('1. grade', () => {
     it('sem grade: o problema "não há grade", e a conferência para por aqui', async () => {
+      central.situacao = { situacao: 'desligada' };
       const servico = await subir();
 
       const resultado = await conferir(servico);
 
       expect(resultado.problemas).toEqual(['não há grade de sábado 12/12']);
+      // A central desligada daria uma observação: o passo 7 não rodou.
       expect(resultado.observacoes).toEqual([]);
       expect(vmixEstado).not.toHaveBeenCalled();
       expect(gcs.listar).not.toHaveBeenCalled();
-      expect(telegram.conferir).not.toHaveBeenCalled();
       expect(arquivos.espacoLivre).not.toHaveBeenCalled();
     });
 
@@ -463,7 +464,17 @@ describe('conferência da grade', () => {
       expect(resultado.problemas).toEqual(['a grade não está armada']);
       expect(vmixEstado).toHaveBeenCalledTimes(1);
       expect(gcs.listar).toHaveBeenCalledTimes(1);
-      expect(telegram.conferir).toHaveBeenCalledTimes(1);
+    });
+
+    it('grade que não está armada, com a central desligada: a observação dela também sai', async () => {
+      central.situacao = { situacao: 'desligada' };
+      const servico = await subir();
+      infos.set('D:\\jornal.mp4', info('D:\\jornal.mp4'));
+      await servico.rascunho([gravadoRascunho('jornal', 'Jornal', '09:00:00', arquivo('D:\\jornal.mp4'))]);
+
+      const resultado = await conferir(servico);
+
+      expect(resultado.observacoes).toEqual(['Central de avisos desligada: os avisos só vão para o log']);
     });
   });
 
@@ -939,41 +950,102 @@ describe('conferência da grade', () => {
     });
   });
 
-  describe('7. Telegram', () => {
-    it('não configurado: observação', async () => {
-      const servico = await subir({ telegram: null });
-      await servico.armar(gradeOk());
+  describe('7. central de avisos', () => {
+    const DESDE = Date.parse('2026-12-10T10:47:00-03:00');
+    const linhas: Array<[string, EstadoDaCentral, EstadoDaCentralNaTela, { problemas: string[]; observacoes: string[] }]> = [
+      [
+        'desligada',
+        { situacao: 'desligada' },
+        { ok: null, texto: 'desligada', motivo: 'sem AVISOS_URL ou AVISOS_CHAVE no serviço: rode deploy\\avisos.bat' },
+        { problemas: [], observacoes: ['Central de avisos desligada: os avisos só vão para o log'] },
+      ],
+      [
+        'aguardando',
+        { situacao: 'aguardando' },
+        { ok: null, texto: 'aguardando', motivo: 'nenhum pedido à central ainda' },
+        { problemas: [], observacoes: [] },
+      ],
+      ['respondendo', { situacao: 'respondendo' }, { ok: true, texto: 'ok', motivo: null }, { problemas: [], observacoes: [] }],
+      [
+        'chaveRecusada',
+        { situacao: 'chaveRecusada' },
+        {
+          ok: false,
+          texto: 'chave recusada',
+          motivo: 'a central recusou a AVISOS_CHAVE: rode deploy\\avisos.bat com a chave certa',
+        },
+        { problemas: ['Central de avisos recusou a chave (AVISOS_CHAVE)'], observacoes: [] },
+      ],
+      [
+        'monitorNaoCadastrado',
+        { situacao: 'monitorNaoCadastrado' },
+        {
+          ok: false,
+          texto: 'monitor não cadastrado',
+          motivo: 'o monitor servico não está cadastrado no projeto da central',
+        },
+        { problemas: ['Central de avisos: o monitor servico não está cadastrado'], observacoes: [] },
+      ],
+      [
+        'semResposta',
+        { situacao: 'semResposta', desde: DESDE },
+        {
+          ok: false,
+          texto: 'sem resposta desde 10h47',
+          motivo: 'sem internet, proxy errado ou a central fora; os relatos esperam (até 100)',
+        },
+        { problemas: [], observacoes: ['Central de avisos sem resposta desde 10h47'] },
+      ],
+    ];
 
-      const resultado = await conferir(servico);
-
-      expect(resultado.problemas).toEqual([]);
-      expect(resultado.observacoes).toEqual(['Telegram não configurado: os avisos só vão para o log']);
+    it.each(linhas)('conferirCentral e estadoNaTela: %s', (_nome, estado, naTela, achados) => {
+      expect(estadoNaTela(estado)).toEqual(naTela);
+      expect(conferirCentral(estado)).toEqual(achados);
     });
 
-    it('conferir que falha: problema com o motivo', async () => {
-      const servico = await subir();
+    it('o passo 7 é "central de avisos" e lê o estado guardado, sem pedido à rede', async () => {
+      // A central de verdade, ligada, com um `buscar` que conta os pedidos: a conferência não faz nenhum.
+      const buscar = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
+      const real = new CentralDeAvisos({
+        url: 'https://avisos.exemplo',
+        chave: 'ntv_chave-do-teste',
+        maquina: 'PC-DO-AR',
+        versao: '0.0.1',
+        log,
+        buscar,
+      });
+      const servico = await subir({ central: real });
       await servico.armar(gradeOk());
-      telegram.conferir.mockRejectedValue(new Error('Telegram getMe: sem resposta em 10000 ms'));
 
       const resultado = await conferir(servico);
 
-      expect(resultado.problemas).toEqual(['Telegram não responde (Telegram getMe: sem resposta em 10000 ms)']);
+      expect(resultado).toMatchObject({ problemas: [], observacoes: [] });
+      expect(buscar).not.toHaveBeenCalled();
+
+      // Um passo que lança é nomeado como "central de avisos", e os outros seguem.
+      jest.spyOn(real, 'estado').mockImplementation(() => {
+        throw new Error('estado quebrou');
+      });
+      expect((await conferir(servico)).problemas).toEqual(['conferência de central de avisos falhou: estado quebrou']);
+      real.encerrar();
     });
   });
 
   describe('um passo que lança não derruba os outros', () => {
-    it('disco: "conferência de disco falhou", e o Telegram ainda é conferido', async () => {
-      const servico = await subir({ telegram: null });
+    it('disco: "conferência de disco falhou", e a central de avisos ainda é conferida', async () => {
+      central.situacao = { situacao: 'desligada' };
+      const servico = await subir();
       await servico.armar(gradeOk());
       espacoLivre = new Error('ENOENT: no such file or directory, statfs');
 
       const resultado = await conferir(servico);
 
       expect(resultado.problemas).toEqual(['conferência de disco falhou: ENOENT: no such file or directory, statfs']);
-      expect(resultado.observacoes).toEqual(['Telegram não configurado: os avisos só vão para o log']);
+      expect(resultado.observacoes).toEqual(['Central de avisos desligada: os avisos só vão para o log']);
     });
 
-    it('grade armada com item sem o congelado: arquivos e conflitos falham, e vMix, NTV-GC e Telegram rodam', async () => {
+    it('grade armada com item sem o congelado: arquivos e conflitos falham, e vMix, NTV-GC e a central rodam', async () => {
+      central.situacao = { situacao: 'monitorNaoCadastrado' };
       const servico = await subir();
       await servico.rascunho([gravadoRascunho('jornal', 'Jornal', '09:00:00', arquivo('D:\\jornal.mp4'))]);
       await servico.grades.update({ data: SABADO }, { armada: true });
@@ -983,10 +1055,10 @@ describe('conferência da grade', () => {
       expect(resultado.problemas).toEqual([
         'conferência de arquivos falhou: o item "Jornal" está sem o que foi congelado ao armar',
         'conferência de conflitos falhou: o item "Jornal" não está congelado (a grade precisa estar armada)',
+        'Central de avisos: o monitor servico não está cadastrado',
       ]);
       expect(vmixEstado).toHaveBeenCalledTimes(1);
       expect(gcs.listar).toHaveBeenCalledTimes(1);
-      expect(telegram.conferir).toHaveBeenCalledTimes(1);
     });
 
     it('listar que lança em vez de rejeitar também é "não responde"', async () => {
@@ -1078,12 +1150,14 @@ describe('conferência da grade', () => {
     });
 
     it('o aviso leva o mesmo texto do evento, com as observações', async () => {
-      const servico = await subir({ telegram: null });
+      central.situacao = { situacao: 'desligada' };
+      const servico = await subir();
       await servico.armar(gradeOk());
 
       await conferir(servico, true);
 
-      const texto = '12h00 — conferência de sábado 12/12: OK\nObservações:\n• Telegram não configurado: os avisos só vão para o log';
+      const texto =
+        '12h00 — conferência de sábado 12/12: OK\nObservações:\n• Central de avisos desligada: os avisos só vão para o log';
       expect(avisos.enviar).toHaveBeenCalledWith(
         { chave: `conferencia:${SABADO}:${EM}`, texto, em: EM, tipo: 'conferenciaOk' },
         SABADO,
@@ -1162,7 +1236,7 @@ describe('conferência da grade', () => {
       expect(res.body).toEqual({
         vmix: { ok: true, motivo: null },
         ntvGc: { ok: true, motivo: null },
-        telegram: { ok: true, motivo: null },
+        avisos: { ok: true, texto: 'ok', motivo: null },
       });
     });
 
@@ -1176,32 +1250,40 @@ describe('conferência da grade', () => {
       expect(res.body).toEqual({
         vmix: { ok: true, motivo: null },
         ntvGc: { ok: false, motivo: 'NTV-GC listar: ECONNREFUSED' },
-        telegram: { ok: true, motivo: null },
+        avisos: { ok: true, texto: 'ok', motivo: null },
       });
     });
 
-    it('vMix e Telegram fora: cada um com o seu motivo; sem Telegram configurado: null', async () => {
+    it('vMix fora e a central recusando a chave: cada um com o seu motivo; a central desligada: ok null', async () => {
       const servico = await subir();
       vmixEstado.mockRejectedValue(new Error('vMix estado: sem resposta em 2000 ms'));
-      telegram.conferir.mockRejectedValue(new Error('Telegram getMe: HTTP 401: Unauthorized'));
+      central.situacao = { situacao: 'chaveRecusada' };
 
       expect((await servico.teste.http.get('/api/servicos')).body).toEqual({
         vmix: { ok: false, motivo: 'vMix estado: sem resposta em 2000 ms' },
         ntvGc: { ok: true, motivo: null },
-        telegram: { ok: false, motivo: 'Telegram getMe: HTTP 401: Unauthorized' },
+        avisos: {
+          ok: false,
+          texto: 'chave recusada',
+          motivo: 'a central recusou a AVISOS_CHAVE: rode deploy\\avisos.bat com a chave certa',
+        },
       });
 
-      const semTelegram = await subir({ telegram: null });
-      expect((await semTelegram.teste.http.get('/api/servicos')).body.telegram).toBeNull();
+      central.situacao = { situacao: 'desligada' };
+      expect((await servico.teste.http.get('/api/servicos')).body.avisos).toEqual({
+        ok: null,
+        texto: 'desligada',
+        motivo: 'sem AVISOS_URL ou AVISOS_CHAVE no serviço: rode deploy\\avisos.bat',
+      });
     });
 
-    it('os três são chamados juntos: um que demora não segura os outros', async () => {
+    it('os dois são chamados juntos: um que demora não segura o outro', async () => {
       const servico = await subir();
       let soltarVmix!: () => void;
       vmixEstado.mockReturnValue(new Promise((resolve) => (soltarVmix = () => resolve(VMIX_OK))));
 
       const pedido = servico.teste.http.get('/api/servicos').then((r) => r);
-      await ate(() => gcs.listar.mock.calls.length === 1 && telegram.conferir.mock.calls.length === 1);
+      await ate(() => gcs.listar.mock.calls.length === 1);
       soltarVmix();
 
       expect((await pedido).status).toBe(200);
@@ -1219,76 +1301,63 @@ describe('conferência da grade', () => {
       expect(res.body.vmix).toEqual({ ok: false, motivo: 'vMix quebrou' });
     });
 
-    describe('o Telegram vale 60 s', () => {
-      it('pergunta ao Telegram no máximo uma vez a cada 60 s', async () => {
-        const servico = await subir();
+    it('a central é lida a cada pedido, do estado guardado: o vMix e o NTV-GC continuam perguntados a cada pedido', async () => {
+      const servico = await subir();
+      const estado = jest.spyOn(central, 'estado');
 
-        await servico.teste.http.get('/api/servicos');
-        await servico.teste.http.get('/api/servicos');
-        expect(telegram.conferir).toHaveBeenCalledTimes(1);
+      await servico.teste.http.get('/api/servicos');
+      central.situacao = { situacao: 'semResposta', desde: Date.parse('2026-12-10T11:58:00-03:00') };
+      const segundo = await servico.teste.http.get('/api/servicos');
 
-        servico.teste.relogio.avancar(59_000);
-        await servico.teste.http.get('/api/servicos');
-        expect(telegram.conferir).toHaveBeenCalledTimes(1);
+      expect(estado).toHaveBeenCalledTimes(2);
+      expect(segundo.body.avisos.texto).toBe('sem resposta desde 11h58');
+      expect(vmixEstado).toHaveBeenCalledTimes(2);
+      expect(gcs.listar).toHaveBeenCalledTimes(2);
+    });
+  });
 
-        servico.teste.relogio.avancar(1_001);
-        await servico.teste.http.get('/api/servicos');
-        expect(telegram.conferir).toHaveBeenCalledTimes(2);
+  describe('a chave da central', () => {
+    const CHAVE = 'ntv_chave-secreta-do-teste';
+
+    it('a central recusando a chave: a conferência e /api/servicos dizem isso, e nada do que o serviço responde ou grava leva a chave', async () => {
+      const buscar = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>(async () =>
+        new Response(JSON.stringify({ erro: `chave ${CHAVE} recusada` }), { status: 401 }),
+      );
+      const real = new CentralDeAvisos({
+        url: 'https://avisos.exemplo',
+        chave: CHAVE,
+        maquina: 'PC-DO-AR',
+        versao: '0.0.1',
+        log,
+        buscar,
       });
-
-      it('a falha do Telegram também fica guardada pelos 60 s, e depois ele é perguntado de novo', async () => {
-        const servico = await subir();
-        telegram.conferir.mockRejectedValueOnce(new Error('Telegram getMe: HTTP 401: Unauthorized'));
-
-        const a = await servico.teste.http.get('/api/servicos');
-        const b = await servico.teste.http.get('/api/servicos');
-
-        expect(telegram.conferir).toHaveBeenCalledTimes(1);
-        expect(a.body.telegram).toEqual({ ok: false, motivo: 'Telegram getMe: HTTP 401: Unauthorized' });
-        expect(b.body.telegram).toEqual(a.body.telegram);
-
-        servico.teste.relogio.avancar(60_001);
-        const c = await servico.teste.http.get('/api/servicos');
-        expect(telegram.conferir).toHaveBeenCalledTimes(2);
-        expect(c.body.telegram).toEqual({ ok: true, motivo: null });
-      });
-
-      it('dois pedidos ao mesmo tempo esperam a mesma pergunta', async () => {
-        const servico = await subir();
-        let responder!: () => void;
-        telegram.conferir.mockReturnValue(new Promise<void>((resolve) => (responder = resolve)));
-
-        const primeiro = servico.teste.http.get('/api/servicos').then((r) => r);
-        await ate(() => telegram.conferir.mock.calls.length === 1);
-        const segundo = servico.teste.http.get('/api/servicos').then((r) => r);
-        await ate(() => vmixEstado.mock.calls.length === 2);
-        responder();
-
-        const respostas = await Promise.all([primeiro, segundo]);
-        expect(telegram.conferir).toHaveBeenCalledTimes(1);
-        for (const resposta of respostas) expect(resposta.body.telegram).toEqual({ ok: true, motivo: null });
-      });
-
-      it('o vMix e o NTV-GC continuam perguntados a cada pedido', async () => {
-        const servico = await subir();
-
-        await servico.teste.http.get('/api/servicos');
-        await servico.teste.http.get('/api/servicos');
-
-        expect(vmixEstado).toHaveBeenCalledTimes(2);
-        expect(gcs.listar).toHaveBeenCalledTimes(2);
-        expect(telegram.conferir).toHaveBeenCalledTimes(1);
-      });
-
-      it('a conferência da grade não usa o que ficou guardado: ela pergunta ao Telegram de novo', async () => {
-        const servico = await subir();
+      try {
+        const servico = await subir({ central: real, avisos: real });
         await servico.armar(gradeOk());
+        // O primeiro pedido à central (o sinal de vida) volta 401.
+        real.manterSinal(true);
+        await ate(() => real.estado().situacao === 'chaveRecusada');
 
-        await servico.teste.http.get('/api/servicos');
-        await servico.pedir({ data: SABADO });
+        const conferencia = await servico.pedir({ data: SABADO });
+        const servicos = await servico.teste.http.get('/api/servicos');
 
-        expect(telegram.conferir).toHaveBeenCalledTimes(2);
-      });
+        expect(conferencia.body.problemas).toEqual(['Central de avisos recusou a chave (AVISOS_CHAVE)']);
+        expect(servicos.body.avisos).toEqual({
+          ok: false,
+          texto: 'chave recusada',
+          motivo: 'a central recusou a AVISOS_CHAVE: rode deploy\\avisos.bat com a chave certa',
+        });
+        const tudo = JSON.stringify([
+          conferencia.body,
+          servicos.body,
+          await servico.eventos.daData(SABADO),
+          linhasDoLog,
+        ]);
+        expect(buscar).toHaveBeenCalled();
+        expect(tudo).not.toContain(CHAVE);
+      } finally {
+        real.encerrar();
+      }
     });
   });
 
@@ -1317,42 +1386,6 @@ describe('conferência da grade', () => {
 
       expect(res.status).toBe(422);
       expect(res.body).toEqual({ statusCode: 422, message: ['NTV-GC não respondeu (NTV-GC listar: HTTP 500)'] });
-    });
-  });
-
-  describe('o token e o chat do Telegram', () => {
-    const TOKEN = '123456:AAE-segredo_do_bot';
-    const CHAT = '-1001234567890';
-
-    it('Telegram real recusando o token: nada do que o serviço responde ou grava leva o token, o chat ou a URL', async () => {
-      const falso = new ServidorHttpFalso();
-      const url = await falso.iniciar();
-      falso.proximas(
-        { status: 401, corpo: { ok: false, error_code: 401, description: `Unauthorized (bot${TOKEN})` } },
-        { status: 401, corpo: { ok: false, error_code: 401, description: `Unauthorized (bot${TOKEN})` } },
-      );
-      try {
-        const real = new AvisosTelegram({ token: TOKEN, chatId: CHAT, urlBase: url, log });
-        const servico = await subir({ telegram: real, avisos: real });
-        await servico.armar(gradeOk());
-
-        const conferencia = await servico.pedir({ data: SABADO });
-        const servicos = await servico.teste.http.get('/api/servicos');
-
-        expect(conferencia.body.problemas).toEqual([
-          'Telegram não responde (Telegram getMe: HTTP 401: Unauthorized (bot***))',
-        ]);
-        const tudo = JSON.stringify([
-          conferencia.body,
-          servicos.body,
-          await servico.eventos.daData(SABADO),
-          linhasDoLog,
-        ]);
-        for (const segredo of [TOKEN, encodeURIComponent(TOKEN), CHAT, url, '/bot']) expect(tudo).not.toContain(segredo);
-        expect(servicos.body.telegram).toEqual({ ok: false, motivo: expect.stringContaining('HTTP 401') });
-      } finally {
-        await falso.parar();
-      }
     });
   });
 });

@@ -24,7 +24,7 @@ const MODELO = JSON.parse(
   readFileSync(join(__dirname, '..', '..', 'exemplos', 'playout.config.json'), 'utf8'),
 ) as Record<string, unknown>;
 
-/** Uma configuração completa: tudo configurado. */
+/** Uma configuração completa: tudo configurado (sem os campos velhos `telegram` e `sinalDeVida`). */
 function completa(): Record<string, any> {
   const config = JSON.parse(
     configNova(MODELO, {
@@ -36,10 +36,18 @@ function completa(): Record<string, any> {
   ) as Record<string, any>;
   config.vmix.pastaGravacoes = GRAVACOES;
   config.midia.pastas = [VIDEOS];
-  config.telegram = { token: TOKEN, chatId: CHAT };
-  config.sinalDeVida = { url: SINAL };
   return config;
 }
+
+/** A configuração instalada antes da central de avisos, com o token e a URL do monitor ainda preenchidos. */
+function comCamposVelhos(): Record<string, any> {
+  return { ...completa(), telegram: { token: TOKEN, chatId: CHAT }, sinalDeVida: { url: SINAL } };
+}
+
+const TELEGRAM_COM_VALOR =
+  'o campo "telegram" não é mais usado (os avisos vão pela central de avisos) e guarda um segredo velho: apague-o';
+const SINAL_COM_VALOR =
+  'o campo "sinalDeVida" não é mais usado (o sinal de vida vai pela central de avisos) e guarda um segredo velho: apague-o';
 
 interface Ambiente extends AmbienteDaConferencia {
   rodou: Array<[string, readonly string[]]>;
@@ -71,8 +79,6 @@ describe('conferirConfig', () => {
       { ok: true, texto: `preset do vMix: ${PRESET}` },
       { ok: true, texto: `ffprobe: ${FFPROBE}` },
       { ok: true, texto: `ffmpeg: ${FFMPEG}` },
-      { ok: true, texto: 'Telegram configurado' },
-      { ok: true, texto: 'sinal de vida configurado' },
     ]);
   });
 
@@ -101,11 +107,6 @@ describe('conferirConfig', () => {
       { ok: true, texto: `ffmpeg: ${FFMPEG}` },
       { ok: false, texto: 'midia.pastas vazia: o Escolher… das telas não mostra pasta nenhuma' },
       { ok: false, texto: 'vmix.pastaGravacoes vazia: a conferência não olha o espaço em disco' },
-      {
-        ok: false,
-        texto: 'sem Telegram: os avisos ficam só no log; ninguém fica sabendo dos problemas do fim de semana',
-      },
-      { ok: false, texto: 'sem sinal de vida: ninguém fica sabendo se a máquina desligar' },
     ]);
   });
 
@@ -127,12 +128,31 @@ describe('conferirConfig', () => {
       { ok: false, texto: `a pasta de vídeos não existe: ${VIDEOS}` },
       { ok: false, texto: 'a pasta de vídeos não existe: D:\\Outra' },
       { ok: false, texto: `a pasta de gravações não existe: ${GRAVACOES}` },
-      {
-        ok: false,
-        texto: 'sem Telegram: os avisos ficam só no log; ninguém fica sabendo dos problemas do fim de semana',
-      },
-      { ok: false, texto: 'sem sinal de vida: ninguém fica sabendo se a máquina desligar' },
+      { ok: false, texto: 'o campo "telegram" não é mais usado (os avisos vão pela central de avisos)' },
+      { ok: false, texto: 'o campo "sinalDeVida" não é mais usado (o sinal de vida vai pela central de avisos)' },
     ]);
+  });
+
+  it('telegram com valor: ATENÇÃO que manda apagar o segredo velho, sem repetir o valor', async () => {
+    const linhas = await conferirConfig(JSON.stringify(comCamposVelhos()), ambiente(TUDO_EXISTE, TUDO_RODA));
+    expect(linhas.slice(-2)).toEqual([
+      { ok: false, texto: TELEGRAM_COM_VALOR },
+      { ok: false, texto: SINAL_COM_VALOR },
+    ]);
+    const tudo = textos(linhas).join('\n');
+    for (const segredo of [TOKEN, CHAT, SINAL, 'SEGREDO']) expect(tudo).not.toContain(segredo);
+  });
+
+  it('telegram e sinalDeVida malformados (o lerConfig os ignora): a configuração vale e a ATENÇÃO não repete o valor', async () => {
+    const config = { ...completa(), telegram: `token ${TOKEN}`, sinalDeVida: [SINAL] };
+    const linhas = await conferirConfig(JSON.stringify(config), ambiente(TUDO_EXISTE, TUDO_RODA));
+    expect(linhas[0]).toEqual({ ok: true, texto: 'a configuração é válida' });
+    expect(linhas.slice(-2)).toEqual([
+      { ok: false, texto: TELEGRAM_COM_VALOR },
+      { ok: false, texto: SINAL_COM_VALOR },
+    ]);
+    const tudo = textos(linhas).join('\n');
+    for (const segredo of [TOKEN, SINAL, 'SEGREDO']) expect(tudo).not.toContain(segredo);
   });
 
   it('só o preset faltando: o programa continua OK', async () => {
@@ -235,13 +255,14 @@ describe('conferirConfig', () => {
   it('nunca mostra o token, o chat nem a URL do sinal de vida', async () => {
     const saidas: string[] = [];
     const casos: Array<[string, Ambiente]> = [
-      [JSON.stringify(completa()), ambiente(TUDO_EXISTE, TUDO_RODA)],
-      [JSON.stringify(completa()), ambiente([], [])],
+      [JSON.stringify(comCamposVelhos()), ambiente(TUDO_EXISTE, TUDO_RODA)],
+      [JSON.stringify(comCamposVelhos()), ambiente([], [])],
       [`{ "telegram": { "token": "${TOKEN}", "chatId": "${CHAT}" } ]`, ambiente([], [])],
       [JSON_COM_TOKEN_SEM_ASPAS, ambiente([], [])],
-      [JSON.stringify({ ...completa(), tempos: { naoExiste: 1 } }), ambiente([], [])],
+      [JSON.stringify({ ...comCamposVelhos(), tempos: { naoExiste: 1 } }), ambiente([], [])],
     ];
     for (const [texto, amb] of casos) saidas.push(...textos(await conferirConfig(texto, amb)));
+    expect(saidas).toContain(TELEGRAM_COM_VALOR);
     const tudo = saidas.join('\n');
     expect(tudo).not.toContain(TOKEN);
     expect(tudo).not.toContain(SINAL);
@@ -284,8 +305,7 @@ describe('main', () => {
       `OK       preset do vMix: ${PRESET}`,
       `OK       ffprobe: ${FFPROBE}`,
       `OK       ffmpeg: ${FFMPEG}`,
-      'ATENÇÃO  sem Telegram: os avisos ficam só no log; ninguém fica sabendo dos problemas do fim de semana',
-      'OK       sinal de vida configurado',
+      'ATENÇÃO  o campo "telegram" não é mais usado (os avisos vão pela central de avisos)',
     ]);
   });
 

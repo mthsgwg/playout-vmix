@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { registradorMudo } from '../adaptadores/registrador';
+import request from 'supertest';
+import { Registrador, registradorMudo } from '../adaptadores/registrador';
+import { CentralFalsa } from '../adaptadores/testes/central-falsa';
 import { EstadoVmix, InputVmix } from '../adaptadores/vmix/estado-vmix';
+import { ConferenciaService } from '../conferencia/conferencia.service';
 import { ConfigPlayout, lerConfig } from '../runtime/config';
 import { criarApp } from './app';
 import { DEPENDENCIAS, DependenciasServico } from './dependencias';
 import { EventosService } from './eventos.service';
-import { AppDeTeste, criarAppDeTeste } from './testes/app-de-teste';
+import { AppDeTeste, criarAppDeTeste, LINHA_DA_CENTRAL_DESLIGADA } from './testes/app-de-teste';
 
 const VERSAO = (JSON.parse(readFileSync(join(__dirname, '../../package.json'), 'utf8')) as { version: string }).version;
 
@@ -35,27 +38,32 @@ describe('serviço', () => {
   });
 
   describe('GET /api/configuracao', () => {
-    it('sem token nem URL do sinal de vida', async () => {
+    it('GET /api/configuracao traz avisos { ligada, ambiente } e não traz telegram nem sinalDeVida', async () => {
+      // A configuração instalada antes da central de avisos, com o token e a URL do monitor ainda nos campos velhos.
       const config = lerConfig({
         vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
         telegram: { token: TOKEN, chatId: CHAT_ID },
         sinalDeVida: { url: URL_SINAL },
       });
-      teste = await criarAppDeTeste({ config });
+      const central = new CentralFalsa();
+      central.ligada = true;
+      central.ambiente = 'teste';
+      teste = await criarAppDeTeste({ config, dependencias: { central } });
       const res = await teste.http.get('/api/configuracao');
       expect(res.status).toBe(200);
       for (const segredo of [TOKEN, CHAT_ID, URL_SINAL, 'TOKEN-SECRETO', 'CHAVE-SECRETA']) {
         expect(res.text).not.toContain(segredo);
       }
-      expect(res.body).toEqual({ ...config, telegram: { configurado: true }, sinalDeVida: { configurado: true } });
+      expect(res.body).toEqual({ ...config, avisos: { ligada: true, ambiente: 'teste' } });
+      expect(res.body).not.toHaveProperty('telegram');
+      expect(res.body).not.toHaveProperty('sinalDeVida');
     });
 
-    it('sem Telegram e sem sinal de vida: configurado false, e o resto como está', async () => {
+    it('a central desligada: ligada false e o ambiente padrão, e o resto como está', async () => {
       teste = await criarAppDeTeste();
       const res = await teste.http.get('/api/configuracao');
       expect(res.status).toBe(200);
-      expect(res.body.telegram).toEqual({ configurado: false });
-      expect(res.body.sinalDeVida).toEqual({ configurado: false });
+      expect(res.body.avisos).toEqual({ ligada: false, ambiente: 'producao' });
       expect(res.body.servico).toEqual({ porta: 3200, banco: 'dados/playout.sqlite' });
       expect(res.body.vmix.inputs).toEqual({ redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' });
       expect(res.body.conferencia).toEqual({ semanal: { diaSemana: 5, horario: '18:00' }, espacoMinimoGb: 50 });
@@ -64,15 +72,18 @@ describe('serviço', () => {
     it('monta a resposta pela lista: campo novo da configuração não vaza', async () => {
       const base = lerConfig({
         vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } },
-        telegram: { token: 'TOKEN-123', chatId: '-100999' },
       });
-      const config = { ...base, extra: { segredo: 'NAO-MOSTRAR' } } as unknown as ConfigPlayout;
+      const config = {
+        ...base,
+        extra: { segredo: 'NAO-MOSTRAR' },
+        telegram: { token: 'TOKEN-123', chatId: '-100999' },
+      } as unknown as ConfigPlayout;
       teste = await criarAppDeTeste({ config });
 
       const res = await teste.http.get('/api/configuracao').expect(200);
 
-      expect(res.body.telegram).toEqual({ configurado: true });
       expect(res.body).not.toHaveProperty('extra');
+      expect(res.body).not.toHaveProperty('telegram');
       for (const segredo of ['TOKEN-123', '-100999', 'NAO-MOSTRAR']) expect(JSON.stringify(res.body)).not.toContain(segredo);
     });
 
@@ -560,7 +571,99 @@ describe('serviço', () => {
     });
   });
 
+  describe('GET /api/servicos', () => {
+    it('GET /api/servicos traz avisos com ok, texto e motivo', async () => {
+      const central = new CentralFalsa();
+      central.ligada = true;
+      central.situacao = { situacao: 'semResposta', desde: Date.parse('2026-12-10T10:47:00-03:00') };
+      teste = await criarAppDeTeste({ dependencias: { central } });
+
+      const res = await teste.http.get('/api/servicos');
+
+      expect(res.status).toBe(200);
+      expect(res.body.avisos).toEqual({
+        ok: false,
+        texto: 'sem resposta desde 10h47',
+        motivo: 'sem internet, proxy errado ou a central fora; os relatos esperam (até 100)',
+      });
+      expect(res.body).not.toHaveProperty('telegram');
+    });
+  });
+
   describe('criarApp', () => {
+    it('a AVISOS_CHAVE e o proxy entram nos segredos do filtro: um 500 com eles no texto loga ***', async () => {
+      const CHAVE = 'ntv_CHAVE-SECRETA-DA-CENTRAL';
+      const PROXY = 'http://usuario:SENHA-DO-PROXY@proxy.emissora:3128';
+      const linhas: string[] = [];
+      const log: Registrador = { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) };
+      const config = lerConfig({ vmix: { inputs: { redeMinas: '2', contingencia: 'C', telaSeguranca: 'T' } } });
+      // Uma porta onde nada responde: nenhum pedido sai neste teste, e se saísse não chegaria a lugar nenhum.
+      const app = await criarApp({
+        config,
+        banco: ':memory:',
+        lacos: false,
+        avisos: { url: 'http://127.0.0.1:9', chave: ` ${CHAVE} ` },
+        segredos: [PROXY, '  '],
+        dependencias: { log },
+      });
+      try {
+        jest
+          .spyOn(app.get(ConferenciaService), 'servicos')
+          .mockRejectedValue(new Error(`a central (${CHAVE}) não respondeu pelo proxy ${PROXY}`));
+
+        const res = await request(app.getHttpServer()).get('/api/servicos');
+
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ statusCode: 500, message: ['erro interno do serviço'] });
+        expect(linhas).toContain('Erro interno em GET /api/servicos: Error: a central (***) não respondeu pelo proxy ***');
+        for (const segredo of [CHAVE, PROXY, 'SENHA-DO-PROXY']) expect(linhas.join('\n')).not.toContain(segredo);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('sem as opções da central (os testes, o serviço sem AVISOS_URL): desligada, e a partida diz isso numa linha', async () => {
+      const linhas: string[] = [];
+      const config = lerConfig({ vmix: { inputs: { redeMinas: '2', contingencia: 'C', telaSeguranca: 'T' } } });
+      const app = await criarApp({
+        config,
+        banco: ':memory:',
+        lacos: false,
+        dependencias: { log: { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) } },
+      });
+      try {
+        expect(linhas).toEqual([LINHA_DA_CENTRAL_DESLIGADA]);
+        const { central } = app.get<DependenciasServico>(DEPENDENCIAS);
+        expect(central.ligada).toBe(false);
+        expect(central.estado()).toEqual({ situacao: 'desligada' });
+        const res = await request(app.getHttpServer()).get('/api/configuracao');
+        expect(res.body.avisos).toEqual({ ligada: false, ambiente: 'producao' });
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('com as opções da central: ligada, no ambiente dado, sem a linha de desligada', async () => {
+      const linhas: string[] = [];
+      const config = lerConfig({ vmix: { inputs: { redeMinas: '2', contingencia: 'C', telaSeguranca: 'T' } } });
+      const app = await criarApp({
+        config,
+        banco: ':memory:',
+        lacos: false,
+        avisos: { url: 'http://127.0.0.1:9', chave: 'ntv_chave-do-teste', ambiente: 'teste' },
+        dependencias: { log: { info: (m) => linhas.push(m), erro: (m) => linhas.push(m) } },
+      });
+      try {
+        expect(linhas).toEqual([]);
+        const res = await request(app.getHttpServer()).get('/api/configuracao');
+        expect(res.body.avisos).toEqual({ ligada: true, ambiente: 'teste' });
+        expect(res.text).not.toContain('ntv_chave-do-teste');
+        expect(res.text).not.toContain('127.0.0.1:9');
+      } finally {
+        await app.close();
+      }
+    });
+
     it('devolve o app iniciado, sem ouvir porta', async () => {
       teste = await criarAppDeTeste();
       expect(teste.app.getHttpServer().listening).toBe(false);

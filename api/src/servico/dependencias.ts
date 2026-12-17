@@ -1,3 +1,4 @@
+import { CentralDoServico, OpcoesDaCentral } from '../adaptadores/central-de-avisos';
 import { GcPadrao } from '../adaptadores/ntv-gc';
 import { Registrador } from '../adaptadores/registrador';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
@@ -14,7 +15,7 @@ export const DEPENDENCIAS = Symbol('DEPENDENCIAS');
 /** A configuração lida (`@Inject(CONFIG)`), com os segredos: só o serviço a vê; as respostas usam a versão sem eles. */
 export const CONFIG = Symbol('CONFIG');
 
-/** Se o serviço liga os laços (runtime, fila do Telegram, agenda): `OpcoesApp.lacos` (`@Inject(LACOS)`). */
+/** Se o serviço liga os laços (runtime e agenda): `OpcoesApp.lacos` (`@Inject(LACOS)`). */
 export const LACOS = Symbol('LACOS');
 
 /**
@@ -30,7 +31,7 @@ export interface DependenciasServico {
   arquivos: SistemaDeArquivos;
   /** O disco, para navegar pelas pastas liberadas (a rota de arquivos). */
   pastas: NavegadorDePastas;
-  /** Por onde os avisos saem: a mesma fila do runtime e da conferência. */
+  /** Por onde os avisos saem: a mesma central de avisos do runtime e da conferência. */
   avisos: PortaAvisos;
   /**
    * O estado do vMix (`GET /api/`), só leitura: fora de uma grade em andamento, é o único acesso do serviço ao vMix
@@ -42,23 +43,31 @@ export interface DependenciasServico {
    * uma grade em andamento, é o único acesso do serviço ao NTV-GC.
    */
   gcs: { listar(): Promise<GcPadrao[]> };
-  /** O Telegram, só para perguntar se o bot responde (`getMe`); `null` sem Telegram na configuração. */
-  telegram: { conferir(): Promise<void> } | null;
+  /**
+   * A central de avisos: se está ligada e em que ambiente (a tela Configurações), como respondeu por último (a tela No
+   * ar e a conferência, sem pedido à rede) e as falhas do serviço. O sinal de vida quem liga e para é o runtime.
+   */
+  central: CentralDoServico;
   /** O runtime ligado aos adaptadores, ainda parado. */
   criarRuntime(fonte: FonteDeGrades, ganchos: GanchosRuntime): Runtime;
-  /** Liga a fila do Telegram (sem Telegram, não faz nada). */
+  /** Liga o que o serviço tem fora do runtime e da agenda: hoje, nada (a central não tem laço próprio). */
   ligar(): void;
-  /** Desliga a fila do Telegram. Pode ser chamado mais de uma vez. */
+  /** Encerra a central de avisos (o sinal de vida e o reenvio). Pode ser chamado mais de uma vez. */
   desligar(): void;
   // As tarefas seguintes acrescentam campos aqui.
 }
 
 /**
  * As dependências reais. Os adaptadores são montados uma vez só, e só construídos: nenhuma chamada sai daqui nem do
- * runtime enquanto ninguém chama `ligar` e `Runtime.iniciar`.
+ * runtime enquanto ninguém chama `Runtime.iniciar` (ou manda um aviso). `central` são as opções da central de avisos,
+ * que só o `main.ts` lê do ambiente; sem elas, a central fica desligada.
  */
-export function criarDependencias(config: ConfigPlayout, log: Registrador): DependenciasServico {
-  const adaptadores = montarAdaptadores(config, { log });
+export function criarDependencias(
+  config: ConfigPlayout,
+  log: Registrador,
+  central?: OpcoesDaCentral,
+): DependenciasServico {
+  const adaptadores = montarAdaptadores(config, { log, central });
   const disco = new ArquivosDoDisco({ log });
   return {
     relogio: () => Date.now(),
@@ -69,9 +78,9 @@ export function criarDependencias(config: ConfigPlayout, log: Registrador): Depe
     avisos: adaptadores.avisos,
     vmixEstado: () => adaptadores.cliente.estado(),
     gcs: adaptadores.gc,
-    telegram: adaptadores.telegram,
+    central: adaptadores.central,
     criarRuntime: (fonte, ganchos) => montarRuntime(config, adaptadores, fonte, ganchos, log),
-    ligar: () => adaptadores.telegram?.iniciar(),
-    desligar: () => adaptadores.telegram?.parar(),
+    ligar: () => undefined,
+    desligar: () => adaptadores.central.encerrar(),
   };
 }

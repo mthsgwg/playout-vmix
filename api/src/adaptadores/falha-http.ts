@@ -2,8 +2,8 @@ import { isAxiosError } from 'axios';
 
 /**
  * Diz em uma frase curta por que uma chamada HTTP falhou, sem a URL e sem a mensagem do axios: a URL pode carregar
- * segredo (o token do bot do Telegram vai no caminho, a chave de um monitor externo também) e o axios a repete em
- * `message` e em `config.url`. Só sai o status, o código de rede ou um texto fixo.
+ * segredo (um usuário e senha no endereço do NTV-GC, um token no caminho) e o axios a repete em `message` e em
+ * `config.url`. Só sai o status, o código de rede ou um texto fixo.
  */
 export function motivoDaFalha(erro: unknown, timeoutMs: number): string {
   if (isAxiosError(erro)) {

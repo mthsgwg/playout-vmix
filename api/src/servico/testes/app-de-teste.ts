@@ -1,6 +1,7 @@
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
-import { registradorMudo } from '../../adaptadores/registrador';
+import { Registrador, registradorMudo } from '../../adaptadores/registrador';
+import { CentralFalsa } from '../../adaptadores/testes/central-falsa';
 import { Instante } from '../../motor';
 import { ConfigPlayout, lerConfig } from '../../runtime/config';
 import { criarApp } from '../app';
@@ -27,6 +28,26 @@ export interface AppDeTeste {
   fechar(): Promise<void>;
 }
 
+/**
+ * A linha que a central de avisos de verdade escreve na partida quando é montada sem opções (desligada), como em todo
+ * serviço de teste: `criarApp` sempre monta as dependências reais, e a porta de avisos e o runtime reais a usam.
+ */
+export const LINHA_DA_CENTRAL_DESLIGADA =
+  'Central de avisos desligada: sem AVISOS_URL ou AVISOS_CHAVE; os avisos ficam só no log';
+
+/**
+ * O log do teste sem a linha da central desligada: ela sai em toda partida e não é do que o teste trata. O resto passa
+ * como veio. A partida que a escreve tem o seu teste (`app.spec.ts`).
+ */
+export function semACentralDesligada(log: Registrador): Registrador {
+  return {
+    info: (mensagem) => {
+      if (mensagem !== LINHA_DA_CENTRAL_DESLIGADA) log.info(mensagem);
+    },
+    erro: (mensagem) => log.erro(mensagem),
+  };
+}
+
 const CONFIG_BASE = { vmix: { inputs: { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' } } };
 
 /** O `vmixEstado` de quem não passou um: falha como um vMix fora, e nenhum teste chega ao vMix de verdade. */
@@ -42,8 +63,10 @@ const semGcs: DependenciasServico['gcs'] = {
 };
 
 /**
- * O serviço inteiro em memória: SQLite `:memory:`, relógio controlado, log mudo, sem laços (runtime e agenda) e sem
- * vMix nem NTV-GC (o `vmixEstado` e o `gcs` padrão falham). Sem Telegram na configuração, `telegram` é `null`.
+ * O serviço inteiro em memória: SQLite `:memory:`, relógio controlado, log mudo (ou o do teste, sem a linha da central
+ * desligada), sem laços (runtime e agenda) e sem vMix nem NTV-GC (o `vmixEstado` e o `gcs` padrão falham). A `central`
+ * padrão é uma `CentralFalsa` (desligada, como o serviço sem `AVISOS_URL`); a porta de avisos padrão é a central de
+ * verdade montada sem opções, que só escreve no log.
  */
 export async function criarAppDeTeste(opcoes: OpcoesAppDeTeste = {}): Promise<AppDeTeste> {
   const relogio = {
@@ -59,10 +82,11 @@ export async function criarAppDeTeste(opcoes: OpcoesAppDeTeste = {}): Promise<Ap
     web: opcoes.web,
     dependencias: {
       relogio: () => relogio.agora,
-      log: registradorMudo,
       vmixEstado: semVmix,
       gcs: semGcs,
+      central: new CentralFalsa(),
       ...opcoes.dependencias,
+      log: semACentralDesligada(opcoes.dependencias?.log ?? registradorMudo),
     },
   });
   return { app, http: request(app.getHttpServer()), relogio, fechar: () => app.close() };

@@ -1,14 +1,15 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { ConfigPlayout, lerConfig } from '../runtime/config';
+import { camposObsoletos, ConfigPlayout, lerConfig, textoDoCampoObsoleto } from '../runtime/config';
 
 /**
  * Confere `playout.config.json` e a máquina, e diz o que falta. Quem chama é o `conferir.ps1`:
  *
  *   node api/dist/instalacao/conferir-config.js --config <arquivo>
  *
- * É um relatório: sempre sai com 0 (quem lê as linhas decide). Nunca mostra o token do Telegram, o chat nem a URL do
- * sinal de vida: dos três, só diz se estão configurados.
+ * É um relatório: sempre sai com 0 (quem lê as linhas decide). Nunca repete o que está nos campos obsoletos (o
+ * token do bot, a URL de um monitor): só diz que não valem mais e, com valor, que devem ser apagados. A central de
+ * avisos fica no ambiente do serviço, e quem a confere é o `conferir.ps1`.
  */
 
 /** Cada linha do relatório começa por uma destas marcas, com o texto alinhado na coluna 10. */
@@ -39,7 +40,7 @@ export interface AmbienteDaConferencia {
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
 
 /**
- * Por que o texto não é um JSON, sem repetir o texto: ele pode ter o token do Telegram, e o erro do `JSON.parse` traz
+ * Por que o texto não é um JSON, sem repetir o texto: ele pode ter um token velho, e o erro do `JSON.parse` traz
  * pedaços dele. Só a linha e a coluna (ou a posição) vão para a mensagem.
  */
 function motivoDoJson(erro: unknown): string {
@@ -50,8 +51,11 @@ function motivoDoJson(erro: unknown): string {
   return `não é um JSON válido${ponto}; confira as vírgulas, as aspas e as chaves perto desse ponto`;
 }
 
-/** O texto como `lerConfig` o devolve, ou a mensagem pronta de por que não vale (nunca com um pedaço do texto). */
-function lerTexto(texto: string): { config: ConfigPlayout } | { motivo: string } {
+/**
+ * O texto como `lerConfig` o devolve (e o JSON, para os campos obsoletos), ou a mensagem pronta de por que não vale
+ * (nunca com um pedaço do texto).
+ */
+function lerTexto(texto: string): { config: ConfigPlayout; json: unknown } | { motivo: string } {
   let json: unknown;
   try {
     // O Bloco de Notas antigo grava o UTF-8 com uma marca no começo, que o JSON não aceita.
@@ -60,7 +64,7 @@ function lerTexto(texto: string): { config: ConfigPlayout } | { motivo: string }
     return { motivo: motivoDoJson(erro) };
   }
   try {
-    return { config: lerConfig(json) };
+    return { config: lerConfig(json), json };
   } catch (erro) {
     // As mensagens do `lerConfig` só dizem o caminho do campo, nunca o que foi escrito nele.
     return { motivo: motivoDe(erro) };
@@ -83,7 +87,7 @@ async function rodaOuNao(amb: AmbienteDaConferencia, programa: string): Promise<
 export async function conferirConfig(texto: string, amb: AmbienteDaConferencia): Promise<LinhaDaConferencia[]> {
   const lida = lerTexto(texto);
   if ('motivo' in lida) return [{ ok: false, texto: `a configuração não vale: ${lida.motivo}` }];
-  const { config } = lida;
+  const { config, json } = lida;
 
   const linhas: LinhaDaConferencia[] = [{ ok: true, texto: 'a configuração é válida' }];
   const aviso = (texto: string): void => {
@@ -131,16 +135,8 @@ export async function conferirConfig(texto: string, amb: AmbienteDaConferencia):
   if (pastaGravacoes === null) aviso('vmix.pastaGravacoes vazia: a conferência não olha o espaço em disco');
   else if (!amb.existe(pastaGravacoes)) aviso(`a pasta de gravações não existe: ${pastaGravacoes}`);
 
-  conferido(
-    config.telegram !== null,
-    'Telegram configurado',
-    'sem Telegram: os avisos ficam só no log; ninguém fica sabendo dos problemas do fim de semana',
-  );
-  conferido(
-    config.sinalDeVida !== null,
-    'sinal de vida configurado',
-    'sem sinal de vida: ninguém fica sabendo se a máquina desligar',
-  );
+  // Os avisos e o sinal de vida vão pela central de avisos: os campos velhos não valem mais (com valor, segredo velho).
+  for (const campo of camposObsoletos(json)) aviso(textoDoCampoObsoleto(campo));
   return linhas;
 }
 

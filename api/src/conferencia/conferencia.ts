@@ -1,3 +1,4 @@
+import { EstadoDaCentral, MONITOR_DO_SERVICO } from '../adaptadores/central-de-avisos';
 import { GcPadrao } from '../adaptadores/ntv-gc';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
 import { conferirInputsFixos, PapelFixo, procurar } from '../adaptadores/vmix/inputs';
@@ -15,7 +16,7 @@ import { motivoDe } from '../servico/erros';
 /**
  * As conferências da grade de uma data, uma função por passo. Cada uma devolve o que achou (`Achados`), sem lançar o
  * que já se espera (vMix fora, arquivo que sumiu): isso vira uma linha. O que lançar mesmo assim é pego por `passo`.
- * Os textos saem como o operador os lê, no Telegram e na tela.
+ * Os textos saem como o operador os lê, nos avisos e na tela.
  */
 
 /** O que a conferência diz de uma data: o que precisa de conserto e o que só vale saber. */
@@ -353,20 +354,73 @@ export async function conferirDisco(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 7. Telegram
+// 7. Central de avisos
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** O Telegram responde (`getMe`); sem Telegram na configuração, uma observação. */
-export async function conferirTelegram(telegram: { conferir(): Promise<void> } | null): Promise<Achados> {
-  const achados = nada();
-  if (telegram === null) {
-    achados.observacoes.push('Telegram não configurado: os avisos só vão para o log');
-    return achados;
+/** O ponto "Avisos" da tela No ar (`GET /api/servicos`). `ok` `null`: o ponto cinza (desligada ou aguardando). */
+export interface EstadoDaCentralNaTela {
+  ok: boolean | null;
+  texto: string;
+  /** O que fazer, ou por que está assim (a tela o mostra ao passar o mouse). */
+  motivo: string | null;
+}
+
+/** O estado guardado da central como a tela o mostra. Nunca a URL nem a chave. */
+export function estadoNaTela(estado: EstadoDaCentral): EstadoDaCentralNaTela {
+  switch (estado.situacao) {
+    case 'desligada':
+      return {
+        ok: null,
+        texto: 'desligada',
+        motivo: 'sem AVISOS_URL ou AVISOS_CHAVE no serviço: rode deploy\\avisos.bat',
+      };
+    case 'aguardando':
+      return { ok: null, texto: 'aguardando', motivo: 'nenhum pedido à central ainda' };
+    case 'respondendo':
+      return { ok: true, texto: 'ok', motivo: null };
+    case 'chaveRecusada':
+      return {
+        ok: false,
+        texto: 'chave recusada',
+        motivo: 'a central recusou a AVISOS_CHAVE: rode deploy\\avisos.bat com a chave certa',
+      };
+    case 'monitorNaoCadastrado':
+      return {
+        ok: false,
+        texto: 'monitor não cadastrado',
+        motivo: `o monitor ${MONITOR_DO_SERVICO} não está cadastrado no projeto da central`,
+      };
+    case 'semResposta':
+      return {
+        ok: false,
+        texto: `sem resposta desde ${hora(estado.desde)}`,
+        motivo: 'sem internet, proxy errado ou a central fora; os relatos esperam (até 100)',
+      };
   }
-  try {
-    await telegram.conferir();
-  } catch (erro) {
-    achados.problemas.push(`Telegram não responde (${motivoDe(erro)})`);
+}
+
+/**
+ * A central pelo estado guardado (como o último pedido a ela terminou), sem pedido à rede: chave recusada ou monitor
+ * que falta é problema (nenhum aviso chega); desligada ou sem resposta, observação.
+ */
+export function conferirCentral(estado: EstadoDaCentral): Achados {
+  const achados = nada();
+  switch (estado.situacao) {
+    case 'desligada':
+      achados.observacoes.push('Central de avisos desligada: os avisos só vão para o log');
+      break;
+    case 'chaveRecusada':
+      achados.problemas.push('Central de avisos recusou a chave (AVISOS_CHAVE)');
+      break;
+    case 'monitorNaoCadastrado':
+      achados.problemas.push(`Central de avisos: o monitor ${MONITOR_DO_SERVICO} não está cadastrado`);
+      break;
+    case 'semResposta':
+      achados.observacoes.push(`Central de avisos sem resposta desde ${hora(estado.desde)}`);
+      break;
+    case 'aguardando':
+    case 'respondendo':
+      break;
   }
   return achados;
 }

@@ -3,7 +3,7 @@ import { hora } from '../motor';
 import { ResultadoConferencia } from './conferencia';
 
 /**
- * O resumo da conferência, como vai para o evento e para o Telegram:
+ * O resumo da conferência, como vai para o evento e para os avisos:
  *
  *     12h00 — conferência de sábado 12/12: 2 problemas
  *     • <problema>

@@ -36,18 +36,16 @@ Para parar, Ctrl+C. O guia completo está em ENSAIO.md.`;
 export interface DependenciasEnsaio {
   /** Padrão: o console, com data e hora de Brasília. */
   log?: Registrador;
-  /** Só para os testes: o endereço do Telegram (o da configuração não tem esse campo). */
-  telegramUrlBase?: string;
 }
 
 /** O ensaio montado: os adaptadores reais ligados ao `Runtime`, ainda parado. */
 export interface Ensaio {
   runtime: Runtime;
-  /** Por onde os avisos saem: a fila do Telegram, ou o log. */
+  /** Por onde os avisos saem: só o log (o ensaio não liga a central de avisos). */
   avisos: PortaAvisos;
-  /** Liga os laços do runtime e a fila do Telegram. */
+  /** Liga os laços do runtime. */
   iniciar(): void;
-  /** Desliga tudo que tem timer: o runtime e a fila do Telegram. Pode ser chamado mais de uma vez. */
+  /** Desliga tudo que tem timer: o runtime e a central de avisos (desligada). Pode ser chamado mais de uma vez. */
   parar(): void;
 }
 
@@ -131,15 +129,16 @@ function conferirGrade(grade: GradeDoDia, tempos: Tempos): Instante {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Liga os adaptadores reais ao `Runtime`: vMix, NTV-GC, avisos (Telegram com fila, ou o log), snapshots do detector de
- * sinal e sinal de vida. `config.vmix.inputs` já são keys (ver `prepararEnsaio`). Não faz nenhuma chamada: só `iniciar`
- * liga os laços, e o runtime só mexe no vMix a partir de 10 min antes do primeiro item. Nunca com o vigia que reabre o
- * vMix (`vmix.reabrir`): isso é do serviço.
+ * Liga os adaptadores reais ao `Runtime`: vMix, NTV-GC e snapshots do detector de sinal; os avisos só no log.
+ * `config.vmix.inputs` já são keys (ver `prepararEnsaio`). Não faz nenhuma chamada: só `iniciar` liga os laços, e o
+ * runtime só mexe no vMix a partir de 10 min antes do primeiro item. Nunca com o vigia que reabre o vMix
+ * (`vmix.reabrir`) nem com a central de avisos: isso é do serviço.
  */
 export function montarEnsaio(config: ConfigPlayout, grade: GradeDoDia, deps: DependenciasEnsaio = {}): Ensaio {
   const log = deps.log ?? registradorConsole;
-  const adaptadores = montarAdaptadores(config, { log, telegramUrlBase: deps.telegramUrlBase });
-  const { telegram } = adaptadores;
+  // Sem as opções da central (nem do ambiente): ela fica desligada. O ensaio roda num terminal, fora do serviço, e não
+  // pode mandar sinal de vida nem relatos em nome dele.
+  const adaptadores = montarAdaptadores(config, { log });
   // Sem ganchos: o ensaio não guarda nada, e o motor nasce sem sementes. Sem vigia: a configuração pode ter `vmix.reabrir`
   // (a cópia do exemplo tem), mas quem reabre o vMix é o serviço; o ensaio nunca dispara a tarefa.
   const semVigia = { ...config, vmix: { ...config.vmix, reabrir: null } };
@@ -149,12 +148,11 @@ export function montarEnsaio(config: ConfigPlayout, grade: GradeDoDia, deps: Dep
     runtime,
     avisos: adaptadores.avisos,
     iniciar() {
-      telegram?.iniciar();
       runtime.iniciar();
     },
     parar() {
       runtime.parar();
-      telegram?.parar();
+      adaptadores.central.encerrar();
     },
   };
 }
@@ -192,7 +190,7 @@ export async function prepararEnsaio(
   return montarEnsaio({ ...config, vmix: { ...config.vmix, inputs } }, grade, deps);
 }
 
-/** O que a partida entendeu, para o operador conferir. Nunca o token nem a URL do sinal de vida. */
+/** O que a partida entendeu, para o operador conferir. */
 function resumirPartida(
   log: Registrador,
   config: ConfigPlayout,
@@ -212,8 +210,7 @@ function resumirPartida(
   for (const item of grade.itens) {
     if (item.tipo === 'live') info(`Input da live "${item.nome}": ${descrever(item.inputSrt)}`);
   }
-  info(`Avisos: ${config.telegram ? 'pelo Telegram' : 'só no log (sem Telegram na configuração)'}`);
-  info(`Sinal de vida: ${config.sinalDeVida ? 'ligado' : 'desligado'}`);
+  info('Avisos: só no log (o ensaio não liga a central de avisos)');
 
   const primeiro = grade.itens[0].inicio;
   const dia = diaMes(grade.data);
@@ -247,8 +244,8 @@ function resumirPartida(
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Lê um arquivo JSON. O erro de sintaxe do `JSON.parse` pode trazer um pedaço do texto (e a configuração tem o token
- * do Telegram): só a linha e a coluna vão para a mensagem.
+ * Lê um arquivo JSON. O erro de sintaxe do `JSON.parse` pode trazer um pedaço do texto (e uma configuração antiga pode
+ * ter um token velho nos campos obsoletos): só a linha e a coluna vão para a mensagem.
  */
 export async function lerJson(arquivo: string, rotulo: string): Promise<unknown> {
   let conteudo: string;
@@ -303,7 +300,7 @@ export async function main(argv: readonly string[], deps: DependenciasMain = {})
     return 1;
   }
 
-  // Os timers do runtime e da fila do Telegram não seguram o processo (são `unref`): este segura, até o sinal.
+  // Os timers do runtime não seguram o processo (são `unref`): este segura, até o sinal.
   const segurar = setInterval(() => undefined, 60_000);
   const sinal = new Promise<NodeJS.Signals>((resolve) => {
     sinais.once('SIGINT', resolve);
@@ -324,7 +321,7 @@ if (require.main === module) {
   main(process.argv.slice(2)).then(
     (codigo) => {
       process.exitCode = codigo;
-      // Uma chamada ao vMix ou ao Telegram ainda em andamento termina sozinha em segundos; passado isso, sai assim mesmo.
+      // Uma chamada ao vMix ou ao NTV-GC ainda em andamento termina sozinha em segundos; passado isso, sai assim mesmo.
       setTimeout(() => process.exit(codigo), SAIDA_FORCADA_MS).unref();
     },
     (erro: unknown) => {

@@ -128,8 +128,8 @@ type Ultimo = 'nenhum' | 'respondeu' | 'recusouAChave' | 'falhou';
  * respondeu, para a tela e a conferência.
  *
  * Nada aqui espera a rede nem lança: `enviar` resolve na hora, os relatos vão com `void`, e o cliente cuida do prazo
- * (3 s) e do reenvio. Sem `url` ou `chave`, não há cliente: os avisos ficam só no log, como antes sem Telegram. A chave
- * nunca vai ao log nem ao `detalhe` (o que viesse com ela sai com `***`).
+ * (3 s) e do reenvio. Sem `url` ou `chave`, não há cliente: os avisos ficam só no log (e no registro). A chave nunca
+ * vai ao log nem ao `detalhe` (o que viesse com ela sai com `***`).
  */
 export class CentralDeAvisos implements PortaAvisos, CentralDoServico {
   readonly ambiente: string;

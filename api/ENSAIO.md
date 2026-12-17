@@ -25,7 +25,8 @@ vMix.
   volta a ficar quieto. Se algum não der certo (o NTV-GC não tira o GC, o vMix não para a gravação), ele tenta de novo
   por até **30 min depois do fim** e só então desiste. Você pode deixá-lo ligado ou parar.
 - Os **avisos** (por exemplo "14h20 — live Live sem sinal há 2 min → contingência no ar") aparecem no log da janela
-  com o começo `Aviso:` e, se o Telegram estiver configurado, vão também para o Telegram.
+  com o começo `Aviso:`. O ensaio não manda nada à central de avisos (veja
+  [A central de avisos](#a-central-de-avisos-avisos-e-sinal-de-vida)).
 
 O ensaio **só mexe em inputs com título `PO·...`**, que ele mesmo cria. Nos seus inputs (Rede Minas, contingência,
 tela de segurança, inputs das lives) ele só dá Play, corte e tira fotos (snapshots). Nunca apaga nem renomeia nada seu.
@@ -79,8 +80,6 @@ Copie `exemplos/playout.config.json` para uma pasta **fora do repositório** (po
     "pastaSnapshots": "C:\\playout\\snapshots"
   },
   "ntvGc": { "url": "http://localhost:3100/api" },
-  "telegram": null,
-  "sinalDeVida": null,
   "tempos": {}
 }
 ```
@@ -93,35 +92,23 @@ Copie `exemplos/playout.config.json` para uma pasta **fora do repositório** (po
 | `midia.ffmpeg` | O `ffmpeg`, que compara os snapshots para ver a imagem congelada na origem. Padrão `ffmpeg` (no caminho do sistema); senão, o caminho inteiro, como `"C:\\ffmpeg\\bin\\ffmpeg.exe"`. |
 | `midia.pastas` | As pastas que o **Escolher…** das telas pode navegar para escolher vídeos, como `["D:\\Programas"]` (o `npm run ensaio` não usa). Padrão: lista vazia (o caminho só se digita). |
 | `ntvGc.url` | Endereço do NTV-GC. Padrão `http://localhost:3100/api`. |
-| `telegram` | `null` (avisos só no log) ou `{ "token": "...", "chatId": "..." }`. |
-| `sinalDeVida` | `null` ou `{ "url": "..." }` (veja abaixo). |
 | `tempos` | Opcional. Troca tempos do motor, em milissegundos. Veja abaixo. |
 
 **Em JSON, a barra invertida do Windows se escreve duas vezes:** `"C:\\videos\\a.mp4"`. Também vale a barra normal:
 `"C:/videos/a.mp4"`. Cada vírgula e aspa importa; se errar, o ensaio diz onde: a linha e a coluna ou, dependendo da
 versão do Node, a posição no arquivo (o número de caracteres desde o começo).
 
-### Segredos: token do Telegram e URL do sinal de vida
+### A central de avisos (avisos e sinal de vida)
 
-O arquivo de configuração **de verdade**, com o token do Telegram e o endereço do monitor, é **segredo**:
+Os avisos que pedem atenção e o sinal de vida vão para a **central de avisos** da NTV, que avisa por WhatsApp e e-mail.
+Ela não fica na configuração: o endereço e a chave ficam no ambiente do serviço do Windows, e quem os põe lá é o
+`deploy\avisos.bat` (veja [`deploy/README.md`](../deploy/README.md)). A configuração não tem segredo nenhum.
 
-- **não coloque no git** nem copie para dentro do repositório (os arquivos de `exemplos/` não têm segredo, e é
-  assim que devem ficar);
-- **não mande** por e-mail, WhatsApp ou chat, nem tire print dele aberto;
-- o ensaio **nunca escreve o token** nem o endereço do monitor no log. Se um dia o token vazar, gere outro com o
-  BotFather do Telegram.
-
-### Sinal de vida (monitor externo)
-
-Com `sinalDeVida` configurado, o ensaio faz um pedido à URL **uma vez por minuto**, enquanto o relógio dele está
-rodando bem. Durante a grade, isso quer dizer que o motor está conseguindo trabalhar: se cada passo do relógio só dá
-erro, os pulsos param (o log diz "Sinal de vida suspenso"). Um monitor externo (do tipo healthchecks) avisa quando os
-pulsos param.
-
-- Configure o monitor com **tolerância (grace period) de pelo menos 2 minutos**. Um pulso de 60 s pode ser pulado
-  quando um ciclo demora; com tolerância menor o monitor dá alarme falso.
-- Ao **parar o ensaio** (Ctrl+C) os pulsos param, e o monitor vai avisar depois da tolerância. Avise quem recebe o
-  alerta, ou pause o monitor antes.
+- **O ensaio nunca liga a central**, nem numa máquina que tem as variáveis dela: ele roda numa janela, fora do serviço,
+  e não pode mandar sinal de vida nem relatos em nome dele. Os avisos do ensaio ficam só no log.
+- Uma configuração antiga com `telegram` ou `sinalDeVida` ainda vale: os dois campos são ignorados. Se a sua cópia
+  tem o token do Telegram ou a URL de um monitor neles, **apague os dois campos** (são segredos velhos, que não servem
+  mais), e pause o monitor externo, se havia um: os pulsos dele pararam.
 
 ### Tempos (opcional)
 
@@ -231,8 +218,9 @@ Começo do log, quando está tudo certo:
 ```
 [2026-12-12 13:50:00.112] vMix em http://127.0.0.1:8088: versão 29.0.0.49, 12 inputs
 [2026-12-12 13:50:00.113] Inputs fixos: Rede Minas = 2 "Rede Minas"; contingência = 3 "CONTINGENCIA"; tela de segurança = 4 "TELA"
-[2026-12-12 13:50:00.113] Avisos: só no log (sem Telegram na configuração)
+[2026-12-12 13:50:00.113] Avisos: só no log (o ensaio não liga a central de avisos)
 [2026-12-12 13:50:00.114] Grade de 12/12: 3 itens, primeiro às 14h00, fim previsto às 14h30
+[2026-12-12 13:50:00.115] Central de avisos desligada: sem AVISOS_URL ou AVISOS_CHAVE; os avisos ficam só no log
 [2026-12-12 13:50:00.120] Ensaio rodando. Para parar, aperte Ctrl+C.
 ```
 
@@ -257,9 +245,8 @@ Dicas:
 
 ### Como parar
 
-Aperte **Ctrl+C** na janela. O ensaio desliga os laços e a fila do Telegram e termina sozinho. O que já está no vMix
-fica como está (o vMix não é desligado, e os inputs `PO·` que ficarem pelo caminho você apaga à mão). Avisos que
-ainda estavam na fila do Telegram, sem ter sido enviados, **se perdem**.
+Aperte **Ctrl+C** na janela. O ensaio desliga os laços e termina sozinho. O que já está no vMix fica como está (o vMix
+não é desligado, e os inputs `PO·` que ficarem pelo caminho você apaga à mão).
 
 ### Parar e rodar de novo no meio da grade
 
@@ -411,7 +398,7 @@ interessa. Mande as anotações junto com o texto do log.
 
    Em todos os casos, depois da contingência a **imagem congelada nunca pode voltar ao ar**: anote se voltou. Anote
    também se a live foi ao ar **com som** (veja o áudio do input SRT em [Preparar o vMix](#2-preparar-o-vmix)) e se
-   chegou o aviso "sem sinal há 2 min" (no log ou no Telegram).
+   chegou o aviso "sem sinal há 2 min" (no log).
 7. **Os snapshots.** Enquanto o envio está parado, abra a pasta dos snapshots: devem aparecer arquivos
    `<chave>-<número>.jpg` (cerca de um por segundo) e **ser apagados logo depois**. Anote se apareceram, se foram
    apagados e se a pasta ficou limpa quando o sinal voltou. Se a pasta não receber nenhum arquivo, anote (o log
@@ -515,7 +502,8 @@ grade armada, o serviço **corta, grava, dá Play e mexe nos inputs `PO·`** do 
 
 1. **Abrir.** Abra `http://<máquina>:3200`. *Deve aparecer:* o cabeçalho azul "NTV Playout" com as seis abas (No ar,
    Grade modelo, Fim de semana, Registro, Contingência, Configurações), a aba **No ar** aberta, o relógio e a data do
-   serviço e, à direita, `vMix ok` e `NTV-GC ok` (e `Telegram ok`, se configurado) com bolinha verde. Sem grade em
+   serviço e, à direita, `vMix ok` e `NTV-GC ok` com bolinha verde e `Avisos` com o estado da central de avisos
+   (verde com `ok`; cinza com `desligada` sem o `deploy\avisos.bat`; o motivo aparece ao passar o mouse). Sem grade em
    andamento, as próximas datas com modelo ou grade, cada uma com o selo "não gerada", "gerada, não armada" ou
    "armada" e o link **Abrir**.
 2. **Montar o modelo de sábado: o gravado de pasta.** Aba **Grade modelo**, botão do sábado, **+ Item**: nome
@@ -601,8 +589,8 @@ grade armada, o serviço **corta, grava, dá Play e mexe nos inputs `PO·`** do 
     vMix agora" com Contingência, Tela de segurança e Rede Minas, cada um com o que a configuração diz e o número e o
     título que o vMix tem ("nº 3 · CONTINGENCIA") com bolinha verde; renomeie um deles no vMix e recarregue: o
     problema aparece em vermelho no lugar. Aba **Configurações**: as seções vMix, NTV-GC, Avisos, Vídeos, Conferência,
-    Tempos e Serviço, **sem o token do Telegram nem o endereço do monitor** (só "configurado" ou não). Em "Vídeos"
-    está a lista `midia.pastas`.
+    Tempos e Serviço; em Avisos, a linha "Central de avisos", ligada (com o ambiente) ou desligada, **sem o endereço
+    nem a chave da central**. Em "Vídeos" está a lista `midia.pastas`.
 
 **Reabrir o vMix**
 
@@ -611,9 +599,9 @@ Só na máquina instalada pelo [`deploy/README.md`](../deploy/README.md): o inst
 no ar e a automação ligada (por exemplo logo depois do passo 13, com a automação retomada).
 
 1. **Fechar o vMix à mão.** Feche o vMix (no X, ou Finalizar tarefa no Gerenciador de Tarefas). *Deve aparecer:* em
-   segundos, na tela **No ar**, a faixa vermelha "Reabrindo o vMix (tentativa 1)" e, no Telegram (ou no log do
-   serviço), "HHhMM — vMix fechou → reabrindo o vMix". O vMix abre de novo com o preset, a saída SDI volta, o ar é
-   retomado pelo relógio (o vídeo na posição do relógio, como no item 3 de [O que conferir e
+   segundos, na tela **No ar**, a faixa vermelha "Reabrindo o vMix (tentativa 1)" e, no log do serviço (e na central
+   de avisos, se ela está configurada), "HHhMM — vMix fechou → reabrindo o vMix". O vMix abre de novo com o preset, a
+   saída SDI volta, o ar é retomado pelo relógio (o vídeo na posição do relógio, como no item 3 de [O que conferir e
    anotar](#o-que-conferir-e-anotar)), a faixa some e chega "HHhMM — vMix reaberto em ... s, saída SDI religada → no
    ar: ...". Anote quanto tempo levou e se a saída SDI voltou sozinha. O log da tarefa,
    `C:\ProgramData\NTV-Playout\logs\tarefa\reabrir-vmix.log`, tem as linhas `[Reabrir]`, com a hora de cada passo.

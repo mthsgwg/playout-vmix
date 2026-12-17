@@ -15,12 +15,14 @@ import { EventosService } from '../servico/eventos.service';
 import {
   Achados,
   conferirArquivos,
+  conferirCentral,
   conferirConflitos,
   conferirDisco,
   conferirGcs,
   conferirGrade,
-  conferirTelegram,
   conferirVmix,
+  EstadoDaCentralNaTela,
+  estadoNaTela,
   juntar,
   passo,
   ResultadoConferencia,
@@ -33,33 +35,23 @@ export interface EstadoDeUmServico {
   motivo: string | null;
 }
 
-/** Os serviços de que o playout depende, para a tela "No ar". `telegram: null` = não configurado. */
+/** Os serviços de que o playout depende, para a tela "No ar". */
 export interface EstadoDosServicos {
   vmix: EstadoDeUmServico;
   ntvGc: EstadoDeUmServico;
-  telegram: EstadoDeUmServico | null;
+  /** A central de avisos, pelo estado guardado (sempre presente: desligada é um estado). */
+  avisos: EstadoDaCentralNaTela;
 }
-
-/** Quanto tempo a resposta do Telegram (boa ou falha) vale: a tela pergunta seguido, e o `getMe` é de fora. */
-const TELEGRAM_VALE_MS = 60_000;
 
 const estadoDe = (resultado: PromiseSettledResult<void>): EstadoDeUmServico =>
   resultado.status === 'fulfilled' ? { ok: true, motivo: null } : { ok: false, motivo: motivoDe(resultado.reason) };
 
-/** A última pergunta ao Telegram: `respondidoEm` é `null` enquanto ela não voltou. */
-interface PerguntaAoTelegram {
-  estado: Promise<EstadoDeUmServico>;
-  respondidoEm: number | null;
-}
-
 /**
- * A conferência de uma data (arquivos, conflitos, vMix, NTV-GC, disco, Telegram), antes do fim de semana ou a pedido da
- * tela, e o estado dos serviços de fora. Só lê: nada vai ao ar, e o vMix e o NTV-GC só são consultados.
+ * A conferência de uma data (arquivos, conflitos, vMix, NTV-GC, disco, central de avisos), antes do fim de semana ou a
+ * pedido da tela, e o estado dos serviços de fora. Só lê: nada vai ao ar, e o vMix e o NTV-GC só são consultados.
  */
 @Injectable()
 export class ConferenciaService {
-  private perguntaAoTelegram: PerguntaAoTelegram | null = null;
-
   constructor(
     @InjectRepository(GradeEntidade) private readonly grades: Repository<GradeEntidade>,
     @Inject(DEPENDENCIAS) private readonly dependencias: DependenciasServico,
@@ -83,43 +75,17 @@ export class ConferenciaService {
   }
 
   /**
-   * O vMix, o NTV-GC e o Telegram respondem? Os três ao mesmo tempo, cada um no timeout dele; nunca rejeita. O vMix e o
-   * NTV-GC são perguntados a cada pedido; o Telegram, no máximo uma vez a cada 60 s (a falha também vale).
+   * O vMix e o NTV-GC respondem? Os dois ao mesmo tempo, cada um no timeout dele, a cada pedido; nunca rejeita. A
+   * central de avisos não é perguntada: vale como o último pedido a ela terminou (o sinal de vida vai a cada minuto).
    */
   async servicos(): Promise<EstadoDosServicos> {
-    const { vmixEstado, gcs, telegram } = this.dependencias;
-    const doTelegram = telegram === null ? null : this.estadoDoTelegram(() => telegram.conferir());
+    const { vmixEstado, gcs, central } = this.dependencias;
     // `async` em cada um: o que lança antes de devolver uma promessa também vira "não respondeu".
     const [vmix, ntvGc] = await Promise.allSettled([
       (async () => void (await vmixEstado()))(),
       (async () => void (await gcs.listar()))(),
     ]);
-    return { vmix: estadoDe(vmix), ntvGc: estadoDe(ntvGc), telegram: doTelegram === null ? null : await doTelegram };
-  }
-
-  /**
-   * A resposta do Telegram: a que ainda vale (voltou há menos de `TELEGRAM_VALE_MS`) ou a que está a caminho, para dois
-   * pedidos ao mesmo tempo esperarem a mesma pergunta; só então pergunta de novo. Nunca rejeita.
-   */
-  private estadoDoTelegram(conferir: () => Promise<void>): Promise<EstadoDeUmServico> {
-    const relogio = this.dependencias.relogio;
-    const ultima = this.perguntaAoTelegram;
-    if (ultima !== null && (ultima.respondidoEm === null || relogio() - ultima.respondidoEm < TELEGRAM_VALE_MS)) {
-      return ultima.estado;
-    }
-    const pergunta: PerguntaAoTelegram = { estado: Promise.resolve({ ok: true, motivo: null }), respondidoEm: null };
-    pergunta.estado = (async () => {
-      try {
-        await conferir();
-        return { ok: true, motivo: null };
-      } catch (erro) {
-        return { ok: false, motivo: motivoDe(erro) };
-      } finally {
-        pergunta.respondidoEm = relogio();
-      }
-    })();
-    this.perguntaAoTelegram = pergunta;
-    return pergunta.estado;
+    return { vmix: estadoDe(vmix), ntvGc: estadoDe(ntvGc), avisos: estadoNaTela(central.estado()) };
   }
 
   /** Os GCs padrão do NTV-GC, para a tela escolher o GC de um item. NTV-GC fora: 422. */
@@ -149,7 +115,7 @@ export class ConferenciaService {
   }
 
   private async passosDaGrade(grade: GradeSalva): Promise<Achados[]> {
-    const { arquivos, midia, vmixEstado, gcs, telegram } = this.dependencias;
+    const { arquivos, midia, vmixEstado, gcs, central } = this.dependencias;
     const { vmix, conferencia, tempos } = this.config;
     // As durações que o passo dos arquivos leu do rascunho, para o dos conflitos.
     const episodios = new Map<string, Episodio>();
@@ -161,7 +127,7 @@ export class ConferenciaService {
       await passo('vMix', () => conferirVmix(() => vmixEstado(), vmix.inputs, grade)),
       await passo('NTV-GC', () => conferirGcs(() => gcs.listar(), grade)),
       await passo('disco', () => conferirDisco(arquivos, grade, vmix.pastaGravacoes, conferencia.espacoMinimoGb)),
-      await passo('Telegram', () => conferirTelegram(telegram)),
+      await passo('central de avisos', async () => conferirCentral(central.estado())),
     ];
   }
 

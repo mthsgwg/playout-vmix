@@ -121,8 +121,8 @@ export function corpoNaoEJson(erro: unknown, _req: unknown, _res: unknown, proxi
  * - Erro do cliente que não é nosso (404 de rota, JSON torto, corpo grande, `%` malformado na URL): texto padrão em
  *   português, sem repetir o que o cliente mandou.
  * - Qualquer outra coisa: 500 `erro interno do serviço`, sem detalhe na resposta. A linha no log leva o método, o
- *   caminho (sem a query) e a mensagem do erro, sem a pilha, e com `segredos` (token, URL do sinal de vida...)
- *   trocados por `***`.
+ *   caminho (sem a query) e a mensagem do erro, sem a pilha, e com `segredos` (a chave da central de avisos, o
+ *   proxy...) trocados por `***`.
  */
 @Catch()
 export class FiltroDeErros implements ExceptionFilter {

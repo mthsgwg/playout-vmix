@@ -4,6 +4,7 @@ import { DynamicModule, INestApplication, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { OpcoesDaCentral } from '../adaptadores/central-de-avisos';
 import { escreverNoLog, registradorConsole, Registrador } from '../adaptadores/registrador';
 import { AgendaService } from '../conferencia/agenda.service';
 import { ConferenciaController } from '../conferencia/conferencia.controller';
@@ -35,8 +36,9 @@ export interface OpcoesApp {
   /** Troca as dependências reais, uma a uma (os testes). */
   dependencias?: Partial<DependenciasServico>;
   /**
-   * Liga os laços: o runtime, a fila do Telegram e a agenda; padrão `true`. Com `false` (os testes), o serviço só os
-   * monta: nenhuma chamada ao vMix, ao NTV-GC nem ao Telegram, e nenhum temporizador.
+   * Liga os laços: o runtime (e com ele o sinal de vida da central de avisos) e a agenda; padrão `true`. Com `false`
+   * (os testes), o serviço só os monta: nenhuma chamada ao vMix nem ao NTV-GC, nenhum sinal de vida e nenhum
+   * temporizador.
    */
   lacos?: boolean;
   /**
@@ -44,6 +46,13 @@ export interface OpcoesApp {
    * Ausente, `null` ou em branco: só a API. Sem `index.html` na pasta, o serviço não serve nada e o log avisa.
    */
   web?: string | null;
+  /**
+   * A central de avisos (`AVISOS_URL`, `AVISOS_CHAVE`, `AVISOS_AMBIENTE`, que só o `main.ts` lê do ambiente). Ausente,
+   * ou sem URL ou chave: desligada, e os avisos ficam só no log.
+   */
+  avisos?: OpcoesDaCentral;
+  /** Os outros segredos do ambiente que nenhum log pode repetir: o `HTTPS_PROXY`, que pode ter usuário e senha. */
+  segredos?: readonly string[];
 }
 
 // Onde as tarefas seguintes registram o que criam: a entidade em `ENTIDADES` (banco.ts), o resto nestas duas listas.
@@ -227,9 +236,14 @@ export class AppModule {
   }
 }
 
-/** Token, chatId e URL do sinal de vida: o que nenhum log do serviço pode repetir. */
-function segredosDe(config: ConfigPlayout): string[] {
-  return [config.telegram?.token, config.telegram?.chatId, config.sinalDeVida?.url].filter((s): s is string => !!s);
+/**
+ * A chave da central e os segredos do ambiente (o proxy): o que nenhum log do serviço pode repetir. Sem os espaços em
+ * volta, como a central usa a chave; vazio não entra (trocaria cada espaço do log por `***`).
+ */
+function segredosDe(opcoes: OpcoesApp): string[] {
+  return [opcoes.avisos?.chave, ...(opcoes.segredos ?? [])]
+    .map((segredo) => segredo?.trim() ?? '')
+    .filter((segredo) => segredo !== '');
 }
 
 /**
@@ -241,7 +255,10 @@ function segredosDe(config: ConfigPlayout): string[] {
  */
 export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   const log = opcoes.dependencias?.log ?? registradorConsole;
-  const dependencias: DependenciasServico = { ...criarDependencias(opcoes.config, log), ...opcoes.dependencias };
+  const dependencias: DependenciasServico = {
+    ...criarDependencias(opcoes.config, log, opcoes.avisos),
+    ...opcoes.dependencias,
+  };
 
   // Sem o logger do Nest: o serviço escreve pelo `Registrador`, e na partida que falha quem chamou conta o motivo.
   // `abortOnError: false`: sem ele o Nest dá `process.abort()` em vez de rejeitar a promessa.
@@ -260,7 +277,7 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   app.use(corpoNaoEJson);
   if (web !== null) app.use(servirAWeb(web));
   app.setGlobalPrefix('api');
-  app.useGlobalFilters(new FiltroDeErros(dependencias.log, segredosDe(opcoes.config)));
+  app.useGlobalFilters(new FiltroDeErros(dependencias.log, segredosDe(opcoes)));
   await app.init();
   return app;
 }

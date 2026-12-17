@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { lerConfig } from '../runtime/config';
+import { camposObsoletos, lerConfig } from '../runtime/config';
 import { configNova, main, OpcoesDaConfigNova } from './criar-config';
 
 const ARQUIVO_DO_MODELO = join(__dirname, '..', '..', 'exemplos', 'playout.config.json');
@@ -26,7 +26,7 @@ describe('configNova', () => {
     expect(() => lerConfig(JSON.parse(configNova(modelo(), OPCOES)))).not.toThrow();
   });
 
-  it('põe os campos da máquina: reabrir, snapshots, gravações, ffprobe/ffmpeg, pastas, serviço, segredos', () => {
+  it('põe os campos da máquina: reabrir, snapshots, gravações, ffprobe/ffmpeg, pastas, serviço', () => {
     const config = lerConfig(JSON.parse(configNova(modelo(), OPCOES)));
     expect(config.vmix.reabrir).toEqual({
       tarefa: 'PlayoutReabrirVmix',
@@ -39,8 +39,6 @@ describe('configNova', () => {
     expect(config.midia.ffmpeg).toBe('C:\\ProgramData\\NTV-Playout\\bin\\ffmpeg\\bin\\ffmpeg.exe');
     expect(config.midia.pastas).toEqual([]);
     expect(config.servico).toEqual({ porta: 3200, banco: 'dados/playout.sqlite' });
-    expect(config.telegram).toBeNull();
-    expect(config.sinalDeVida).toBeNull();
   });
 
   it('o resto fica como no modelo, na mesma ordem', () => {
@@ -82,6 +80,10 @@ describe('configNova', () => {
 });
 
 describe('main', () => {
+  const MENSAGEM_DE_CRIADA =
+    'Configuração criada em C:\\ProgramData\\NTV-Playout\\playout.config.json. A central de avisos não fica nela: ' +
+    'depois de instalar o serviço, rode deploy\\avisos.bat.';
+
   function ambiente(existeSaida: boolean) {
     const escritos: Array<[string, string]> = [];
     const mensagens: string[] = [];
@@ -115,10 +117,18 @@ describe('main', () => {
     expect(texto).toBe(configNova(modelo(), OPCOES));
     expect(texto.charCodeAt(0)).not.toBe(0xfeff);
     expect(() => lerConfig(JSON.parse(texto))).not.toThrow();
-    expect(a.mensagens).toEqual([
-      'Configuração criada em C:\\ProgramData\\NTV-Playout\\playout.config.json. Escreva à mão o token do Telegram, ' +
-        'o chat e a URL do sinal de vida (veja api/ENSAIO.md, Segredos).',
-    ]);
+    expect(a.mensagens).toEqual([MENSAGEM_DE_CRIADA]);
+  });
+
+  it('a configuração criada não tem telegram nem sinalDeVida, e a mensagem aponta deploy\\avisos.bat', () => {
+    const a = ambiente(false);
+    expect(main(ARGV, a.deps)).toBe(0);
+    const json = JSON.parse(a.escritos[0][1]) as Record<string, unknown>;
+    expect(json).not.toHaveProperty('telegram');
+    expect(json).not.toHaveProperty('sinalDeVida');
+    expect(camposObsoletos(json)).toEqual([]);
+    expect(a.mensagens.join('\n')).toContain('deploy\\avisos.bat');
+    expect(a.mensagens.join('\n')).not.toMatch(/telegram|sinal de vida/i);
   });
 
   it('lê o modelo de api/exemplos/playout.config.json', () => {

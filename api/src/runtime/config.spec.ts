@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { TEMPOS_PADRAO } from '../motor';
-import { lerConfig, nomeDoProcesso } from './config';
+import { camposObsoletos, lerConfig, nomeDoProcesso, textoDoCampoObsoleto } from './config';
 
 const INPUTS = { redeMinas: '2', contingencia: 'CONTINGENCIA', telaSeguranca: 'TELA' };
 
@@ -18,12 +18,10 @@ function ler(alterar: (config: Record<string, any>) => void = () => undefined): 
 }
 
 describe('lerConfig', () => {
-  it('só com os inputs fixos: URLs padrão, sem Telegram, sem sinal de vida, tempos padrão', () => {
+  it('só com os inputs fixos: URLs padrão, tempos padrão', () => {
     expect(lerConfig(minima())).toEqual({
       vmix: { url: 'http://127.0.0.1:8088', inputs: INPUTS, pastaSnapshots: 'snapshots', pastaGravacoes: null, reabrir: null },
       ntvGc: { url: 'http://localhost:3100/api' },
-      telegram: null,
-      sinalDeVida: null,
       tempos: TEMPOS_PADRAO,
       servico: { porta: 3200, banco: 'dados/playout.sqlite' },
       midia: { ffprobe: 'ffprobe', ffmpeg: 'ffmpeg', pastas: [] },
@@ -86,8 +84,6 @@ describe('lerConfig', () => {
     const config = lerConfig({
       vmix: { url: 'http://10.0.0.5:8088', inputs: INPUTS, pastaSnapshots: 'C:\\playout\\snapshots' },
       ntvGc: { url: 'http://localhost:3200/api' },
-      telegram: { token: '123:abc', chatId: '-100123' },
-      sinalDeVida: { url: 'https://monitor.exemplo/ping' },
       tempos: {},
     });
     expect(config.vmix).toEqual({
@@ -98,22 +94,43 @@ describe('lerConfig', () => {
       reabrir: null,
     });
     expect(config.ntvGc).toEqual({ url: 'http://localhost:3200/api' });
-    expect(config.telegram).toEqual({ token: '123:abc', chatId: '-100123' });
-    expect(config.sinalDeVida).toEqual({ url: 'https://monitor.exemplo/ping' });
     expect(config.tempos).toEqual(TEMPOS_PADRAO);
   });
 
-  it('telegram e sinalDeVida null ou ausentes valem "desligado"', () => {
-    const config = ler((c) => {
-      c.telegram = null;
-      c.sinalDeVida = null;
-    });
-    expect(config.telegram).toBeNull();
-    expect(config.sinalDeVida).toBeNull();
+  // Toda configuração instalada tem os dois campos (o `criar-config` antigo os escrevia como `null`): sem aceitá-los, o
+  // serviço não subiria depois do `atualizar`. Qualquer valor é ignorado.
+  it.each([
+    ['null', { telegram: null, sinalDeVida: null }],
+    ['com valor', { telegram: { token: 'x', chatId: '1' }, sinalDeVida: { url: 'https://x' } }],
+    ['malformado', { telegram: 42, sinalDeVida: 'texto' }],
+  ])('a configuração com telegram e sinalDeVida %s sobe e os ignora', (_n, campos) => {
+    const config = lerConfig({ ...minima(), ...campos });
+    expect(config).not.toHaveProperty('telegram');
+    expect(config).not.toHaveProperty('sinalDeVida');
   });
 
-  it('o chatId do Telegram pode ser número (é como o Telegram o mostra) e vira texto', () => {
-    expect(ler((c) => (c.telegram = { token: 't', chatId: -100123 })).telegram).toEqual({ token: 't', chatId: '-100123' });
+  it('camposObsoletos diz quais existem e se têm valor', () => {
+    expect(camposObsoletos({ telegram: { token: 'x' }, sinalDeVida: null })).toEqual([
+      { campo: 'telegram', comValor: true }, { campo: 'sinalDeVida', comValor: false },
+    ]);
+  });
+
+  it('camposObsoletos: sem os campos, ou com uma raiz que não é objeto, nenhum', () => {
+    expect(camposObsoletos(minima())).toEqual([]);
+    expect(camposObsoletos({ ...minima(), telegram: 'qualquer' })).toEqual([{ campo: 'telegram', comValor: true }]);
+    for (const raiz of [null, 'config', 42, [{ telegram: null }]]) expect(camposObsoletos(raiz)).toEqual([]);
+  });
+
+  it('textoDoCampoObsoleto diz que o campo não vale mais e, com valor, manda apagá-lo; nunca repete o valor', () => {
+    expect(textoDoCampoObsoleto({ campo: 'telegram', comValor: false })).toBe(
+      'o campo "telegram" não é mais usado (os avisos vão pela central de avisos)',
+    );
+    expect(textoDoCampoObsoleto({ campo: 'telegram', comValor: true })).toBe(
+      'o campo "telegram" não é mais usado (os avisos vão pela central de avisos) e guarda um segredo velho: apague-o',
+    );
+    expect(textoDoCampoObsoleto({ campo: 'sinalDeVida', comValor: true })).toBe(
+      'o campo "sinalDeVida" não é mais usado (o sinal de vida vai pela central de avisos) e guarda um segredo velho: apague-o',
+    );
   });
 
   it('input fixo pode ser número, key ou título', () => {
@@ -277,11 +294,6 @@ describe('lerConfig', () => {
       ['URL do vMix que não é http', 'vmix.url', (c: any) => (c.vmix.url = 'ftp://vmix.local')],
       ['pasta de snapshots vazia', 'vmix.pastaSnapshots', (c: any) => (c.vmix.pastaSnapshots = '')],
       ['URL do NTV-GC ruim', 'ntvGc.url', (c: any) => (c.ntvGc = { url: 'localhost' })],
-      ['telegram sem token', 'telegram.token', (c: any) => (c.telegram = { chatId: '1' })],
-      ['telegram sem chatId', 'telegram.chatId', (c: any) => (c.telegram = { token: 't' })],
-      ['telegram que não é objeto', 'telegram', (c: any) => (c.telegram = 'token')],
-      ['sinal de vida sem url', 'sinalDeVida.url', (c: any) => (c.sinalDeVida = {})],
-      ['sinal de vida com url ruim', 'sinalDeVida.url', (c: any) => (c.sinalDeVida = { url: 'monitor' })],
       ['tempo desconhecido', 'tempos.quedaParaContingencia', (c: any) => (c.tempos = { quedaParaContingencia: 1 })],
       ['tempo que não é número', 'tempos.avisoSemSinalMs', (c: any) => (c.tempos = { avisoSemSinalMs: '2 min' })],
       ['tempo negativo', 'tempos.avisoSemSinalMs', (c: any) => (c.tempos = { avisoSemSinalMs: -1 })],
@@ -347,23 +359,25 @@ describe('lerConfig', () => {
       expect(() => lerConfig('config')).toThrow(Error);
     });
 
-    it('nenhuma mensagem de erro repete o token nem a URL do sinal de vida', () => {
+    it('com o token e a URL do monitor nos campos velhos, o erro de outro campo não repete nenhum dos dois', () => {
       const segredos = ['123456:TOKEN-SECRETO', 'https://monitor.exemplo/ping/CHAVE-SECRETA'];
       const mensagens: string[] = [];
       for (const alterar of [
-        (c: any) => (c.telegram = { token: segredos[0], chatId: {} }),
-        (c: any) => (c.telegram = { token: segredos[0], chatId: '1', extra: 1 }),
-        (c: any) => (c.sinalDeVida = { url: 'CHAVE-SECRETA' }),
-        (c: any) => (c.sinalDeVida = { url: segredos[1], extra: 1 }),
-        (c: any) => (c.telegram = { token: 42, chatId: '1' }),
+        (c: any) => (c.servico = { porta: '3200' }),
+        (c: any) => (c.ntvGc = { url: 'CHAVE-SECRETA' }),
+        (c: any) => (c.telgram = { token: segredos[0] }),
       ]) {
         try {
-          ler(alterar);
+          ler((c) => {
+            c.telegram = { token: segredos[0], chatId: '-100123' };
+            c.sinalDeVida = { url: segredos[1] };
+            alterar(c);
+          });
         } catch (erro) {
           mensagens.push((erro as Error).message);
         }
       }
-      expect(mensagens).toHaveLength(5);
+      expect(mensagens).toHaveLength(3);
       for (const mensagem of mensagens) for (const segredo of [...segredos, 'CHAVE-SECRETA']) expect(mensagem).not.toContain(segredo);
     });
   });
@@ -388,12 +402,11 @@ describe('nomeDoProcesso', () => {
 describe('exemplos/playout.config.json', () => {
   const exemplo = JSON.parse(readFileSync(join(__dirname, '../../exemplos/playout.config.json'), 'utf8')) as unknown;
 
-  it('é lido e não leva segredo: telegram e sinalDeVida em null', () => {
+  it('é lido e não tem telegram nem sinalDeVida (a central de avisos fica no ambiente do serviço)', () => {
     const config = lerConfig(exemplo);
-    expect(config.telegram).toBeNull();
-    expect(config.sinalDeVida).toBeNull();
-    expect((exemplo as Record<string, unknown>).telegram).toBeNull();
-    expect((exemplo as Record<string, unknown>).sinalDeVida).toBeNull();
+    expect(exemplo).not.toHaveProperty('telegram');
+    expect(exemplo).not.toHaveProperty('sinalDeVida');
+    expect(camposObsoletos(exemplo)).toEqual([]);
     expect(config.vmix.inputs).toEqual(INPUTS);
   });
 
