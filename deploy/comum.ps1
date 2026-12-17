@@ -368,3 +368,83 @@ function Outros-LancadoresDoVmix($chaves, $exe) {
     }
   }
 }
+
+# --- A central de avisos no ambiente do serviço (avisos.ps1, setup.ps1, atualizar.ps1 e conferir.ps1) ----------------
+
+# Onde o NSSM guarda os parâmetros do serviço. O ambiente dele é o valor AppEnvironmentExtra (REG_MULTI_SZ, uma linha
+# NOME=valor por variável), que o serviço só lê quando sobe.
+$ChaveDoServico = 'HKLM:\SYSTEM\CurrentControlSet\Services\{0}\Parameters' -f $NomeDoServico
+
+# As linhas do ambiente do serviço que são da central de avisos e do proxy: o avisos.ps1 põe e tira só estas, e as
+# outras (o NODE_ENV do setup, as postas à mão) ficam. O proxy do http:// nunca entra: as chamadas ao vMix e ao NTV-GC
+# são http:// e não podem passar por ele.
+$VariaveisDaCentral = @('AVISOS_URL', 'AVISOS_CHAVE', 'AVISOS_AMBIENTE', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_USE_SYSTEM_CA')
+
+# As linhas do AppEnvironmentExtra do serviço; nenhuma sem ele (ou sem o serviço). Chame dentro de @(): com uma linha
+# só, a função a devolve sozinha, não numa lista. Elas têm a chave da central: nunca as escreva na tela.
+function Ler-AmbienteDoServico {
+  $item = Get-ItemProperty -LiteralPath $ChaveDoServico -Name AppEnvironmentExtra -ErrorAction SilentlyContinue
+  if ($null -eq $item) { return }
+  foreach ($linha in @($item.AppEnvironmentExtra)) {
+    if ($linha) { [string]$linha }
+  }
+}
+
+# Grava as linhas no AppEnvironmentExtra do serviço, direto no registro: a chave da central nunca passa por linha de
+# comando (um "nssm set" a mostraria a quem lista os processos). Sem linha nenhuma, tira o valor. Vale quando o serviço
+# sobe de novo.
+function Gravar-AmbienteDoServico([string[]]$linhas) {
+  $linhas = @($linhas | Where-Object { $_ })
+  if ($linhas.Count -eq 0) {
+    Remove-ItemProperty -LiteralPath $ChaveDoServico -Name AppEnvironmentExtra -ErrorAction SilentlyContinue
+    return
+  }
+  Set-ItemProperty -LiteralPath $ChaveDoServico -Name AppEnvironmentExtra -Type MultiString -Value $linhas
+}
+
+# O nome da variável de uma linha NOME=valor ('' sem o "=").
+function Nome-DaLinha($linha) {
+  $igual = ([string]$linha).IndexOf('=')
+  if ($igual -le 0) { return '' }
+  return ([string]$linha).Substring(0, $igual)
+}
+
+# O valor da variável nas linhas NOME=valor (o nome sem ver a caixa, como no Windows), ou $null se ela não está lá.
+function Valor-NoAmbiente([string[]]$linhas, $nome) {
+  foreach ($linha in @($linhas)) {
+    if ((Nome-DaLinha $linha) -eq $nome) {
+      return ([string]$linha).Substring($nome.Length + 1)
+    }
+  }
+  return $null
+}
+
+# O proxy sem o usuário e a senha: só "host:porta". Um texto que não se lê como URL não é repetido (pode ter a senha).
+function Proxy-SemSegredo($proxy) {
+  $uri = $null
+  if (-not [System.Uri]::TryCreate([string]$proxy, [System.UriKind]::Absolute, [ref]$uri) -or -not $uri.Host) {
+    return 'ilegível'
+  }
+  return ('{0}:{1}' -f $uri.Host, $uri.Port)
+}
+
+# A central no ambiente do serviço, numa linha, para o setup, o atualizar, o conferir e o avisos: $null sem AVISOS_URL ou
+# sem AVISOS_CHAVE (o serviço a deixa desligada); senão o ambiente e, com proxy, o host e a porta dele. Nunca a chave
+# nem o usuário e a senha do proxy.
+function Resumo-DaCentral([string[]]$linhas) {
+  if (-not (Valor-NoAmbiente $linhas 'AVISOS_URL') -or -not (Valor-NoAmbiente $linhas 'AVISOS_CHAVE')) {
+    return $null
+  }
+  $ambiente = ([string](Valor-NoAmbiente $linhas 'AVISOS_AMBIENTE')).Trim()
+  if (-not $ambiente) { $ambiente = 'producao' }
+  $proxy = Valor-NoAmbiente $linhas 'HTTPS_PROXY'
+  if ($proxy) {
+    return ('central de avisos configurada ({0}, proxy {1})' -f $ambiente, (Proxy-SemSegredo $proxy))
+  }
+  return ('central de avisos configurada ({0})' -f $ambiente)
+}
+
+# Uma variável das do sistema (as da máquina, que o serviço herda), ou $null.
+function Variavel-DaMaquina($nome) {
+  return [System.Environment]::GetEnvironmentVariable($nome, [System.EnvironmentVariableTarget]::Machine)
+}

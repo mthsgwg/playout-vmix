@@ -15,7 +15,8 @@
     3. build das telas (com o serviço de pé) e da API (com o serviço parado: o npm ci troca o node_modules que ele usa)
        e troca da pasta web
     4. cópia do reabrir-vmix.ps1 e do comum.ps1 para a pasta de dados (as tarefas rodam a cópia)
-    5. liga o serviço, espera GET /api/saude responder (até 60 s) e mostra a versão
+    5. liga o serviço, espera GET /api/saude responder (até 60 s) e mostra a versão e se a central de avisos está no
+       ambiente do serviço (o atualizar não mexe nele: quem a põe é o avisos.bat)
 
   O serviço fica parado do npm ci da API (passo 3) até o passo 5; se o atualizar para antes (erro ou Ctrl+C), ele é
   ligado de volta. Não troca o serviço, as tarefas nem o ffmpeg: quando a versão nova muda a instalação, rode o
@@ -109,6 +110,13 @@ try {
   } else {
     $codigoDeSaida = 1
     Escrever-Linha $false ('o serviço não respondeu em {0} s (http://localhost:{1}/api/saude): veja {2}\logs\playout.err.log e rode deploy\conferir.ps1' -f $EsperaPelaSaudeS, $Porta, $PastaDeDados)
+  }
+  # O atualizar não troca o serviço: a central de avisos que o avisos.bat pôs no ambiente dele fica.
+  $resumoDaCentral = Resumo-DaCentral @(Ler-AmbienteDoServico)
+  if ($resumoDaCentral) {
+    Escrever-Linha $true $resumoDaCentral
+  } else {
+    Escrever-Linha $false 'sem a central de avisos: rode deploy\avisos.bat'
   }
 
   Write-Host ''

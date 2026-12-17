@@ -72,7 +72,6 @@ $PastaDoFfmpeg = Join-Path $PastaDeDados 'ffmpeg\bin'
 $PastaAtalhosAntigos = Join-Path $PastaDeDados 'atalhos-antigos'
 $OrigemDosAtalhos = Join-Path $PastaAtalhosAntigos 'origem.txt'
 $ScriptDaTarefa = Join-Path $PastaDeDados 'reabrir-vmix.ps1'
-$ChaveDoServico = 'HKLM:\SYSTEM\CurrentControlSet\Services\{0}\Parameters' -f $NomeDoServico
 $Utf8SemBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
 
 # O que o setup já fez com o serviço, para, se parar no meio, dizer como ele ficou (ou ligá-lo de volta). O
@@ -81,6 +80,9 @@ $script:ServicoParado = $false
 $script:ServicoRemovido = $false
 $script:ServicoInstalado = $false
 $script:Concluido = $false
+# O ambiente do serviço que o passo 6 guardou antes do "nssm remove" e se já foi regravado (a central de avisos).
+$ambienteGuardado = @()
+$script:AmbienteRegravado = $false
 # As linhas ATENÇÃO do setup (o Escrever-Linha do comum.ps1 conta; as da conferência, que roda à parte, não).
 $script:LinhasDeAtencao = 0
 $codigoDeSaida = 0
@@ -406,8 +408,12 @@ try {
   # --- 6. Serviço ----------------------------------------------------------------------------------------------------
 
   Escrever-Passo 6 ('Serviço {0} pelo NSSM' -f $NomeDoServico)
+  # O ambiente do serviço (a central de avisos e o proxy, que o avisos.ps1 pôs, e o que mais estiver lá) sai com o
+  # "nssm remove": guardado antes, sem o NODE_ENV (o "nssm set" abaixo o põe de novo), e regravado depois. Só na
+  # memória: as linhas têm a chave da central.
   if ($null -ne (Get-Service -Name $NomeDoServico -ErrorAction SilentlyContinue)) {
     Parar-OServico 'reinstalação' $Forcar.IsPresent
+    $ambienteGuardado = @(Ler-AmbienteDoServico | Where-Object { $_ -notmatch '^NODE_ENV=' })
     Invocar-Conferido 'nssm remove' { & $Nssm remove $NomeDoServico confirm | Out-Null }
     $script:ServicoRemovido = $true
     # Com a janela Serviços aberta, ele fica "marcado para remoção", e o "nssm install" falharia.
@@ -435,6 +441,17 @@ try {
   )
   foreach ($ajuste in $ajustesDoServico) {
     Invocar-Conferido ('nssm set {0}' -f $ajuste[0]) { & $Nssm set $NomeDoServico @ajuste | Out-Null }
+  }
+  if ($ambienteGuardado.Count -gt 0) {
+    # Pelo registro, como o avisos.ps1: a chave não passa por linha de comando. Se não der, o serviço sobe sem a central
+    # (os avisos ficam no log), e o fim do setup diz para rodar o avisos.bat.
+    try {
+      Gravar-AmbienteDoServico (@('NODE_ENV=production') + $ambienteGuardado)
+      $script:AmbienteRegravado = $true
+      Escrever-Resultado ('ambiente do serviço: NODE_ENV=production e as {0} linha(s) da instalação anterior ({1})' -f $ambienteGuardado.Count, ((@($ambienteGuardado | ForEach-Object { Nome-DaLinha $_ })) -join ', '))
+    } catch {
+      Escrever-Linha $false ('não consegui regravar no serviço as {0} linha(s) do ambiente anterior ({1}): rode deploy\avisos.bat' -f $ambienteGuardado.Count, $_.Exception.Message)
+    }
   }
   $gravado = Get-ItemProperty -LiteralPath $ChaveDoServico
   if ($gravado.Application -ne $node -or $gravado.AppParameters -ne $parametros) {
@@ -578,6 +595,12 @@ try {
   & "$PSScriptRoot\conferir.ps1" -UsuarioVmix $UsuarioVmix
 
   Write-Host ''
+  $resumoDaCentral = Resumo-DaCentral @(Ler-AmbienteDoServico)
+  if ($resumoDaCentral) {
+    Escrever-Linha $true $resumoDaCentral
+  } else {
+    Escrever-Linha $false 'sem a central de avisos: rode deploy\avisos.bat'
+  }
   $telas = 'Telas: http://localhost:{0} (ou http://{1}:{0} na rede).' -f $Porta, $env:COMPUTERNAME.ToLower()
   if ($script:LinhasDeAtencao -gt 0) {
     # Um serviço que não subiu, um ajuste do Windows que não deu: a instalação terminou, mas não está toda certa.
@@ -617,6 +640,9 @@ try {
       }
     } catch {
       $aviso = 'O serviço {0} pode ter ficado parado: não consegui ligá-lo de novo nem ver como ele está ({1}).' -f $NomeDoServico, $_.Exception.Message
+    }
+    if ($aviso -and $ambienteGuardado.Count -gt 0 -and -not $script:AmbienteRegravado) {
+      $aviso = $aviso + ' A central de avisos saiu com o serviço: depois do setup, rode o deploy\avisos.bat.'
     }
     if ($aviso) {
       [Console]::ForegroundColor = [System.ConsoleColor]::Yellow

@@ -15,7 +15,7 @@ const BIN = join(DEPLOY, 'bin');
 const SCRIPTS_DESTA_TAREFA = ['comum.ps1', 'conferir.ps1', 'reabrir-vmix.ps1', 'testes/sintaxe.ps1'];
 
 /** Os que mexem no Windows inteiro e só rodam como administrador. */
-const DE_ADMINISTRADOR = ['setup.ps1', 'atualizar.ps1', 'reiniciar.ps1', 'desinstalar.ps1', 'conferir.ps1'];
+const DE_ADMINISTRADOR = ['setup.ps1', 'atualizar.ps1', 'reiniciar.ps1', 'desinstalar.ps1', 'conferir.ps1', 'avisos.ps1'];
 
 /** Os arquivos com a extensão, em `deploy/` e abaixo, menos `deploy/bin`. */
 function arquivosDe(extensao: string, pasta = DEPLOY): string[] {
@@ -151,7 +151,7 @@ describe('scripts do Windows (deploy/)', () => {
     expect(faltando).toEqual([]);
   });
 
-  it('setup, atualizar, reiniciar, desinstalar e conferir têm #Requires -RunAsAdministrator', () => {
+  it('setup, atualizar, reiniciar, desinstalar, conferir e avisos têm #Requires -RunAsAdministrator', () => {
     const existentes = DE_ADMINISTRADOR.filter((arquivo) => existsSync(join(DEPLOY, arquivo)));
     expect(existentes).toEqual(DE_ADMINISTRADOR);
     const sem = existentes.filter(
@@ -162,7 +162,7 @@ describe('scripts do Windows (deploy/)', () => {
 
   it('cada .bat do operador chama o .ps1 de mesmo nome, que existe', () => {
     const bats = arquivosDe('.bat').map(nome);
-    expect(bats).toEqual(expect.arrayContaining(['atualizar.bat', 'reiniciar.bat']));
+    expect(bats).toEqual(expect.arrayContaining(['atualizar.bat', 'reiniciar.bat', 'avisos.bat']));
     const semPs1 = bats.filter((bat) => {
       const ps1 = bat.replace(/\.bat$/, '.ps1');
       const texto = readFileSync(join(DEPLOY, bat), 'utf8');
@@ -233,6 +233,162 @@ describe('scripts do Windows (deploy/)', () => {
       expect(desinstalar).toContain("'Desinstalado, com atenção (veja acima).'");
       expect(desinstalar).toContain(`Escrever-Comando ('icacls "{0}" /reset' -f $PastaDeDados)`);
       expect(desinstalar).not.toContain(`'icacls "{0}" /reset /T' -f $PastaDeDados`);
+    });
+  });
+
+  describe('a central de avisos no ambiente do serviço (avisos.ps1, setup, atualizar e conferir)', () => {
+    /** O código do script sem os comentários (as strings ficam). */
+    const codigo = (arquivo: string): string => limpar(lerScript(join(DEPLOY, arquivo)), false);
+    /** O código sem os comentários e sem as strings: só o que roda. */
+    const soComandos = (arquivo: string): string => limpar(lerScript(join(DEPLOY, arquivo)), true);
+    /** Um padrão escrito no script como `$Nome = '...'`, como regex do .NET (o -match do PowerShell não vê a caixa). */
+    const padraoDoScript = (arquivo: string, nomeDaVariavel: string): RegExp => {
+      const achado = new RegExp(`^\\$${nomeDaVariavel} = '([^']+)'$`, 'm').exec(codigo(arquivo));
+      expect([nomeDaVariavel, achado !== null]).toEqual([nomeDaVariavel, true]);
+      return new RegExp(achado?.[1] ?? '', 'i');
+    };
+
+    it('avisos.ps1 lê a chave com Read-Host -AsSecureString e nenhuma linha que escreve mostra $chaveDoProjeto', () => {
+      const codigoDoAvisos = lerScript(join(DEPLOY, 'avisos.ps1'));
+      expect(codigoDoAvisos).toMatch(/Read-Host[^\n]*-AsSecureString/);
+      const escreve = /Write-Host|Write-Output|Escrever-|Out-File|Set-Content|Add-Content/;
+      expect(codigoDoAvisos.split('\n').filter((l) => escreve.test(l) && l.includes('chaveDoProjeto'))).toEqual([]);
+      // Nem a chave digitada antes de conferida, nem a senha do proxy, nem o proxy com ela.
+      const segredos = /\$(digitada|senhaDoProxy|proxy|resposta)\b/;
+      expect(codigoDoAvisos.split('\n').filter((l) => escreve.test(l) && segredos.test(l))).toEqual([]);
+      expect(codigoDoAvisos).not.toMatch(/Start-Transcript/);
+      expect(codigoDoAvisos).not.toMatch(/-Verbose\b/);
+    });
+
+    it('a chave nunca passa por linha de comando: o avisos.ps1 grava pelo Set-ItemProperty do comum.ps1 e solta a cópia da chave', () => {
+      // Nenhum programa de fora no avisos.ps1 que pudesse receber a chave (nssm, reg, setx, cmd).
+      expect(soComandos('avisos.ps1')).not.toMatch(/\bnssm\b|\breg(\.exe)?\b|\bsetx\b|\bcmd(\.exe)?\b|Start-Process/i);
+      expect(codigo('avisos.ps1')).toContain('Gravar-AmbienteDoServico');
+      expect(codigo('comum.ps1')).toMatch(
+        /Set-ItemProperty -LiteralPath \$ChaveDoServico -Name AppEnvironmentExtra -Type MultiString/,
+      );
+      // A chave em texto vem do SecureString por um BSTR, que é zerado e solto no finally.
+      const avisos = codigo('avisos.ps1');
+      const bstr = avisos.indexOf('SecureStringToBSTR');
+      const solta = avisos.indexOf('ZeroFreeBSTR');
+      expect([bstr >= 0, solta > bstr, avisos.lastIndexOf('finally', solta) > bstr]).toEqual([true, true, true]);
+    });
+
+    it('o comum.ps1 tem a chave do serviço no registro e as sete variáveis da central', () => {
+      const comum = codigo('comum.ps1');
+      expect(comum).toContain("$ChaveDoServico = 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\{0}\\Parameters' -f $NomeDoServico");
+      expect(comum).toContain(
+        "$VariaveisDaCentral = @('AVISOS_URL', 'AVISOS_CHAVE', 'AVISOS_AMBIENTE', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_USE_SYSTEM_CA')",
+      );
+      expect(codigo('setup.ps1')).not.toMatch(/^\s*\$ChaveDoServico\s*=/m);
+    });
+
+    it('nenhum script de deploy grava HTTP_PROXY', () => {
+      const gravam = arquivosDe('.ps1').filter((arquivo) => /\bHTTP_PROXY=/i.test(lerScript(arquivo)));
+      expect(gravam.map(nome)).toEqual([]);
+    });
+
+    it('nenhum script de deploy fala mais do Telegram', () => {
+      const falam = [...arquivosDe('.ps1'), ...arquivosDe('.bat')].filter((arquivo) =>
+        /telegram/i.test(readFileSync(arquivo, 'utf8')),
+      );
+      expect(falam.map(nome)).toEqual([]);
+    });
+
+    it('o setup guarda o ambiente antes do nssm remove e o regrava depois do nssm set', () => {
+      const setup = codigo('setup.ps1');
+      const guarda = setup.indexOf('Ler-AmbienteDoServico');
+      const remove = setup.indexOf("Invocar-Conferido 'nssm remove'");
+      const ultimoSet = setup.lastIndexOf("'nssm set {0}'");
+      const regrava = setup.indexOf('Gravar-AmbienteDoServico');
+      expect([guarda >= 0, remove >= 0, ultimoSet >= 0, regrava >= 0]).toEqual([true, true, true, true]);
+      expect([guarda < remove, remove < ultimoSet, ultimoSet < regrava]).toEqual([true, true, true]);
+      // Sem o NODE_ENV guardado (o nssm set o põe de novo), e ele volta na frente das linhas guardadas.
+      expect(setup).toMatch(/Ler-AmbienteDoServico[^\n]*-notmatch '\^NODE_ENV='/);
+      expect(setup).toContain("Gravar-AmbienteDoServico (@('NODE_ENV=production') + $ambienteGuardado)");
+    });
+
+    it('setup, atualizar e conferir mostram o Resumo-DaCentral', () => {
+      for (const arquivo of ['setup.ps1', 'atualizar.ps1']) {
+        const texto = codigo(arquivo);
+        expect([arquivo, texto.includes('Resumo-DaCentral')]).toEqual([arquivo, true]);
+        expect([arquivo, texto.includes("'sem a central de avisos: rode deploy\\avisos.bat'")]).toEqual([arquivo, true]);
+      }
+      const conferir = codigo('conferir.ps1');
+      const parte = conferir.indexOf("Conferir-Parte 'a central de avisos' {");
+      expect(parte).toBeGreaterThanOrEqual(0);
+      const bloco = conferir.slice(parte, conferir.indexOf('\n}\n', parte));
+      expect(bloco).toContain('Resumo-DaCentral');
+      expect(bloco).toContain('/api/servicos');
+      expect(bloco).toContain('NODE_USE_ENV_PROXY');
+      expect(bloco).toContain('NODE_USE_SYSTEM_CA');
+      expect(bloco).toContain('HTTP_PROXY');
+    });
+
+    it('o Resumo-DaCentral nunca mostra a chave nem o usuário e a senha do proxy: só o ambiente e o host:porta', () => {
+      const comum = codigo('comum.ps1');
+      const funcao = (nomeDaFuncao: string): string => {
+        const inicio = comum.indexOf(`function ${nomeDaFuncao}`);
+        expect([nomeDaFuncao, inicio >= 0]).toEqual([nomeDaFuncao, true]);
+        return comum.slice(inicio, comum.indexOf('\n}\n', inicio));
+      };
+      const retornos = (texto: string): string[] => [...texto.matchAll(/\breturn\b([^\n]*)/g)].map((m) => m[1].trim());
+
+      expect(retornos(funcao('Resumo-DaCentral'))).toEqual([
+        '$null',
+        "('central de avisos configurada ({0}, proxy {1})' -f $ambiente, (Proxy-SemSegredo $proxy))",
+        "('central de avisos configurada ({0})' -f $ambiente)",
+      ]);
+      // Do proxy, só o host e a porta; um proxy que não se lê como URL não é repetido (pode ter a senha).
+      const semSegredo = retornos(funcao('Proxy-SemSegredo'));
+      expect(semSegredo).toContain("('{0}:{1}' -f $uri.Host, $uri.Port)");
+      expect(semSegredo.filter((r) => r.includes('$') && !r.includes('$uri.Host'))).toEqual([]);
+    });
+
+    it('o avisos.ps1 recusa uma URL da central fora de http(s)://host[:porta]', () => {
+      const url = padraoDoScript('avisos.ps1', 'FormatoDaUrl');
+      for (const boa of [
+        'https://avisos.ntv.tv.br',
+        'https://avisos.ntv.tv.br/',
+        'http://10.0.0.5:8080',
+        'HTTPS://Avisos.NTV.tv.br',
+      ]) {
+        expect([boa, url.test(boa)]).toEqual([boa, true]);
+      }
+      for (const ruim of [
+        '',
+        'avisos.ntv.tv.br',
+        'https://',
+        'https:// avisos.ntv.tv.br',
+        'https://avisos.ntv.tv.br/v1',
+        'ftp://avisos.ntv.tv.br',
+        'https://avisos.ntv.tv.br:porta',
+        'https://usuario:senha@avisos.ntv.tv.br',
+      ]) {
+        expect([ruim, url.test(ruim)]).toEqual([ruim, false]);
+      }
+    });
+
+    it('o avisos.ps1 recusa um proxy fora de http(s)://[usuario:senha@]host:porta', () => {
+      const proxy = padraoDoScript('avisos.ps1', 'FormatoDoProxy');
+      for (const bom of [
+        'http://proxy.emissora:3128',
+        'http://10.0.0.1:8080/',
+        'https://proxy.emissora:443',
+        'http://usuario:s3nh%40forte@proxy.emissora:3128',
+      ]) {
+        expect([bom, proxy.test(bom)]).toEqual([bom, true]);
+      }
+      for (const ruim of [
+        'proxy.emissora:3128',
+        'http://proxy.emissora',
+        'http://proxy emissora:3128',
+        'http://:3128',
+        'socks5://proxy.emissora:1080',
+        'http://usuario:senha@:3128',
+      ]) {
+        expect([ruim, proxy.test(ruim)]).toEqual([ruim, false]);
+      }
     });
   });
 

@@ -210,6 +210,77 @@ Conferir-Parte 'a configuração' {
     ForEach-Object { Repassar $_ }
 }
 
+# --- A central de avisos -----------------------------------------------------------------------------------------------
+
+# O que o avisos.bat pôs no ambiente do serviço (o AppEnvironmentExtra do NSSM; o serviço herda também as variáveis do
+# sistema) e como o último pedido à central terminou (GET /api/servicos: o serviço não pergunta à central, diz o que
+# guardou). Nunca mostra a chave, nem o usuário e a senha do proxy.
+Conferir-Parte 'a central de avisos' {
+  $linhas = @(Ler-AmbienteDoServico)
+  $resumo = Resumo-DaCentral $linhas
+  if ($resumo) {
+    Anotar $true $resumo
+    if ((Valor-NoAmbiente $linhas 'NODE_USE_SYSTEM_CA') -eq '1') {
+      Anotar $true 'NODE_USE_SYSTEM_CA=1: o Node do serviço aceita também os certificados do Windows'
+    } else {
+      Anotar $false 'o serviço não tem NODE_USE_SYSTEM_CA=1: um proxy que abre o HTTPS com um certificado da emissora seria recusado; rode deploy\avisos.bat'
+    }
+  } else {
+    $faltam = @(@('AVISOS_URL', 'AVISOS_CHAVE') | Where-Object { -not (Valor-NoAmbiente $linhas $_) })
+    Anotar $false ('o serviço não tem {0}: a central de avisos fica desligada, e os avisos só no log; rode deploy\avisos.bat' -f ($faltam -join ' nem '))
+  }
+
+  # O proxy que o serviço vê: o do ambiente dele ou, sem ele, o das variáveis do sistema, que ele herda.
+  $httpsProxy = Valor-NoAmbiente $linhas 'HTTPS_PROXY'
+  $deOnde = 'o serviço tem'
+  if (-not $httpsProxy) {
+    $httpsProxy = Variavel-DaMaquina 'HTTPS_PROXY'
+    $deOnde = 'o serviço herda das variáveis do sistema'
+  }
+  if ($httpsProxy) {
+    if ((Valor-NoAmbiente $linhas 'NODE_USE_ENV_PROXY') -eq '1') {
+      $direto = Valor-NoAmbiente $linhas 'NO_PROXY'
+      if (-not $direto) { $direto = 'nada (sem NO_PROXY)' }
+      Anotar $true ('proxy {0} para o HTTPS (NODE_USE_ENV_PROXY=1; direto: {1})' -f (Proxy-SemSegredo $httpsProxy), $direto)
+    } else {
+      Anotar $false ('{0} HTTPS_PROXY ({1}) sem NODE_USE_ENV_PROXY=1: o Node ignora o proxy, e a central não é alcançada se esta máquina só sai por ele; rode deploy\avisos.bat e responda o proxy' -f $deOnde, (Proxy-SemSegredo $httpsProxy))
+    }
+  }
+  $httpProxy = Valor-NoAmbiente $linhas 'HTTP_PROXY'
+  $deOnde = 'o ambiente do serviço tem'
+  $tirar = 'tire a linha à mão (regedit, {0}, valor AppEnvironmentExtra)' -f ($ChaveDoServico -replace '^HKLM:', 'HKLM')
+  if (-not $httpProxy) {
+    $httpProxy = Variavel-DaMaquina 'HTTP_PROXY'
+    $deOnde = 'o serviço herda das variáveis do sistema'
+    $tirar = 'peça ao TI para tirá-lo das variáveis do sistema'
+  }
+  if ($httpProxy) {
+    Anotar $false ('{0} HTTP_PROXY ({1}): os pedidos http:// do playout (vMix, NTV-GC) que não são para localhost ou 127.0.0.1 iriam para o proxy; {2} (o serviço só precisa do HTTPS_PROXY, que o deploy\avisos.bat põe)' -f $deOnde, (Proxy-SemSegredo $httpProxy), $tirar)
+  }
+
+  try {
+    $servicos = Invoke-RestMethod -Uri ('{0}/api/servicos' -f $EnderecoDoServico) -UseBasicParsing -TimeoutSec 15
+  } catch {
+    Anotar $false ('o estado da central não foi conferido: {0}/api/servicos não respondeu ({1})' -f $EnderecoDoServico, $_.Exception.Message)
+    return
+  }
+  $avisos = $servicos.avisos
+  if ($null -eq $avisos) {
+    Anotar $false ('{0}/api/servicos não diz o estado da central: o serviço é de antes da central de avisos; rode o atualizar' -f $EnderecoDoServico)
+  } elseif ($avisos.ok -eq $true) {
+    Anotar $true ('central de avisos: {0} (o último pedido a ela foi aceito)' -f $avisos.texto)
+  } elseif ([string]$avisos.texto -eq 'desligada') {
+    # Sem as variáveis, a linha de cima já disse; com elas, o serviço ainda não foi reiniciado depois do avisos.bat.
+    if ($resumo) {
+      Anotar $false 'o serviço diz que a central está desligada, mas o ambiente dele a tem: ele ainda não foi reiniciado depois do avisos.bat; reinicie-o fora de uma grade (Reiniciar Playout)'
+    }
+  } elseif ([string]$avisos.texto -eq 'aguardando') {
+    Anotar $false 'central de avisos: aguardando (nenhum pedido a ela ainda, o serviço acabou de subir): rode a conferência de novo em um minuto'
+  } else {
+    Anotar $false ('central de avisos: {0} ({1})' -f $avisos.texto, $avisos.motivo)
+  }
+}
+
 # --- Os inputs fixos do vMix -------------------------------------------------------------------------------------------
 
 Conferir-Parte 'os inputs fixos do vMix' {

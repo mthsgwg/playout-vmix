@@ -10,7 +10,8 @@ Este guia é para quem instala. O que o serviço faz está em [`api/SERVICO.md`]
 ## Pré-requisitos (instalar uma vez)
 
 1. **Node.js 20 ou mais novo** — https://nodejs.org (marque "Add to PATH"). É o mesmo do NTV-GC: o instalador não
-   instala nem troca o Node.
+   instala nem troca o Node. Se a máquina sai para a internet por um proxy, a central de avisos pede o **24.6 ou mais
+   novo** (veja [A central de avisos](#a-central-de-avisos-e-o-proxy)).
 2. **Git** — https://git-scm.com.
 3. **O vMix** instalado (o padrão é `C:\Program Files (x86)\vMix\vMix64.exe`), com o preset do playout salvo (por
    exemplo `D:\vMix\playout.vmix`) e a API web ligada (Settings > Web Controller > "Enable Web Controller"). Os inputs
@@ -58,7 +59,8 @@ O setup tem 14 passos, e cada um diz o que fez:
 3. baixa o NSSM e o ffmpeg e confere o SHA-256 de cada um;
 4. faz o build das telas e da API e copia as telas;
 5. cria a configuração, `C:\ProgramData\NTV-Playout\playout.config.json`, se ela ainda não existe;
-6. instala o serviço `NTV-Playout` pelo NSSM (início automático, reinício em 3 s se cair, logs com rotação);
+6. instala o serviço `NTV-Playout` pelo NSSM (início automático, reinício em 3 s se cair, logs com rotação); numa
+   reinstalação, guarda antes e grava de novo depois o ambiente do serviço (a [central de avisos](#a-central-de-avisos-e-o-proxy));
 7. copia o script das tarefas para `C:\ProgramData\NTV-Playout`;
 8. cria as tarefas `PlayoutReabrirVmix` (o serviço a dispara) e `PlayoutAbrirVmix` (no logon do usuário do vMix);
 9. deixa o vMix com um lançador só: move para `C:\ProgramData\NTV-Playout\atalhos-antigos` os atalhos que abrem o vMix
@@ -71,7 +73,10 @@ O setup tem 14 passos, e cada um diz o que fez:
 14. os atalhos **Playout**, **Atualizar Playout** e **Reiniciar Playout** na área de trabalho pública e a conferência da
     instalação.
 
-No fim, acesse **http://localhost:3200** nesta máquina, ou `http://<nome-da-máquina>:3200` de outro computador da rede.
+No fim, o setup diz se a central de avisos está no serviço (`central de avisos configurada (producao)`) ou não
+(`ATENÇÃO  sem a central de avisos: rode deploy\avisos.bat`; numa instalação nova, é o esperado: veja
+[A central de avisos](#a-central-de-avisos-e-o-proxy)). Acesse **http://localhost:3200** nesta máquina, ou
+`http://<nome-da-máquina>:3200` de outro computador da rede.
 
 Cada linha da conferência é `OK` ou `ATENÇÃO`, com o que fazer. Depois de acertar, rode só a conferência de novo (ela
 não muda nada na máquina):
@@ -95,17 +100,19 @@ powershell -ExecutionPolicy Bypass -File .\conferir.ps1
 - **Se o setup parar no meio** (um erro, ou Ctrl+C) depois de parar o serviço, ele liga o serviço de volta e diz como
   ficou. Acerte o que a mensagem diz e rode de novo.
 
-## Os segredos e o resto da configuração (à mão)
+## O resto da configuração (à mão)
 
 O setup cria a configuração com os caminhos desta máquina (o vMix e o preset, o ffmpeg, as pastas em `ProgramData`),
 mas não sabe o resto. Escreva à mão:
 
 - `vmix.inputs` (`redeMinas`, `contingencia` e `telaSeguranca`): os inputs fixos do preset desta máquina;
 - `midia.pastas`: as pastas de vídeos que o **Escolher…** das telas navega;
-- `vmix.pastaGravacoes`: onde o vMix grava (para a conferência olhar o espaço em disco);
-- `telegram` (`{ "token": "...", "chatId": "..." }`) e `sinalDeVida` (`{ "url": "..." }`): **segredos**. Veja
-  [Segredos](../api/ENSAIO.md#segredos-token-do-telegram-e-url-do-sinal-de-vida): nunca no git, nunca por e-mail ou
-  chat, nem em print.
+- `vmix.pastaGravacoes`: onde o vMix grava (para a conferência olhar o espaço em disco).
+
+A configuração não tem segredo: a central de avisos fica no ambiente do serviço (veja
+[A central de avisos](#a-central-de-avisos-e-o-proxy)). Uma configuração antiga com os campos `telegram` e
+`sinalDeVida` sobe do mesmo jeito (os dois são ignorados), mas eles guardam segredos velhos: **apague os dois** (veja
+[o serviço](../api/SERVICO.md#configuração)).
 
 Os campos são os do [ensaio](../api/ENSAIO.md#3-escrever-a-configuração) e os do [serviço](../api/SERVICO.md#configuração).
 Só administradores mudam o arquivo (ele é legível só por SYSTEM, Administradores e o usuário do vMix). No PowerShell de
@@ -127,6 +134,90 @@ powershell -ExecutionPolicy Bypass -File C:\ntv\playout-vmix\deploy\conferir.ps1
 Os snapshots do detector de sinal ficam em `C:\ProgramData\NTV-Playout\snapshots`, onde o setup deixa o usuário do vMix
 escrever (é o vMix dele que grava as fotos). Se você apontar `vmix.pastaSnapshots` para uma pasta **fora** de
 `C:\ProgramData\NTV-Playout`, o setup não dá permissão nenhuma lá: o usuário do vMix precisa poder escrever nela.
+
+## A central de avisos e o proxy
+
+Os avisos que pedem atenção (live sem sinal, vMix fora, nada no ar...) e o sinal de vida do serviço vão para a
+**central de avisos** da NTV (o NTV Avisos, `https://avisos.ntv.tv.br`), que avisa por WhatsApp e e-mail e percebe
+quando o serviço para de mandar sinal (o monitor `servico` do projeto `playout`). Todo aviso continua no log e na tela
+**Registro**. Sem a central, o serviço sobe do mesmo jeito, e os avisos ficam só no log e no registro.
+
+A central fica no **ambiente do serviço**, não na configuração: o valor `AppEnvironmentExtra` de
+`HKLM\SYSTEM\CurrentControlSet\Services\NTV-Playout\Parameters`, onde o setup já põe o `NODE_ENV=production`. Quem
+grava é o `deploy\avisos.bat`:
+
+| Variável | Quem lê | Valor |
+| --- | --- | --- |
+| `AVISOS_URL` | o playout | `https://avisos.ntv.tv.br` |
+| `AVISOS_CHAVE` | o playout | a chave do projeto na central (**segredo**) |
+| `AVISOS_AMBIENTE` | o playout | `producao` na máquina do ar; `teste` numa de teste |
+| `HTTPS_PROXY` | o Node | o proxy da emissora (`http://host:porta`); só com proxy |
+| `NO_PROXY` | o Node | `localhost,127.0.0.1`; só com proxy |
+| `NODE_USE_ENV_PROXY` | o Node | `1`; só com proxy |
+| `NODE_USE_SYSTEM_CA` | o Node | `1` |
+
+**Para pôr (ou trocar) a central:** dois cliques em `deploy\avisos.bat` (ele pede confirmação de administrador: clique
+"Sim"). Ele:
+
+1. confere o serviço instalado e a grade: com uma em andamento, **pergunta** antes de seguir, como o **Reiniciar
+   Playout** (o serviço reinicia no passo 4);
+2. pergunta o endereço da central (Enter = `https://avisos.ntv.tv.br`), a **chave do projeto** (começa com `ntv_`; não
+   aparece enquanto você digita ou cola), se esta é a máquina do ar (`producao`) ou uma de teste (`teste`), e o
+   **proxy** (mostra o do Windows e o `HTTPS_PROXY` da máquina, se houver). Rodando de novo, Enter mantém o que o
+   serviço já tem (a chave, o proxy...), e `nenhum` tira o proxy. Um proxy novo sem usuário leva mais uma pergunta, o
+   usuário, se ele pede um; a senha também não aparece;
+3. grava as variáveis direto no registro, sem mexer nas outras linhas do ambiente do serviço;
+4. para o serviço e liga de novo (ele só lê o ambiente quando sobe) e espera ele responder (até 60 s);
+5. espera (até 15 s) o primeiro pedido do serviço à central e mostra como terminou: `ok`, `chave recusada`,
+   `monitor não cadastrado` ou `sem resposta desde 10h47`, com o que fazer.
+
+**Equivalente manual** (PowerShell como administrador), com `-Desligar` para tirar a central e o proxy do serviço, e
+`-Forcar` para reiniciar sem perguntar mesmo com uma grade em andamento:
+
+```powershell
+cd C:\ntv\playout-vmix\deploy
+powershell -ExecutionPolicy Bypass -File .\avisos.ps1 [-Desligar] [-Forcar]
+```
+
+**A chave é segredo:** nunca no git, por e-mail, chat ou print. O `avisos.ps1` nunca a mostra, nunca a passa por linha
+de comando (grava direto no registro) e não a escreve em arquivo. A chave de registro do serviço não é trancada: quem
+entra na máquina pode lê-la, como lia a configuração quando ela guardava os segredos dos avisos.
+
+**O proxy.** O Node só segue o proxy com `NODE_USE_ENV_PROXY=1` (Node 24 ou mais novo) e aceita os certificados do
+Windows (para um proxy que abre o HTTPS com um certificado da emissora) com `NODE_USE_SYSTEM_CA=1` (24.6 ou mais novo):
+com proxy e um Node mais velho, o `avisos.ps1` avisa. Cuidados:
+
+- **Só o `HTTPS_PROXY`, nunca o `HTTP_PROXY`:** as chamadas ao vMix e ao NTV-GC são `http://` e não podem passar pelo
+  proxy. Se a máquina tem `HTTP_PROXY` (ou `HTTPS_PROXY`) nas variáveis do sistema, o serviço a herda: o `avisos.ps1`
+  e o `conferir.ps1` avisam.
+- **Proxy com usuário e senha** (`http://usuario:senha@host:porta`) vale; a senha é tratada como a chave. Na URL, um
+  `@`, `/` ou `#` da senha vai como `%40`, `%2F` ou `%23` (respondendo o usuário e a senha nas perguntas, o script faz
+  isso).
+- **Proxy que só aceita o login do Windows** (NTLM, Kerberos) o Node não atravessa: peça ao TI para liberar
+  `avisos.ntv.tv.br` para esta máquina no proxy.
+- O proxy que o Windows mostra (`netsh winhttp show proxy`) pode não ser o do navegador (Configurações > Rede e
+  Internet > Proxy). Na dúvida, pergunte ao TI.
+
+**Setup, atualizar e conferir.** O setup reinstala o serviço e guarda o ambiente dele antes, para gravá-lo de novo
+depois (passo 6): a central fica. O atualizar não mexe no serviço. Os dois terminam com a linha da central
+(`central de avisos configurada (producao, proxy host:porta)` ou `sem a central de avisos: rode deploy\avisos.bat`). O
+`conferir.ps1` tem a parte "a central de avisos": as variáveis (sem mostrar a chave nem o usuário e a senha do proxy),
+o proxy e as opções do Node, e como terminou o último pedido à central. A tela **No ar** mostra o mesmo no ponto
+**Avisos**.
+
+**Na máquina do ar, a primeira vez,** fora de uma grade e nesta ordem:
+
+1. Se a configuração dela tem `sinalDeVida` com uma URL (um monitor externo), pause esse monitor: os pulsos vão parar.
+2. **Atualizar Playout.** A versão nova sobe com a central desligada (os avisos ficam só no log). Este atualizar ainda
+   roda o script que estava na máquina: a linha da central só aparece do próximo em diante.
+3. `deploy\avisos.bat`: a chave do projeto `playout`, `producao` e o proxy da emissora. Ele deve terminar com
+   `central de avisos: ok`.
+4. Na central, confira o monitor `servico` em `ok` (`/v1/admin/monitores?projeto=playout`).
+5. O ponto **Avisos** verde na tela **No ar** e o `conferir.ps1` sem `ATENÇÃO` na parte da central.
+6. Apague da configuração os campos `telegram` e `sinalDeVida` (veja [O resto da configuração](#o-resto-da-configuração-à-mão))
+   e, fora de uma grade, reinicie o serviço.
+
+O primeiro relato de verdade sai no primeiro problema real; confira-o em `/v1/admin/eventos?projeto=playout`.
 
 ## Login automático
 
@@ -154,8 +245,8 @@ conferência lembra disso e confere o login automático.
 - **Telas:** ícone **Playout** na área de trabalho (abre `http://localhost:3200`), ou `http://<nome-da-máquina>:3200` de
   outro computador da rede.
 - **Se o vMix fechar ou travar no meio de uma grade**, o serviço o reabre com o preset, religa a saída SDI e retoma o ar
-  pelo relógio. Enquanto isso, a tela **No ar** mostra uma faixa vermelha, e o Telegram avisa. Fora de uma grade,
-  ninguém vigia o vMix.
+  pelo relógio. Enquanto isso, a tela **No ar** mostra uma faixa vermelha, e a central de avisos avisa (WhatsApp e
+  e-mail). Fora de uma grade, ninguém vigia o vMix.
 - **Para fechar o vMix de propósito no meio de uma grade**, aperte antes **Assumir manual**: no manual, o playout não o
   reabre (só avisa).
 - **Não pare o serviço** (`services.msc`) no meio de uma grade: parado, nada comanda o vMix.
@@ -173,7 +264,8 @@ clique "Sim" (se o usuário do vMix não é administrador, o Windows pede o usu�
    NTV-GC): **descarta qualquer alteração local** no código, porque esta máquina é de operação, não de desenvolvimento;
 3. faz o build das telas, com o serviço no ar, e o da API, com o serviço parado (um ou dois minutos), e troca as telas;
 4. copia de novo o script das tarefas para `C:\ProgramData\NTV-Playout`;
-5. liga o serviço, espera ele responder (até 60 s) e mostra a versão e o código (o commit).
+5. liga o serviço, espera ele responder (até 60 s) e mostra a versão e o código (o commit) e se a central de avisos
+   está no serviço (o atualizar não mexe nela).
 
 Ao terminar, aperte **Ctrl+F5** nas telas abertas (nesta máquina e nos outros computadores) para carregar a versão
 nova.
@@ -209,8 +301,8 @@ Ele:
 3. espera ele responder (até 60 s) e mostra a versão.
 
 Reiniciado no meio de uma grade, o serviço a retoma de onde parou (pelo relógio, com o manual e os avisos que já tinham
-saído). Enquanto ele volta, nada comanda o vMix, e os avisos do Telegram ainda na fila se perdem. Não muda o código
-nem a instalação: para a versão nova, use o **Atualizar Playout**.
+saído). Enquanto ele volta, nada comanda o vMix, e os relatos à central que esperam reenvio se perdem. Não muda o
+código nem a instalação: para a versão nova, use o **Atualizar Playout**.
 
 - Se o serviço não responde (travou), o reiniciar segue, com `ATENÇÃO`: é quando mais se precisa reiniciar.
 - Se o reiniciar parar no meio (um erro, Ctrl+C) com o serviço parado, ele liga o serviço de volta.
@@ -241,6 +333,7 @@ powershell -ExecutionPolicy Bypass -File .\reiniciar.ps1
 | O script que as tarefas rodam | `C:\ProgramData\NTV-Playout\reabrir-vmix.ps1` (e o `comum.ps1` ao lado) |
 | Atalhos do vMix que o setup tirou das pastas Inicializar | `C:\ProgramData\NTV-Playout\atalhos-antigos` (o `origem.txt` diz de onde veio cada um) |
 | Serviço Windows | `NTV-Playout` (em `services.msc`) |
+| A central de avisos e o proxy | o ambiente do serviço: `AppEnvironmentExtra` em `HKLM\SYSTEM\CurrentControlSet\Services\NTV-Playout\Parameters` (quem grava é o `deploy\avisos.bat`) |
 | Tarefas agendadas | `PlayoutAbrirVmix` e `PlayoutReabrirVmix` (no Agendador de Tarefas) |
 | Firewall | a regra de entrada `NTV-Playout 3200` |
 
@@ -332,6 +425,15 @@ avisou, apague antes cada link com `rmdir "<link>"` (sem o `/s`: apaga só o lin
 - **Uma janela do PowerShell aparece por cima do vMix no logon:** no Windows 11, com o Terminal do Windows como
   terminal padrão, o `-WindowStyle Hidden` da tarefa pode não esconder a janela. Na conta do vMix, abra o Terminal,
   Configurações > Inicialização > "Aplicativo de terminal padrão" e escolha "Host da Janela de Console do Windows".
+- **A central de avisos não responde** (o `avisos.bat`, o `conferir.ps1` ou o ponto **Avisos** da tela No ar):
+  - `chave recusada`: a chave está errada ou foi trocada na central. Rode o `avisos.bat` com a chave certa.
+  - `monitor não cadastrado`: o projeto da chave não tem o monitor `servico`. Cadastre-o na central (ou confira se a
+    chave é a do projeto `playout`).
+  - `sem resposta desde 10h47`: sem internet, proxy errado ou a central fora. Confira o proxy no `avisos.bat`; um proxy
+    que pede o login do Windows (NTLM) o Node não atravessa (peça ao TI para liberar `avisos.ntv.tv.br`); um proxy que
+    abre o HTTPS pede o Node 24.6 ou mais novo. O motivo de cada pedido que falhou fica nos logs do serviço. Os
+    relatos esperam (até 100) e saem quando a central voltar.
+  - `desligada` com o `avisos.bat` já rodado: o serviço ainda não foi reiniciado (Reiniciar Playout, fora de uma grade).
 - **O atalho Atualizar Playout (ou Reiniciar Playout) pisca e some:** a confirmação de administrador foi recusada (ou
   fechada). Clique de novo e responda "Sim" (ou, com o usuário do vMix sem ser administrador, o usuário e a senha de um
   administrador).
@@ -345,8 +447,9 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
 1. **Instalar do zero.** Antes, ponha um atalho do vMix na pasta Inicializar do usuário do vMix (para ver o setup
    movê-lo) e, se der, use um preset com espaço e acento no caminho (`D:\Presets\Programação.vmix`). Clone e rode o
    setup como em [Instalar](#instalar). *Deve acontecer:* os 14 passos sem erro, a conferência sem `ATENÇÃO`, fora
-   dos segredos, do login automático e dos dois lembretes, e o fim "Instalado." em verde (com uma `ATENÇÃO` do próprio
-   setup, "Instalado, com atenção (veja acima)" em amarelo: anote qual). Olhe também:
+   da central de avisos, do login automático e dos dois lembretes, e o fim "Instalado, com atenção (veja acima)" em
+   amarelo, com a única `ATENÇÃO` do próprio setup "sem a central de avisos: rode deploy\avisos.bat" (outra: anote
+   qual). Olhe também:
    - a linha da suspensão na conferência diz "suspensão e hibernação desligadas na tomada", e não "não deu para ler";
      confira também com a hibernação desligada no Windows (`powercfg /hibernate off` e rode o `conferir.ps1` de novo);
    - `.\bin\nssm.exe get NTV-Playout AppParameters` mostra
@@ -367,7 +470,9 @@ minutos, como no [Roteiro das telas](../api/ENSAIO.md#roteiro-das-telas), com a 
    o setup de novo, sem `-Preset`. *Deve acontecer:* "já existe: não mexo nela", e o mesmo hash depois; o serviço e as
    tarefas trocados sem erro; "a regra 'NTV-Playout 3200' já existe: não crio outra" (e
    `@(Get-NetFirewallRule -DisplayName 'NTV-Playout 3200').Count` dá `1`); nenhum atalho movido de novo, e o
-   `atalhos-antigos\origem.txt` igual. Depois, **Ctrl+C no meio**: rode o setup mais uma vez e aperte Ctrl+C logo
+   `atalhos-antigos\origem.txt` igual. Com a central de avisos no serviço (o `avisos.bat` já rodou), o passo 6 diz
+   "ambiente do serviço: NODE_ENV=production e as N linha(s) da instalação anterior (...)", e o fim, "central de avisos
+   configurada". Depois, **Ctrl+C no meio**: rode o setup mais uma vez e aperte Ctrl+C logo
    depois de "parando o serviço NTV-Playout". *Deve aparecer:* em amarelo, "O serviço NTV-Playout, que o setup tinha
    parado, foi ligado de novo", e em `services.msc` ele "Em execução" (se o Ctrl+C pegou o `npm ci` da API no meio, o
    serviço pode não ficar de pé: rode o setup até o fim).

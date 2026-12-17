@@ -14,8 +14,8 @@
     3. espera GET /api/saude responder (até 60 s) e mostra a versão
 
   Reiniciado no meio de uma grade, o serviço a retoma de onde parou; enquanto ele volta, nada comanda o vMix, e os
-  avisos do Telegram ainda na fila se perdem. Se o reiniciar para com o serviço parado (erro ou Ctrl+C), ele é ligado de
-  volta.
+  relatos à central que esperam reenvio se perdem. Se o reiniciar para com o serviço parado (erro ou Ctrl+C), ele é
+  ligado de volta.
 
   Windows PowerShell 5.1: este arquivo é UTF-8 com BOM (sem o BOM, o 5.1 lê os acentos errado).
 #>
@@ -58,7 +58,7 @@ try {
       Write-Host ''
       Write-Host ('Há uma grade em andamento{0}.' -f $ate) -ForegroundColor Yellow
       Write-Host 'Reiniciado, o serviço retoma a grade de onde parou, mas enquanto ele volta (alguns segundos) nada comanda o' -ForegroundColor Yellow
-      Write-Host 'vMix, e os avisos do Telegram ainda na fila se perdem.' -ForegroundColor Yellow
+      Write-Host 'vMix, e os relatos à central que esperam reenvio se perdem.' -ForegroundColor Yellow
       $resposta = Read-Host 'Reiniciar mesmo assim? Digite S e aperte Enter (qualquer outra resposta cancela)'
       if (([string]$resposta).Trim().ToUpperInvariant() -ne 'S') {
         $script:Concluido = $true
