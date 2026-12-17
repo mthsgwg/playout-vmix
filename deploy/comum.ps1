@@ -421,8 +421,11 @@ function Valor-NoAmbiente([string[]]$linhas, $nome) {
 
 # O proxy sem o usuário e a senha: só "host:porta". Um texto que não se lê como URL não é repetido (pode ter a senha).
 function Proxy-SemSegredo($proxy) {
+  $proxy = ([string]$proxy).Trim()
+  # Sem o esquema (proxy.emissora:3128, como o TI às vezes põe nas variáveis do sistema), lê como http://.
+  if ($proxy.IndexOf('://') -lt 0) { $proxy = 'http://' + $proxy }
   $uri = $null
-  if (-not [System.Uri]::TryCreate([string]$proxy, [System.UriKind]::Absolute, [ref]$uri) -or -not $uri.Host) {
+  if (-not [System.Uri]::TryCreate($proxy, [System.UriKind]::Absolute, [ref]$uri) -or -not $uri.Host) {
     return 'ilegível'
   }
   return ('{0}:{1}' -f $uri.Host, $uri.Port)

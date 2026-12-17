@@ -352,6 +352,8 @@ describe('scripts do Windows (deploy/)', () => {
         'https://avisos.ntv.tv.br/',
         'http://10.0.0.5:8080',
         'HTTPS://Avisos.NTV.tv.br',
+        'https://avisos.ntv.tv.br:65535',
+        'http://10.0.0.5:1',
       ]) {
         expect([boa, url.test(boa)]).toEqual([boa, true]);
       }
@@ -364,6 +366,10 @@ describe('scripts do Windows (deploy/)', () => {
         'ftp://avisos.ntv.tv.br',
         'https://avisos.ntv.tv.br:porta',
         'https://usuario:senha@avisos.ntv.tv.br',
+        // Portas que o Node não aceita: ele não sobe.
+        'https://avisos.ntv.tv.br:99999',
+        'https://avisos.ntv.tv.br:65536',
+        'https://avisos.ntv.tv.br:0',
       ]) {
         expect([ruim, url.test(ruim)]).toEqual([ruim, false]);
       }
@@ -376,6 +382,10 @@ describe('scripts do Windows (deploy/)', () => {
         'http://10.0.0.1:8080/',
         'https://proxy.emissora:443',
         'http://usuario:s3nh%40forte@proxy.emissora:3128',
+        'http://proxy.emissora:65535',
+        // O usuário e a senha com os caracteres que a URL aceita como estão (RFC 3986) e os codificados (%HH).
+        "http://usuario:a!b$c&d'e(f)g*h+i,j;k=l~m.n_o-p%40@proxy.emissora:3128",
+        'http://DOMINIO%5Cusuario:s3nh%40@proxy.emissora:3128',
       ]) {
         expect([bom, proxy.test(bom)]).toEqual([bom, true]);
       }
@@ -386,9 +396,58 @@ describe('scripts do Windows (deploy/)', () => {
         'http://:3128',
         'socks5://proxy.emissora:1080',
         'http://usuario:senha@:3128',
+        // Com estes, o Node do serviço nem sobe (e o "Invalid URL" repete o proxy, com a senha, no log).
+        'http://u:s3nhaSECRETA@proxy.emissora:99999',
+        'http://proxy.emissora:65536',
+        'http://proxy.emissora:0',
+        'http://u:50%off@proxy.emissora:3128',
+        'http://DOMINIO\\usuario:senha@proxy.emissora:3128',
+        'http://usuario:s3nha\\x@proxy.emissora:3128',
+        // Usuário sem senha.
+        'http://usuario@proxy.emissora:3128',
+        'http://usuario:@proxy.emissora:3128',
       ]) {
         expect([ruim, proxy.test(ruim)]).toEqual([ruim, false]);
       }
+    });
+
+    it('antes de gravar, o avisos.ps1 confere que o Node do serviço sobe com o ambiente novo, sem a linha de comando nem a saída dele', () => {
+      const avisos = codigo('avisos.ps1');
+      const inicio = avisos.indexOf('function Node-SobeCom');
+      expect(inicio).toBeGreaterThanOrEqual(0);
+      const funcao = avisos.slice(inicio, avisos.indexOf('\n}\n', inicio));
+      // Os valores vão no ambiente do processo filho; na linha de comando, só "-e 0"; a saída (pode ter a senha) não aparece.
+      expect(funcao).toContain('.EnvironmentVariables');
+      expect(funcao).toContain(".Arguments = '-e 0'");
+      expect(funcao).toContain('.RedirectStandardOutput = $true');
+      expect(funcao).toContain('.RedirectStandardError = $true');
+      expect(funcao).not.toMatch(/Write-Host|Escrever-/);
+      // Antes de gravar; e, sem subir, nada é gravado.
+      const confere = avisos.indexOf('Node-SobeCom $linhas');
+      const grava = avisos.indexOf('Gravar-AmbienteDoServico $linhas');
+      expect([confere > inicio, grava > confere]).toEqual([true, true]);
+    });
+
+    it('se o serviço não responde com o ambiente novo, o avisos.ps1 volta o ambiente de antes', () => {
+      const avisos = codigo('avisos.ps1');
+      const grava = avisos.indexOf('Gravar-AmbienteDoServico $linhas\n');
+      const saude = avisos.indexOf('Esperar-Saude $EsperaPelaSaudeS', grava);
+      const volta = avisos.indexOf('Gravar-AmbienteDoServico $linhasAtuais', saude);
+      expect([grava >= 0, saude > grava, volta > saude]).toEqual([true, true, true]);
+      expect(avisos.indexOf('Esperar-Saude $EsperaPelaSaudeS', volta)).toBeGreaterThan(volta);
+    });
+
+    it('o avisos.ps1 não usa -match na chave, na senha nem no proxy (o $Matches guardaria o texto)', () => {
+      const linhas = codigo('avisos.ps1').split('\n');
+      const comMatch = linhas.filter((l) => /-(not)?match\b/i.test(l) && /\$(digitada|resposta|proxy|senhaDoProxy|chaveDoProjeto)\b/.test(l));
+      expect(comMatch).toEqual([]);
+    });
+
+    it('o roteiro do avisos.ps1 com o Windows de mentira fica em deploy/testes/central.ps1, com o comando do Docker', () => {
+      const roteiro = lerScript(join(DEPLOY, 'testes', 'central.ps1'));
+      expect(roteiro).toContain(
+        'docker run --rm -v "$PWD/deploy:/deploy:ro" mcr.microsoft.com/powershell:lts-7.4-ubuntu-22.04 pwsh -NoProfile -File /deploy/testes/central.ps1',
+      );
     });
   });
 

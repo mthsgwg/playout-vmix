@@ -13,8 +13,11 @@
        de seguir, a não ser com -Forcar (como o reiniciar.ps1)
     2. pergunta o endereço da central, a chave do projeto (sem mostrar o que se digita), se esta é a máquina do ar ou
        uma de teste, e o proxy (mostra o do Windows e o HTTPS_PROXY da máquina); com -Desligar, nada
-    3. grava no ambiente do serviço (o AppEnvironmentExtra do NSSM), direto no registro, sem mexer nas outras linhas
-    4. para o serviço e liga de novo, e espera GET /api/saude responder (até 60 s)
+    3. confere que o Node do serviço sobe com o ambiente novo (um "node -e 0" com ele) e só então grava no ambiente do
+       serviço (o AppEnvironmentExtra do NSSM), direto no registro, sem mexer nas outras linhas; se o Node não sobe,
+       não grava nada
+    4. para o serviço e liga de novo, e espera GET /api/saude responder (até 60 s); se ele não responde, volta o
+       ambiente de antes, liga de novo e espera de novo: o avisos nunca deixa o serviço do ar caindo
     5. espera (até 15 s) o primeiro pedido do serviço à central e mostra como ele terminou (GET /api/servicos)
 
   Enter vazio mantém o que o serviço já tem (o endereço, a chave, o ambiente, o proxy); sem nada, o endereço padrão,
@@ -45,11 +48,13 @@ $TotalDePassos = 5
 $EsperaPelaSaudeS = 60
 $EsperaPelaCentralS = 15
 $UrlPadrao = 'https://avisos.ntv.tv.br'
-# O endereço da central: http(s)://host[:porta], sem caminho e sem espaço (o -match não vê a caixa). Um endereço
-# malformado deixaria o ponto Avisos em "sem resposta" para sempre.
-$FormatoDaUrl = '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?/?$'
-# O proxy: http(s)://[usuario:senha@]host:porta, com a porta. Na senha, um @, / ou # vai como %40, %2F ou %23.
-$FormatoDoProxy = '^https?://([^\s:@/?#]+(:[^\s@/?#]*)?@)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?:[0-9]{1,5}/?$'
+# O endereço da central: http(s)://host[:porta], a porta de 1 a 65535, sem caminho e sem espaço (a conferência não vê
+# a caixa). Um endereço malformado deixaria o ponto Avisos em "sem resposta" para sempre.
+$FormatoDaUrl = '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?/?$'
+# O proxy: http(s)://[usuario:senha@]host:porta, a porta de 1 a 65535. No usuário e na senha (os dois, ou nenhum), só
+# o que a URL aceita como está (letras, números e - . _ ~ ! $ & ' ( ) * + , ; =) ou %HH: um %, \, @, :, / ou # solto faz
+# o Node do serviço parar na partida, com o proxy (e a senha) no log. O \x27 é a aspa simples.
+$FormatoDoProxy = '^https?://((?:[a-z0-9._~!$&\x27()*+,;=-]|%[0-9a-f]{2})+:(?:[a-z0-9._~!$&\x27()*+,;=-]|%[0-9a-f]{2})+@)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})/?$'
 # O NODE_USE_ENV_PROXY é do Node 24.0 em diante; o NODE_USE_SYSTEM_CA, do 24.6.
 $NodeParaOProxy = [version]'24.6'
 
@@ -71,12 +76,13 @@ function Texto-DoSeguro([System.Security.SecureString]$seguro) {
   }
 }
 
-# Pergunta até a resposta caber no $formato; Enter vazio devolve $padrao. Uma resposta recusada não volta à tela.
+# Pergunta até a resposta caber no $formato (sem ver a caixa); Enter vazio devolve $padrao. Uma resposta recusada não
+# volta à tela. Sem -match, que guardaria a resposta no $Matches.
 function Perguntar($pergunta, $padrao, $formato, $exemplo) {
   while ($true) {
     $resposta = ([string](Read-Host -Prompt $pergunta)).Trim()
     if (-not $resposta) { return $padrao }
-    if ($resposta -match $formato) { return $resposta }
+    if ([regex]::IsMatch($resposta, $formato, 'IgnoreCase')) { return $resposta }
     Write-Host ('    não entendi: escreva como {0}' -f $exemplo) -ForegroundColor Yellow
   }
 }
@@ -119,16 +125,71 @@ function Cancelar {
   exit 0
 }
 
-# A versão do Node que o serviço roda (o Application do NSSM; sem ele, o node do PATH), ou $null se não deu para ver.
-function Versao-DoNodeDoServico {
-  $node = $null
+# O Node que o serviço roda (o Application do NSSM; sem ele, o node do PATH), ou $null.
+function Node-DoServico {
   $parametros = Get-ItemProperty -LiteralPath $ChaveDoServico -Name Application -ErrorAction SilentlyContinue
-  if ($null -ne $parametros -and $parametros.Application) {
-    $node = [string]$parametros.Application
-  } else {
-    $comando = Get-Command -Name 'node' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($null -ne $comando) { $node = $comando.Path }
+  if ($null -ne $parametros -and $parametros.Application) { return [string]$parametros.Application }
+  $comando = Get-Command -Name 'node' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($null -ne $comando) { return $comando.Path }
+  return $null
+}
+
+# O Node do serviço sobe com estas linhas no ambiente? Roda "node -e 0" com o ambiente que o serviço teria: o deste
+# processo (o HTTP_PROXY das variáveis do sistema vem junto, como no serviço), as variáveis da central como as linhas
+# dizem (sem a linha, a das variáveis do sistema, que o serviço herdaria) e as outras linhas por cima. Um proxy que o
+# Node não lê o faz sair com erro antes de rodar qualquer coisa: no serviço, ele cairia e voltaria a cada 3 s. Os
+# valores vão só no ambiente do processo filho (este processo não muda); a saída dele, que pode repetir o proxy com a
+# senha, é lida e jogada fora. $false também se o Node não roda ou não termina em 30 s.
+function Node-SobeCom([string[]]$linhas) {
+  $node = Node-DoServico
+  if (-not $node) { return $false }
+  $inicio = New-Object System.Diagnostics.ProcessStartInfo
+  $inicio.FileName = $node
+  $inicio.Arguments = '-e 0'
+  $inicio.UseShellExecute = $false
+  $inicio.CreateNoWindow = $true
+  $inicio.RedirectStandardOutput = $true
+  $inicio.RedirectStandardError = $true
+  $ambiente = $inicio.EnvironmentVariables
+  foreach ($nome in $VariaveisDaCentral) {
+    $valor = Valor-NoAmbiente $linhas $nome
+    if ($null -eq $valor) { $valor = Variavel-DaMaquina $nome }
+    if ($null -eq $valor) {
+      $ambiente.Remove($nome)
+    } else {
+      $ambiente[$nome] = [string]$valor
+    }
   }
+  foreach ($linha in @($linhas)) {
+    $nome = Nome-DaLinha $linha
+    if ($nome -and $VariaveisDaCentral -notcontains $nome) {
+      $ambiente[$nome] = ([string]$linha).Substring($nome.Length + 1)
+    }
+  }
+  try {
+    $processo = [System.Diagnostics.Process]::Start($inicio)
+  } catch {
+    return $false
+  }
+  try {
+    # Lidas até o fim (para o Node não travar com a saída cheia) e jogadas fora.
+    [void]$processo.StandardOutput.ReadToEndAsync()
+    [void]$processo.StandardError.ReadToEndAsync()
+    if (-not $processo.WaitForExit(30000)) {
+      $processo.Kill()
+      return $false
+    }
+    return ($processo.ExitCode -eq 0)
+  } catch {
+    return $false
+  } finally {
+    $processo.Dispose()
+  }
+}
+
+# A versão do Node que o serviço roda, ou $null se não deu para ver.
+function Versao-DoNodeDoServico {
+  $node = Node-DoServico
   if (-not $node) { return $null }
   try {
     $texto = (@(& $node -p 'process.versions.node') -join '').Trim()
@@ -138,6 +199,21 @@ function Versao-DoNodeDoServico {
   $versao = $null
   if (-not [version]::TryParse(($texto -replace '-.*$', ''), [ref]$versao)) { return $null }
   return $versao
+}
+
+# Para o serviço (se não está parado) e liga de novo: ele só lê o ambiente quando sobe. Marca o ServicoParado antes de
+# parar: se o avisos para no meio, o finally o liga de volta.
+function Reiniciar-OServico {
+  if ([string](Get-Service -Name $NomeDoServico).Status -ne 'Stopped') {
+    $script:ServicoParado = $true
+    # O Stop-Service espera ele parar (o NSSM fecha o node antes).
+    Stop-Service -Name $NomeDoServico -Force
+    Escrever-Resultado 'serviço parado'
+  } else {
+    Escrever-Resultado 'o serviço já estava parado'
+  }
+  Start-Service -Name $NomeDoServico
+  Escrever-Resultado ('serviço {0} ligado' -f $NomeDoServico)
 }
 
 # O estado da central no serviço (GET /api/servicos: avisos { ok, texto, motivo }), esperando até $prazoS segundos que
@@ -190,7 +266,7 @@ try {
   } else {
     Write-Host ''
     $urlAtual = [string](Valor-NoAmbiente $linhasAtuais 'AVISOS_URL')
-    if (-not ($urlAtual -match $FormatoDaUrl)) { $urlAtual = $UrlPadrao }
+    if (-not [regex]::IsMatch($urlAtual, $FormatoDaUrl, 'IgnoreCase')) { $urlAtual = $UrlPadrao }
     $url = (Perguntar ('Endereço da central (Enter = {0})' -f $urlAtual) $urlAtual $FormatoDaUrl 'https://avisos.ntv.tv.br').TrimEnd('/')
 
     $temChave = [bool](Valor-NoAmbiente $linhasAtuais 'AVISOS_CHAVE')
@@ -210,7 +286,7 @@ try {
         continue
       }
       $digitada = (Texto-DoSeguro $seguro).Trim()
-      if ($digitada -match '^ntv_\S+$') {
+      if ([regex]::IsMatch($digitada, '^ntv_\S+$')) {
         $chaveDoProjeto = $digitada
       } else {
         Write-Host '    a chave do projeto começa com ntv_ e não tem espaço: confira e digite de novo' -ForegroundColor Yellow
@@ -235,7 +311,12 @@ try {
     }
     $httpsDaMaquina = Variavel-DaMaquina 'HTTPS_PROXY'
     if ($httpsDaMaquina) { Write-Host ('      HTTPS_PROXY das variáveis do sistema: {0}' -f (Proxy-SemSegredo $httpsDaMaquina)) }
+    # Um proxy que o serviço tem e não está no formato (posto à mão, ou por uma versão anterior) não é mantido com Enter.
     $proxyAtual = Valor-NoAmbiente $linhasAtuais 'HTTPS_PROXY'
+    if ($proxyAtual -and -not [regex]::IsMatch([string]$proxyAtual, $FormatoDoProxy, 'IgnoreCase')) {
+      Escrever-Linha $false ('o proxy que o serviço tem hoje ({0}) não está no formato http://host:porta: responda o proxy de novo' -f (Proxy-SemSegredo $proxyAtual))
+      $proxyAtual = $null
+    }
     if ($proxyAtual) {
       Write-Host ('      o do serviço hoje: {0}' -f (Proxy-SemSegredo $proxyAtual))
       $perguntaDoProxy = 'Proxy (http://host:porta; Enter mantém o do serviço; nenhum = sem proxy)'
@@ -246,21 +327,36 @@ try {
       $resposta = ([string](Read-Host -Prompt $perguntaDoProxy)).Trim()
       if (-not $resposta) { $proxy = $proxyAtual; break }
       if ($resposta -eq 'nenhum') { $proxy = $null; break }
-      if ($resposta -match $FormatoDoProxy) { $proxy = $resposta.TrimEnd('/'); break }
-      Write-Host '    não entendi: escreva como http://proxy.emissora:3128 (o endereço e a porta), ou nenhum' -ForegroundColor Yellow
+      $partesDoProxy = $null
+      $vale = [regex]::IsMatch($resposta, $FormatoDoProxy, 'IgnoreCase')
+      if ($vale) { $vale = [System.Uri]::TryCreate($resposta, [System.UriKind]::Absolute, [ref]$partesDoProxy) }
+      if (-not $vale) {
+        Write-Host '    não entendi: escreva como http://proxy.emissora:3128 (o endereço e a porta, de 1 a 65535), ou nenhum; o usuário e a senha, se ele pede, vêm nas perguntas seguintes' -ForegroundColor Yellow
+        continue
+      }
+      $proxy = $resposta.TrimEnd('/')
+      $resposta = $null
+      # Sem usuário na resposta, pergunta se ele pede um. A senha é lida como a chave, sem aparecer, e os dois vão na
+      # URL do proxy codificados (%XX): um DOMINIO\usuario ou uma senha com % ou @ servem como são.
+      if (-not $proxy.Contains('@')) {
+        $usuarioDoProxy = Perguntar 'Usuário do proxy, se ele pede um (Enter = não pede)' '' '^[^\s:@/?#]+$' 'o nome do usuário, sem espaço (por exemplo DOMINIO\usuario)'
+        if ($usuarioDoProxy) {
+          $senhaDoProxy = ''
+          while (-not $senhaDoProxy) {
+            $senhaDoProxy = Texto-DoSeguro (Read-Host -Prompt 'Senha do proxy (não aparece enquanto você digita)' -AsSecureString)
+            if ($senhaDoProxy) { continue }
+            Write-Host '    a senha não pode ficar vazia: digite de novo' -ForegroundColor Yellow
+          }
+          $proxy = '{0}://{1}:{2}@{3}:{4}' -f $partesDoProxy.Scheme, [System.Uri]::EscapeDataString($usuarioDoProxy), [System.Uri]::EscapeDataString($senhaDoProxy), $partesDoProxy.Host, $partesDoProxy.Port
+          $senhaDoProxy = $null
+          if (-not [regex]::IsMatch($proxy, $FormatoDoProxy, 'IgnoreCase')) {
+            throw 'não consegui montar a URL do proxy com o usuário e a senha: rode de novo e responda o proxy inteiro (http://usuario:senha@host:porta, com os caracteres especiais em %XX)'
+          }
+        }
+      }
+      break
     }
     $resposta = $null
-    # Um proxy novo sem usuário: pergunta se ele pede um. A senha é lida como a chave, sem aparecer, e vai na URL do
-    # proxy com os caracteres especiais em %XX.
-    $partesDoProxy = $null
-    if ($proxy -and $proxy -ne $proxyAtual -and $proxy -notmatch '@' -and [System.Uri]::TryCreate($proxy, [System.UriKind]::Absolute, [ref]$partesDoProxy)) {
-      $usuarioDoProxy = Perguntar 'Usuário do proxy, se ele pede um (Enter = não pede)' '' '^[^\s:@/?#]+$' 'o nome do usuário, sem espaço'
-      if ($usuarioDoProxy) {
-        $senhaDoProxy = Texto-DoSeguro (Read-Host -Prompt 'Senha do proxy (não aparece enquanto você digita)' -AsSecureString)
-        $proxy = '{0}://{1}:{2}@{3}:{4}' -f $partesDoProxy.Scheme, [System.Uri]::EscapeDataString($usuarioDoProxy), [System.Uri]::EscapeDataString($senhaDoProxy), $partesDoProxy.Host, $partesDoProxy.Port
-        $senhaDoProxy = $null
-      }
-    }
 
     if ($proxy) {
       $versaoDoNode = Versao-DoNodeDoServico
@@ -308,6 +404,11 @@ try {
       $linhas += 'NODE_USE_ENV_PROXY=1'
     }
   }
+  # O serviço do ar nunca grava um ambiente com que o Node dele não sobe.
+  if (-not (Node-SobeCom $linhas)) {
+    throw 'o Node do serviço não sobe com esta configuração, e nada foi gravado: o serviço segue como estava. A causa provável é o proxy respondido, ou o HTTP_PROXY das variáveis do sistema (que o serviço herda) fora do formato http://host:porta; confira os dois (com o TI) e rode de novo'
+  }
+  Escrever-Resultado 'o Node do serviço sobe com o ambiente novo (node -e 0)'
   Gravar-AmbienteDoServico $linhas
   $chaveDoProjeto = $null
   $proxy = $null
@@ -324,31 +425,38 @@ try {
   # --- 4. Reiniciar --------------------------------------------------------------------------------------------------
 
   Escrever-Passo 4 ('Parar e ligar o serviço {0}, para ele ler o ambiente novo (GET /api/saude, até {1} s)' -f $NomeDoServico, $EsperaPelaSaudeS)
-  if ([string](Get-Service -Name $NomeDoServico).Status -ne 'Stopped') {
-    # Marcado antes de parar: se o avisos para no meio, o finally liga o serviço de volta.
-    $script:ServicoParado = $true
-    # O Stop-Service espera ele parar (o NSSM fecha o node antes).
-    Stop-Service -Name $NomeDoServico -Force
-    Escrever-Resultado 'serviço parado'
-  } else {
-    Escrever-Resultado 'o serviço já estava parado'
-  }
-  Start-Service -Name $NomeDoServico
+  Reiniciar-OServico
   $script:Concluido = $true
-  Escrever-Resultado ('serviço {0} ligado' -f $NomeDoServico)
   $saude = Esperar-Saude $EsperaPelaSaudeS
+  $voltouAoDeAntes = $false
   if ($null -ne $saude) {
     Escrever-Linha $true ('o serviço responde: versão {0}' -f $saude.versao)
   } else {
+    # O avisos nunca deixa o serviço do ar caindo: o ambiente de antes volta, e o serviço é ligado de novo com ele.
     $codigoDeSaida = 1
-    Escrever-Linha $false ('o serviço não respondeu em {0} s (http://localhost:{1}/api/saude): veja {2}\logs\playout.err.log e rode deploy\conferir.ps1' -f $EsperaPelaSaudeS, $Porta, $PastaDeDados)
+    $voltouAoDeAntes = $true
+    Escrever-Linha $false ('o serviço não respondeu em {0} s com o ambiente novo: volto o ambiente de antes, e a configuração da central não foi aplicada' -f $EsperaPelaSaudeS)
+    try {
+      $script:Concluido = $false
+      Gravar-AmbienteDoServico $linhasAtuais
+      Reiniciar-OServico
+      $script:Concluido = $true
+      $saude = Esperar-Saude $EsperaPelaSaudeS
+      if ($null -ne $saude) {
+        Escrever-Linha $true ('com o ambiente de antes, o serviço responde: versão {0}' -f $saude.versao)
+      } else {
+        Escrever-Linha $false ('nem com o ambiente de antes o serviço respondeu em {0} s: veja {1}\logs\playout.err.log e rode deploy\conferir.ps1' -f $EsperaPelaSaudeS, $PastaDeDados)
+      }
+    } catch {
+      Escrever-Linha $false ('não consegui voltar o ambiente de antes ({0}): veja o serviço em services.msc e rode deploy\conferir.ps1' -f $_.Exception.Message)
+    }
   }
 
   # --- 5. A central --------------------------------------------------------------------------------------------------
 
   Escrever-Passo 5 ('A resposta da central (GET /api/servicos, até {0} s)' -f $EsperaPelaCentralS)
-  if ($null -eq $saude) {
-    Escrever-Resultado 'pulado: o serviço não respondeu'
+  if ($voltouAoDeAntes) {
+    Escrever-Resultado 'pulado: o ambiente novo não foi aplicado'
   } else {
     $avisos = Esperar-Central $EsperaPelaCentralS
     if ($null -eq $avisos) {
@@ -381,8 +489,10 @@ try {
   }
 
   Write-Host ''
-  if ($codigoDeSaida -ne 0) {
-    Write-Host 'Gravado, mas o serviço ou a central não responderam como deviam: veja as linhas ATENÇÃO acima.' -ForegroundColor Yellow
+  if ($voltouAoDeAntes) {
+    Write-Host 'Nada mudou: o serviço voltou ao ambiente de antes, sem a configuração nova da central. Veja as linhas ATENÇÃO acima.' -ForegroundColor Yellow
+  } elseif ($codigoDeSaida -ne 0) {
+    Write-Host 'Gravado, mas a central não respondeu como devia: veja as linhas ATENÇÃO acima.' -ForegroundColor Yellow
   } elseif ($script:LinhasDeAtencao -gt 0) {
     Write-Host 'Gravado, com atenção (veja acima).' -ForegroundColor Yellow
   } else {

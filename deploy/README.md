@@ -165,9 +165,16 @@ grava é o `deploy\avisos.bat`:
    aparece enquanto você digita ou cola), se esta é a máquina do ar (`producao`) ou uma de teste (`teste`), e o
    **proxy** (mostra o do Windows e o `HTTPS_PROXY` da máquina, se houver). Rodando de novo, Enter mantém o que o
    serviço já tem (a chave, o proxy...), e `nenhum` tira o proxy. Um proxy novo sem usuário leva mais uma pergunta, o
-   usuário, se ele pede um; a senha também não aparece;
-3. grava as variáveis direto no registro, sem mexer nas outras linhas do ambiente do serviço;
-4. para o serviço e liga de novo (ele só lê o ambiente quando sobe) e espera ele responder (até 60 s);
+   usuário, se ele pede um; a senha também não aparece. Uma resposta fora do formato (um endereço com caminho, uma
+   porta fora de 1 a 65535, um caractere que a URL não aceita no usuário ou na senha) é recusada e perguntada de novo,
+   sem voltar à tela;
+3. confere que o Node do serviço sobe com o ambiente novo (roda `node -e 0` com ele, sem mostrar a saída, que pode ter
+   a senha do proxy) e só então grava as variáveis direto no registro, sem mexer nas outras linhas do ambiente do
+   serviço. Se o Node não sobe (um proxy que ele não lê, ou um `HTTP_PROXY` das variáveis do sistema sem `http://`),
+   **não grava nada** e diz isso: o serviço segue como estava;
+4. para o serviço e liga de novo (ele só lê o ambiente quando sobe) e espera ele responder (até 60 s). Se ele não
+   responde, **volta o ambiente de antes**, liga o serviço de novo e espera de novo: a configuração nova da central não
+   fica, e o `avisos.bat` termina em amarelo dizendo isso. Ele nunca deixa o serviço do ar caindo;
 5. espera (até 15 s) o primeiro pedido do serviço à central e mostra como terminou: `ok`, `chave recusada`,
    `monitor não cadastrado` ou `sem resposta desde 10h47`, com o que fazer.
 
@@ -190,9 +197,13 @@ com proxy e um Node mais velho, o `avisos.ps1` avisa. Cuidados:
 - **Só o `HTTPS_PROXY`, nunca o `HTTP_PROXY`:** as chamadas ao vMix e ao NTV-GC são `http://` e não podem passar pelo
   proxy. Se a máquina tem `HTTP_PROXY` (ou `HTTPS_PROXY`) nas variáveis do sistema, o serviço a herda: o `avisos.ps1`
   e o `conferir.ps1` avisam.
-- **Proxy com usuário e senha** (`http://usuario:senha@host:porta`) vale; a senha é tratada como a chave. Na URL, um
-  `@`, `/` ou `#` da senha vai como `%40`, `%2F` ou `%23` (respondendo o usuário e a senha nas perguntas, o script faz
-  isso).
+- **Proxy com usuário e senha:** o jeito mais simples é responder só `http://host:porta` e dar o usuário e a senha nas
+  perguntas seguintes, como são (`DOMINIO\usuario`, uma senha com `%`, `@` ou `:`): o script os põe na URL do proxy
+  codificados. Escrito inteiro na resposta do proxy (`http://usuario:senha@host:porta`), o usuário e a senha só levam
+  letras, números e `- . _ ~ ! $ & ' ( ) * + , ; =`; o resto vai codificado: `%` como `%25`, `\` como `%5C`, `@` como
+  `%40`, `:` como `%3A`, `/` como `%2F`, `#` como `%23` (por exemplo `http://DOMINIO%5Cusuario:s3nh%40@proxy:3128`). Um
+  `%` ou `\` solto, ou uma porta acima de 65535, faria o Node do serviço parar na partida, com o proxy (e a senha) no
+  log: o script recusa. A senha é tratada como a chave.
 - **Proxy que só aceita o login do Windows** (NTLM, Kerberos) o Node não atravessa: peça ao TI para liberar
   `avisos.ntv.tv.br` para esta máquina no proxy.
 - O proxy que o Windows mostra (`netsh winhttp show proxy`) pode não ser o do navegador (Configurações > Rede e
