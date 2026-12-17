@@ -380,6 +380,12 @@ $ChaveDoServico = 'HKLM:\SYSTEM\CurrentControlSet\Services\{0}\Parameters' -f $N
 # são http:// e não podem passar por ele.
 $VariaveisDaCentral = @('AVISOS_URL', 'AVISOS_CHAVE', 'AVISOS_AMBIENTE', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_USE_SYSTEM_CA')
 
+# O proxy: http(s)://[usuario:senha@]host:porta, a porta de 1 a 65535. No usuário e na senha (os dois, ou nenhum), só
+# o que a URL aceita como está (letras, números e - . _ ~ ! $ & ' ( ) * + , ; =) ou %HH: um %, \, @, :, / ou # solto faz
+# o Node do serviço parar na partida, com o proxy (e a senha) no log. O \x27 é a aspa simples. O avisos.ps1 confere as
+# respostas com ele (sem ver a caixa); o Proxy-SemSegredo só mostra o host e a porta do que cabe nele.
+$FormatoDoProxy = '^https?://((?:[a-z0-9._~!$&\x27()*+,;=-]|%[0-9a-f]{2})+:(?:[a-z0-9._~!$&\x27()*+,;=-]|%[0-9a-f]{2})+@)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})/?$'
+
 # As linhas do AppEnvironmentExtra do serviço; nenhuma sem ele (ou sem o serviço). Chame dentro de @(): com uma linha
 # só, a função a devolve sozinha, não numa lista. Elas têm a chave da central: nunca as escreva na tela.
 function Ler-AmbienteDoServico {
@@ -419,18 +425,17 @@ function Valor-NoAmbiente([string[]]$linhas, $nome) {
   return $null
 }
 
-# O proxy sem o usuário e a senha: só "host:porta". Um texto que não se lê como URL não é repetido (pode ter a senha).
+# O proxy sem o usuário e a senha: só "host:porta", e só de um texto inteiro no $FormatoDoProxy (sem o esquema, lido
+# como http://, como o TI às vezes põe nas variáveis do sistema). Qualquer outro é "ilegível" e não é repetido: um @,
+# /, ?, # ou \ solto na senha faria a URL ler um pedaço dela como o host e a porta.
 function Proxy-SemSegredo($proxy) {
-  $proxy = ([string]$proxy).Trim()
-  # Sem o esquema (proxy.emissora:3128, como o TI às vezes põe nas variáveis do sistema), lê como http://.
-  if ($proxy.IndexOf('://') -lt 0) { $proxy = 'http://' + $proxy }
-  $uri = $null
-  if (-not [System.Uri]::TryCreate($proxy, [System.UriKind]::Absolute, [ref]$uri) -or -not $uri.Host) {
+  $texto = ([string]$proxy).Trim()
+  if ($texto.IndexOf('://') -lt 0) { $texto = 'http://' + $texto }
+  if (-not [regex]::IsMatch($texto, $FormatoDoProxy, 'IgnoreCase')) {
     return 'ilegível'
   }
-  # Um @ que a URL não leu como o fim do usuário e da senha (uma senha com /, ? ou #, um DOMINIO\usuario): o "host" e a
-  # "porta" seriam pedaços da senha.
-  if ($proxy.Contains('@') -and -not $uri.UserInfo) {
+  $uri = $null
+  if (-not [System.Uri]::TryCreate($texto, [System.UriKind]::Absolute, [ref]$uri) -or -not $uri.Host) {
     return 'ilegível'
   }
   return ('{0}:{1}' -f $uri.Host, $uri.Port)

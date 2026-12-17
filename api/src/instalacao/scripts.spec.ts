@@ -376,7 +376,10 @@ describe('scripts do Windows (deploy/)', () => {
     });
 
     it('o avisos.ps1 recusa um proxy fora de http(s)://[usuario:senha@]host:porta', () => {
-      const proxy = padraoDoScript('avisos.ps1', 'FormatoDoProxy');
+      // Um só formato, no comum.ps1: o avisos.ps1 confere as respostas com ele, e o Proxy-SemSegredo só mostra o que cabe nele.
+      const proxy = padraoDoScript('comum.ps1', 'FormatoDoProxy');
+      expect(codigo('avisos.ps1')).not.toMatch(/^\s*\$FormatoDoProxy\s*=/m);
+      expect(codigo('comum.ps1')).toMatch(/function Proxy-SemSegredo[\s\S]*?\[regex\]::IsMatch\(\$texto, \$FormatoDoProxy, 'IgnoreCase'\)/);
       for (const bom of [
         'http://proxy.emissora:3128',
         'http://10.0.0.1:8080/',

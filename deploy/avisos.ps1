@@ -51,10 +51,7 @@ $UrlPadrao = 'https://avisos.ntv.tv.br'
 # O endereço da central: http(s)://host[:porta], a porta de 1 a 65535, sem caminho e sem espaço (a conferência não vê
 # a caixa). Um endereço malformado deixaria o ponto Avisos em "sem resposta" para sempre.
 $FormatoDaUrl = '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?/?$'
-# O proxy: http(s)://[usuario:senha@]host:porta, a porta de 1 a 65535. No usuário e na senha (os dois, ou nenhum), só
-# o que a URL aceita como está (letras, números e - . _ ~ ! $ & ' ( ) * + , ; =) ou %HH: um %, \, @, :, / ou # solto faz
-# o Node do serviço parar na partida, com o proxy (e a senha) no log. O \x27 é a aspa simples.
-$FormatoDoProxy = '^https?://((?:[a-z0-9._~!$&\x27()*+,;=-]|%[0-9a-f]{2})+:(?:[a-z0-9._~!$&\x27()*+,;=-]|%[0-9a-f]{2})+@)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?:(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})/?$'
+# O formato do proxy ($FormatoDoProxy) está no comum.ps1: o Proxy-SemSegredo também o usa.
 # O NODE_USE_ENV_PROXY é do Node 24.0 em diante; o NODE_USE_SYSTEM_CA, do 24.6.
 $NodeParaOProxy = [version]'24.6'
 

@@ -401,11 +401,35 @@ Confere 'Resumo: o ambiente padrão e a caixa do nome' (((Resumo-DaCentral @('AV
 Confere 'Resumo: o proxy sem o usuário e a senha' ((Resumo-DaCentral @('AVISOS_URL=https://a', 'AVISOS_CHAVE=ntv_x', 'HTTPS_PROXY=http://u:SECRETA@h.x:3128')) -eq 'central de avisos configurada (producao, proxy h.x:3128)') $null
 Confere 'Proxy-SemSegredo: sem o esquema, lê como http://' ((Proxy-SemSegredo 'proxy.emissora:3128') -eq 'proxy.emissora:3128') $null
 Confere 'Proxy-SemSegredo: ilegível não repete o texto' (((Proxy-SemSegredo 'http://u:SECRETA@h.x:99999') -eq 'ilegível') -and ((Proxy-SemSegredo '') -eq 'ilegível')) $null
-# Um @ que a URL não lê como o fim do usuário e da senha: o "host:porta" seria um pedaço da senha.
-foreach ($ruim in @('http://fulano:1234/x@proxy:3128', 'http://fulano:1234#x@proxy:3128', 'http://fulano:1234?x@proxy:3128', 'fulano:1234/x@proxy:3128', 'http://DOMINIO\fulano:1234@proxy:3128')) {
-  Confere ('Proxy-SemSegredo: {0} é ilegível' -f ($ruim -replace '1234', '****')) ((Proxy-SemSegredo $ruim) -eq 'ilegível') $null
+# Só o texto inteiro no formato do proxy (o $FormatoDoProxy, com o esquema opcional) vira host:porta; o resto, mesmo
+# o que a URL leria, é ilegível: um @, /, ?, # ou \ solto na senha faria do "host" um pedaço dela.
+$ambiguos = @(
+  'http://fulano:Ntv@Senha#1@proxy:3128',
+  'fulano:Ntv@Senha/1@proxy:3128',
+  'http://fulano:Ntv@Senha?1@proxy:3128',
+  'http://fulano:1234/x@proxy:3128',
+  'http://fulano:1234#x@proxy:3128',
+  'http://fulano:1234?x@proxy:3128',
+  'fulano:1234/x@proxy:3128',
+  'DOMINIO\fulano:s@proxy:3128',
+  'http://DOMINIO\fulano:1234@proxy:3128',
+  'http://u:50%off@proxy:3128',
+  'socks5://proxy.emissora:1080'
+)
+foreach ($ruim in $ambiguos) {
+  Confere ('Proxy-SemSegredo: {0} é ilegível' -f $ruim) ((Proxy-SemSegredo $ruim) -eq 'ilegível') $null
 }
-Confere 'Proxy-SemSegredo: com usuário e senha bem escritos, o host:porta' (((Proxy-SemSegredo 'http://u:p%2Fx@proxy.emissora:3128') -eq 'proxy.emissora:3128') -and ((Proxy-SemSegredo 'u:p@proxy.emissora:3128') -eq 'proxy.emissora:3128')) $null
+$legitimos = @(
+  ('proxy.emissora:3128', 'proxy.emissora:3128'),
+  ('http://proxy.emissora:3128/', 'proxy.emissora:3128'),
+  ('http://u:p@proxy.emissora:3128', 'proxy.emissora:3128'),
+  ('https://u:p%40x@proxy.emissora:8443', 'proxy.emissora:8443'),
+  ('u:p@proxy.emissora:3128', 'proxy.emissora:3128'),
+  ('http://u:p%2Fx@proxy.emissora:3128', 'proxy.emissora:3128')
+)
+foreach ($bom in $legitimos) {
+  Confere ('Proxy-SemSegredo: {0} mostra {1}' -f $bom[0], $bom[1]) ((Proxy-SemSegredo $bom[0]) -eq $bom[1]) $null
+}
 Confere 'Valor-NoAmbiente e Nome-DaLinha' (((Valor-NoAmbiente @('X=a=b') 'x') -eq 'a=b') -and ((Nome-DaLinha 'NODE_ENV=production') -eq 'NODE_ENV') -and ((Nome-DaLinha 'sem igual') -eq '')) $null
 
 # --- A parte da central do conferir.ps1 ---------------------------------------------------------------------------
