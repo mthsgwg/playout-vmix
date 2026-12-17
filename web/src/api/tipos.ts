@@ -298,11 +298,23 @@ export interface EstadoDeUmServico {
   motivo: string | null;
 }
 
-/** `api/src/conferencia/conferencia.service.ts`: `GET /api/servicos`; `telegram: null` = não configurado. */
+/**
+ * `api/src/conferencia/conferencia.ts`: o ponto "Avisos" da tela No ar. `ok` `null` é o ponto cinza (desligada ou
+ * aguardando). A URL e a chave da central nunca chegam: só o texto e o motivo.
+ */
+export interface EstadoDaCentralNaTela {
+  ok: boolean | null;
+  /** Como o ponto se diz: 'ok', 'desligada', 'aguardando', 'chave recusada', 'monitor não cadastrado', 'sem resposta desde 10h47'. */
+  texto: string;
+  /** O que fazer, ou por que está assim (a tela o mostra ao passar o mouse). */
+  motivo: string | null;
+}
+
+/** `api/src/conferencia/conferencia.service.ts`: `GET /api/servicos`; a central de avisos vem sempre (desligada é um estado). */
 export interface EstadoDosServicos {
   vmix: EstadoDeUmServico;
   ntvGc: EstadoDeUmServico;
-  telegram: EstadoDeUmServico | null;
+  avisos: EstadoDaCentralNaTela;
 }
 
 /** `api/src/adaptadores/ntv-gc.ts`: um GC padrão do NTV-GC (`GET /api/gcs`). */
@@ -455,7 +467,7 @@ export interface Tempos {
   videoMaximoContingenciaMs: number;
 }
 
-/** `api/src/servico/saude.controller.ts`: `GET /api/configuracao`; Telegram e sinal de vida só dizem se estão configurados. */
+/** `api/src/servico/saude.controller.ts`: `GET /api/configuracao`; a central de avisos só diz se está ligada e o ambiente. */
 export interface ConfiguracaoPublica {
   vmix: {
     url: string;
@@ -467,8 +479,8 @@ export interface ConfiguracaoPublica {
     reabrir: { tarefa: string; programa: string; preset: string } | null;
   };
   ntvGc: { url: string };
-  telegram: { configurado: boolean };
-  sinalDeVida: { configurado: boolean };
+  /** A URL e a chave da central ficam no ambiente do serviço e nunca saem. */
+  avisos: { ligada: boolean; ambiente: string };
   tempos: Tempos;
   servico: { porta: number; banco: string };
   midia: { ffprobe: string; ffmpeg: string; pastas: string[] };

@@ -8,8 +8,8 @@ import { TelaConfiguracoes } from './TelaConfiguracoes';
 
 /**
  * `GET /api/configuracao` como `configuracaoPublica` o monta (`api/src/servico/saude.controller.ts`, `app.spec.ts`): os
- * tempos são os `TEMPOS_PADRAO` do motor (todos, em ms); Telegram e sinal de vida só dizem se estão configurados; a URL
- * já vem sem usuário e senha.
+ * tempos são os `TEMPOS_PADRAO` do motor (todos, em ms); a central de avisos só diz se está ligada e o ambiente (a URL e
+ * a chave nunca saem); a URL do vMix e a do NTV-GC já vêm sem usuário e senha.
  */
 const CONFIG: ConfiguracaoPublica = {
   vmix: {
@@ -24,8 +24,7 @@ const CONFIG: ConfiguracaoPublica = {
     },
   },
   ntvGc: { url: 'http://localhost:3100/api' },
-  telegram: { configurado: true },
-  sinalDeVida: { configurado: true },
+  avisos: { ligada: true, ambiente: 'producao' },
   tempos: {
     avisoSemSinalMs: 120_000,
     reservaAposMs: 300_000,
@@ -118,22 +117,21 @@ describe('Tela Configurações', () => {
     expect(valorDe(await cartao('NTV-GC'), 'Endereço')).toHaveTextContent('http://localhost:3100/api');
   });
 
-  it('avisos: Telegram e sinal de vida dizem "configurado", sem o token nem o endereço', async () => {
+  it('avisos: a central de avisos ligada diz o ambiente, e é a única linha do cartão', async () => {
     abrir();
     const avisos = await cartao('Avisos');
-    expect(within(valorDe(avisos, 'Telegram')).getByText('configurado')).toBeInTheDocument();
-    expect(valorDe(avisos, 'Telegram')).toHaveTextContent('o token não é mostrado');
-    expect(within(valorDe(avisos, 'Sinal de vida externo')).getByText('configurado')).toBeInTheDocument();
-    expect(valorDe(avisos, 'Sinal de vida externo')).toHaveTextContent('o endereço não é mostrado');
+    const central = valorDe(avisos, 'Central de avisos');
+    expect(central).toHaveTextContent('ligada (producao)');
+    expect(central).not.toHaveTextContent('desligada');
+    expect(within(avisos).getAllByRole('term').map((campo) => campo.textContent)).toEqual(['Central de avisos']);
   });
 
-  it('avisos sem Telegram nem sinal de vida: "não configurado", e os avisos vão só para o log', async () => {
-    abrir({ ...CONFIG, telegram: { configurado: false }, sinalDeVida: { configurado: false } });
-    const avisos = await cartao('Avisos');
-    expect(within(valorDe(avisos, 'Telegram')).getByText('não configurado')).toBeInTheDocument();
-    expect(valorDe(avisos, 'Telegram')).toHaveTextContent('os avisos ficam só no log do serviço');
-    expect(within(valorDe(avisos, 'Sinal de vida externo')).getByText('não configurado')).toBeInTheDocument();
-    expect(within(avisos).queryByText('configurado')).toBeNull();
+  it('avisos com a central desligada: "desligada (configure com deploy\\avisos.bat)"', async () => {
+    abrir({ ...CONFIG, avisos: { ligada: false, ambiente: 'producao' } });
+    const central = valorDe(await cartao('Avisos'), 'Central de avisos');
+    expect(central).toHaveTextContent('desligada (configure com deploy\\avisos.bat)');
+    expect(central).not.toHaveTextContent('ligada (producao)');
+    expect(central).not.toHaveTextContent('producao');
   });
 
   it('vídeos: as pastas liberadas, uma por linha, e o ffprobe e o ffmpeg', async () => {

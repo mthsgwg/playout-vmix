@@ -93,7 +93,7 @@ export const useNoAr = () =>
     retry: false,
   });
 
-/** O vMix, o NTV-GC e o Telegram respondem? Pergunta de novo a cada 5 s. */
+/** O vMix, o NTV-GC e a central de avisos respondem? Pergunta de novo a cada 5 s. */
 export const useServicos = () =>
   useQuery({
     queryKey: chaves.servicos,

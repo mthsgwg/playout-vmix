@@ -24,7 +24,7 @@ const t = (horario: string, data = HOJE): number => instante(data, horario);
 const SERVICOS: EstadoDosServicos = {
   vmix: { ok: true, motivo: null },
   ntvGc: { ok: true, motivo: null },
-  telegram: { ok: true, motivo: null },
+  avisos: { ok: true, texto: 'ok', motivo: null },
 };
 const GCS: GcPadrao[] = [{ id: 'gc1', nome: 'Programa C', ativo: true }];
 
@@ -168,13 +168,13 @@ describe('Tela No ar — grade em andamento', () => {
     expect(within(cartao).getByText('05:00')).toBeInTheDocument();
   });
 
-  it('estado dos serviços: verde ou vermelho com o motivo; Telegram não configurado não aparece', async () => {
+  it('estado dos serviços: verde ou vermelho com o motivo', async () => {
     abrir({
       'GET /no-ar': () => noAr(),
       'GET /servicos': () => ({
         vmix: { ok: true, motivo: null },
         ntvGc: { ok: false, motivo: 'não respondeu (tempo esgotado)' },
-        telegram: null,
+        avisos: { ok: true, texto: 'ok', motivo: null },
       }),
     });
     const vmix = await screen.findByText('vMix ok');
@@ -183,12 +183,67 @@ describe('Tela No ar — grade em andamento', () => {
     const ntvGc = screen.getByText('NTV-GC sem resposta');
     expect(ntvGc).toHaveAttribute('title', 'não respondeu (tempo esgotado)');
     expect(ntvGc.querySelector('.bg-red-500')).not.toBeNull();
-    expect(screen.queryByText(/Telegram/)).toBeNull();
   });
 
-  it('Telegram configurado aparece', async () => {
+  it('o ponto Avisos aparece sempre: verde "ok", sem motivo, e é o terceiro e último dos serviços', async () => {
     abrir({ 'GET /no-ar': () => noAr() });
-    expect(await screen.findByText('Telegram ok')).toBeInTheDocument();
+    const avisos = await screen.findByText('Avisos ok');
+    expect(avisos).not.toHaveAttribute('title');
+    expect(avisos.querySelector('.bg-green-500')).not.toBeNull();
+    expect([...avisos.parentElement!.children].map((servico) => servico.textContent?.trim())).toEqual([
+      'vMix ok',
+      'NTV-GC ok',
+      'Avisos ok',
+    ]);
+  });
+
+  it('o ponto Avisos vermelho mostra o texto e, ao passar o mouse, o motivo', async () => {
+    const motivo = 'a central recusou a AVISOS_CHAVE: rode deploy\\avisos.bat com a chave certa';
+    abrir({
+      'GET /no-ar': () => noAr(),
+      'GET /servicos': () => ({ ...SERVICOS, avisos: { ok: false, texto: 'chave recusada', motivo } }),
+    });
+    const avisos = await screen.findByText(/Avisos chave recusada/);
+    expect(avisos).toHaveAttribute('title', motivo);
+    expect(avisos.querySelector('.bg-red-500')).not.toBeNull();
+  });
+
+  it('o ponto Avisos com a central sem resposta diz desde quando', async () => {
+    abrir({
+      'GET /no-ar': () => noAr(),
+      'GET /servicos': () => ({
+        ...SERVICOS,
+        avisos: {
+          ok: false,
+          texto: 'sem resposta desde 10h47',
+          motivo: 'sem internet, proxy errado ou a central fora; os relatos esperam (até 100)',
+        },
+      }),
+    });
+    const avisos = await screen.findByText('Avisos sem resposta desde 10h47');
+    expect(avisos).toHaveAttribute('title', 'sem internet, proxy errado ou a central fora; os relatos esperam (até 100)');
+    expect(avisos.querySelector('.bg-red-500')).not.toBeNull();
+  });
+
+  it('avisos desligada ou aguardando: ponto cinza, o texto e o motivo', async () => {
+    const casos = [
+      { texto: 'desligada', motivo: 'sem AVISOS_URL ou AVISOS_CHAVE no serviço: rode deploy\\avisos.bat' },
+      { texto: 'aguardando', motivo: 'nenhum pedido à central ainda' },
+    ];
+    for (const { texto, motivo } of casos) {
+      instalarApiFalsa({
+        'GET /servicos': () => ({ ...SERVICOS, avisos: { ok: null, texto, motivo } }),
+        'GET /gcs': () => GCS,
+        'GET /no-ar': () => noAr(),
+      });
+      const { unmount } = renderizar(<TelaNoAr />);
+      const avisos = await screen.findByText(`Avisos ${texto}`);
+      expect(avisos).toHaveAttribute('title', motivo);
+      expect(avisos.querySelector('.bg-gray-400')).not.toBeNull();
+      expect(avisos.querySelector('.bg-green-500')).toBeNull();
+      expect(avisos.querySelector('.bg-red-500')).toBeNull();
+      unmount();
+    }
   });
 
   it('grade de hoje: a linha no ar destacada, as que acabaram esmaecidas, pulado, conflito e contingência com a duração', async () => {

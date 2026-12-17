@@ -23,7 +23,7 @@ const COMANDOS: Record<Comando, { url: string; feito: string }> = {
   retomar: { url: '/no-ar/retomar', feito: 'Automação retomada' },
 };
 
-/** Relógio e data do serviço (não do navegador) e o estado de vMix, NTV-GC e Telegram. */
+/** Relógio e data do serviço (não do navegador) e o estado de vMix, NTV-GC e da central de avisos. */
 function Cabecalho({ agora }: { agora: number }) {
   const data = dataDe(agora);
   return (

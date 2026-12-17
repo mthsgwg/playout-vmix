@@ -55,26 +55,8 @@ const Dica = ({ children }: { children: ReactNode }) => (
   <span className="font-sans text-muted-foreground"> ({children})</span>
 );
 
-/** Telegram e sinal de vida só dizem se estão configurados: o token, o chat e o endereço nunca chegam à tela. */
-function Configurado({ configurado, dica, semDica }: { configurado: boolean; dica: string; semDica?: string }) {
-  if (configurado) {
-    return (
-      <>
-        <span>configurado</span>
-        <Dica>{dica}</Dica>
-      </>
-    );
-  }
-  return (
-    <>
-      <span>não configurado</span>
-      {semDica !== undefined && <Dica>{semDica}</Dica>}
-    </>
-  );
-}
-
 function Configuracao({ config }: { config: ConfiguracaoPublica }) {
-  const { vmix, ntvGc, telegram, sinalDeVida, tempos, servico, midia, conferencia } = config;
+  const { vmix, ntvGc, avisos, tempos, servico, midia, conferencia } = config;
   return (
     <div className="max-w-3xl space-y-4">
       <div role="note" className="rounded bg-muted px-4 py-3 text-sm">
@@ -106,15 +88,18 @@ function Configuracao({ config }: { config: ConfiguracaoPublica }) {
         <Campo nome="Endereço">{ntvGc.url}</Campo>
       </Secao>
       <Secao titulo="Avisos">
-        <Campo nome="Telegram">
-          <Configurado
-            configurado={telegram.configurado}
-            dica="o token não é mostrado"
-            semDica="os avisos ficam só no log do serviço"
-          />
-        </Campo>
-        <Campo nome="Sinal de vida externo">
-          <Configurado configurado={sinalDeVida.configurado} dica="o endereço não é mostrado" />
+        <Campo nome="Central de avisos">
+          {avisos.ligada ? (
+            <>
+              <span>ligada</span>
+              <Dica>{avisos.ambiente}</Dica>
+            </>
+          ) : (
+            <>
+              <span>desligada</span>
+              <Dica>{'configure com deploy\\avisos.bat'}</Dica>
+            </>
+          )}
         </Campo>
       </Secao>
       <Secao titulo="Vídeos">
@@ -156,8 +141,8 @@ function Configuracao({ config }: { config: ConfiguracaoPublica }) {
 
 /**
  * A tela "Configurações": a configuração do serviço como o `GET /api/configuracao` a dá, só para ler (a mudança se faz no
- * `playout.config.json`, com o serviço reiniciado). Segredos nunca chegam aqui: Telegram e sinal de vida só dizem se
- * estão configurados.
+ * `playout.config.json`, com o serviço reiniciado). Segredos nunca chegam aqui: a central de avisos só diz se está
+ * ligada e o ambiente (a URL e a chave ficam no ambiente do serviço).
  */
 export function TelaConfiguracoes() {
   const consulta = useConfiguracao();

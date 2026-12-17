@@ -30,7 +30,11 @@ function comQuery() {
 describe('consultas compartilhadas', () => {
   it('cada gancho lê a sua rota', async () => {
     const falsa = instalarApiFalsa({
-      'GET /servicos': () => ({ vmix: { ok: true, motivo: null }, ntvGc: { ok: true, motivo: null }, telegram: null }),
+      'GET /servicos': () => ({
+        vmix: { ok: true, motivo: null },
+        ntvGc: { ok: true, motivo: null },
+        avisos: { ok: null, texto: 'desligada', motivo: null },
+      }),
       'GET /gcs': () => [{ id: 'gc-a', nome: 'GC A', ativo: true }],
       'GET /modelos': () => [{ diaSemana: 0, itens: [], gravacoes: [], versao: null }],
       'GET /grades': ({ params }) => [{ data: params.de, armada: false, itens: 0, primeiro: null }],
@@ -45,6 +49,7 @@ describe('consultas compartilhadas', () => {
     const inputs = renderHook(() => useInputsDoVmix(), { wrapper });
 
     await waitFor(() => expect(servicos.result.current.data?.vmix.ok).toBe(true));
+    expect(servicos.result.current.data?.avisos.texto).toBe('desligada');
     await waitFor(() => expect(gcs.result.current.data?.[0].id).toBe('gc-a'));
     await waitFor(() => expect(modelos.result.current.data).toHaveLength(1));
     await waitFor(() => expect(grades.result.current.data?.[0].data).toBe('2026-12-07'));
