@@ -45,6 +45,8 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
   private gravacoes: Promise<unknown> = Promise.resolve();
   /** Data → o `agora` do último "assumir manual" nesta execução do serviço (o `retomar` tira a data). */
   private readonly manuais = new Map<string, Instante>();
+  /** O banco está falhando (a última gravação falhou, e a falha já foi relatada); uma gravação que dá certo encerra. */
+  private registroEmFalha = false;
 
   constructor(
     @InjectRepository(FatoSalvo) private readonly fatos: Repository<FatoSalvo>,
@@ -344,17 +346,26 @@ export class PlayoutService implements OnModuleInit, BeforeApplicationShutdown, 
 
   /**
    * Põe a gravação no fim da fila. A promessa devolvida é a dessa vez: resolve quando ela termina, com `true` se gravou
-   * (`false`: falhou, e o log já disse), e nunca rejeita.
+   * (`false`: falhou, e o log já disse), e nunca rejeita. A primeira falha de uma sequência vai também à central
+   * (`registroSemGravar`); as seguintes só ao log, até uma gravação dar certo.
    */
   private gravar(data: string, oQue: string, gravacao: () => Promise<unknown>): Promise<boolean> {
     const vez = this.gravacoes.then(gravacao).then(
-      () => true,
+      () => {
+        this.registroEmFalha = false;
+        return true;
+      },
       (erro: unknown) => {
-        escreverNoLog(
-          this.dependencias.log,
-          'erro',
-          `Grade de ${data}: falha ao guardar ${oQue} no banco (${motivoDe(erro)})`,
-        );
+        const linha = `Grade de ${data}: falha ao guardar ${oQue} no banco (${motivoDe(erro)})`;
+        escreverNoLog(this.dependencias.log, 'erro', linha);
+        if (!this.registroEmFalha) {
+          this.registroEmFalha = true;
+          try {
+            this.dependencias.central.relatarFalha({ tipo: 'registroSemGravar', data, detalhe: linha });
+          } catch {
+            // A central nunca lança; se um dia lançar, a fila de gravações não pode rejeitar (as outras dependem dela).
+          }
+        }
         return false;
       },
     );

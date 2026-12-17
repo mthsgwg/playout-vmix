@@ -1,5 +1,7 @@
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from '@nestjs/common';
+import { Falha } from '../adaptadores/central-de-avisos';
 import { escreverNoLog, Registrador } from '../adaptadores/registrador';
+import { Instante } from '../motor';
 
 /**
  * O corpo de todo erro do serviço: `{ statusCode, message: string[] }`, com as linhas em português.
@@ -59,7 +61,15 @@ interface RequisicaoHttp {
   method?: string;
   originalUrl?: string;
   url?: string;
+  /** A rota do Express que casou (`/api/grades/:data`); ausente no erro que vem antes do roteamento. */
+  route?: { path?: string };
 }
+
+/** O mesmo erro (mesmo nome, método e rota) só é relatado de novo à central depois de tanto tempo. */
+export const INTERVALO_DO_MESMO_ERRO_MS = 600_000;
+
+/** A rota de um erro que não passou por uma rota (o 404, o JSON torto): o agrupamento perde a rota. */
+const SEM_ROTA = '(sem rota)';
 
 /**
  * O status 4xx de um erro que o cliente causou e que não é nosso: o de uma `HttpException` ou o do body-parser (JSON
@@ -123,17 +133,29 @@ export function corpoNaoEJson(erro: unknown, _req: unknown, _res: unknown, proxi
  * - Qualquer outra coisa: 500 `erro interno do serviço`, sem detalhe na resposta. A linha no log leva o método, o
  *   caminho (sem a query) e a mensagem do erro, sem a pilha, e com `segredos` (a chave da central de avisos, o
  *   proxy...) trocados por `***`.
+ *
+ * Todo 5xx (o bug e o `falhar(500, ...)`) também vira um relato `erroNoServico` (`opcoes.relatar`): **depois** da
+ * resposta, sem esperar, e um por agrupamento (`<erro>:<método> <rota>`) a cada `INTERVALO_DO_MESMO_ERRO_MS`. O
+ * `detalhe` leva a mensagem e a pilha (ou as linhas do `falhar`) com os `segredos` trocados por `***`; o `contexto`,
+ * só `{ metodo, rota, status }`: nunca o caminho com a query, o corpo nem os cabeçalhos.
  */
 @Catch()
 export class FiltroDeErros implements ExceptionFilter {
   /** Do maior para o menor: um segredo que contém outro (a URL com o token) sai inteiro. */
   private readonly segredos: string[];
+  private readonly relatar: ((falha: Falha) => void) | undefined;
+  private readonly relogio: () => Instante;
+  /** Agrupamento → quando foi relatado pela última vez. Poucas chaves: erros do código × métodos × rotas. */
+  private readonly relatados = new Map<string, Instante>();
 
   constructor(
     private readonly log: Registrador,
     segredos: readonly string[] = [],
+    opcoes: { relatar?: (falha: Falha) => void; relogio?: () => Instante } = {},
   ) {
     this.segredos = segredos.filter((s) => s !== '').sort((a, b) => b.length - a.length);
+    this.relatar = opcoes.relatar;
+    this.relogio = opcoes.relogio ?? (() => Date.now());
   }
 
   catch(erro: unknown, host: ArgumentsHost): void {
@@ -141,7 +163,11 @@ export class FiltroDeErros implements ExceptionFilter {
     const resposta = http.getResponse<RespostaHttp>();
 
     if (erro instanceof FalhaDoServico) {
-      resposta.status(erro.getStatus()).json(erro.getResponse());
+      const status = erro.getStatus();
+      resposta.status(status).json(erro.getResponse());
+      if (status >= 500) {
+        this.relatarErroNoServico(erro, status, http.getRequest<RequisicaoHttp>(), () => this.linhasDe(erro));
+      }
       return;
     }
     const status = statusDoCliente(erro);
@@ -154,6 +180,47 @@ export class FiltroDeErros implements ExceptionFilter {
     const caminho = (requisicao.originalUrl ?? requisicao.url ?? '').split('?')[0];
     escreverNoLog(this.log, 'erro', `Erro interno em ${requisicao.method ?? '?'} ${caminho}: ${this.descrever(erro)}`);
     resposta.status(500).json({ statusCode: 500, message: [ERRO_INTERNO] });
+    this.relatarErroNoServico(erro, 500, requisicao, () => this.pilhaDe(erro));
+  }
+
+  /**
+   * Relata o 5xx à central, no máximo um por agrupamento a cada `INTERVALO_DO_MESMO_ERRO_MS`. Roda depois da resposta
+   * e nunca lança: o que falhar aqui não pode tirar do cliente uma resposta que já saiu.
+   */
+  private relatarErroNoServico(erro: unknown, status: number, requisicao: RequisicaoHttp, detalhe: () => string): void {
+    if (this.relatar === undefined) return;
+    try {
+      const metodo = requisicao.method ?? '?';
+      const caminhoDaRota = requisicao.route?.path;
+      const rota = typeof caminhoDaRota === 'string' ? caminhoDaRota : SEM_ROTA;
+      const agrupamento = this.ocultar(`${erro instanceof Error ? erro.name : 'Erro'}:${metodo} ${rota}`);
+      const agora = this.relogio();
+      const ultimo = this.relatados.get(agrupamento);
+      if (ultimo !== undefined && agora - ultimo < INTERVALO_DO_MESMO_ERRO_MS) return;
+      this.relatados.set(agrupamento, agora);
+      this.relatar({
+        tipo: 'erroNoServico',
+        agrupamento,
+        detalhe: detalhe(),
+        contexto: { metodo, rota, status },
+      });
+    } catch {
+      // A resposta já saiu; um relato que não saiu não tem a quem avisar (e o log é o do erro, já escrito).
+    }
+  }
+
+  /** O `falhar(500, ...)`: as linhas da mensagem juntas por `; `. */
+  private linhasDe(erro: FalhaDoServico): string {
+    const { message } = erro.getResponse() as { message: string[] };
+    return this.ocultar(message.join('; '));
+  }
+
+  /** O bug: `Nome: mensagem` e as linhas `at` da pilha. Um valor lançado que não é um `Error` não é repetido. */
+  private pilhaDe(erro: unknown): string {
+    if (!(erro instanceof Error)) return this.descrever(erro);
+    const cabeca = `${erro.name}: ${erro.message}`;
+    const pilha = erro.stack ?? '';
+    return this.ocultar(pilha === '' ? cabeca : pilha.startsWith(cabeca) ? pilha : `${cabeca}\n${pilha}`);
   }
 
   private descrever(erro: unknown): string {

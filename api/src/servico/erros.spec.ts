@@ -1,6 +1,7 @@
 import { ArgumentsHost, BadRequestException, HttpException, NotFoundException } from '@nestjs/common';
+import { Falha } from '../adaptadores/central-de-avisos';
 import { Registrador } from '../adaptadores/registrador';
-import { corpoNaoEJson, falhar, FalhaDoServico, FiltroDeErros, lerOuFalhar } from './erros';
+import { corpoNaoEJson, falhar, FalhaDoServico, FiltroDeErros, INTERVALO_DO_MESMO_ERRO_MS, lerOuFalhar } from './erros';
 
 /** Um registrador que guarda as linhas, para conferir o que foi (e o que não foi) para o log. */
 function registradorDeTeste(): Registrador & { linhas: string[] } {
@@ -18,8 +19,22 @@ function capturar(acao: () => void): unknown {
   throw new Error('a ação não lançou nada');
 }
 
-/** O que o filtro enxerga de uma requisição Express: método, endereço e a resposta. */
-function chamar(filtro: FiltroDeErros, erro: unknown, requisicao = { method: 'GET', originalUrl: '/api/x?q=1' }) {
+/** O que o filtro enxerga de uma requisição Express: método, endereço, a rota que casou (se casou) e a resposta. */
+interface Requisicao {
+  method?: string;
+  originalUrl?: string;
+  route?: { path?: string };
+  headers?: Record<string, string>;
+  body?: unknown;
+}
+
+/** `ordem`, se vier, recebe `'resposta'` quando a resposta sai (o `json`), para conferir o que vem antes do quê. */
+function chamar(
+  filtro: FiltroDeErros,
+  erro: unknown,
+  requisicao: Requisicao = { method: 'GET', originalUrl: '/api/x?q=1' },
+  ordem: string[] = [],
+) {
   const resposta = { status: 0, corpo: undefined as unknown };
   const res = {
     status(codigo: number) {
@@ -28,6 +43,7 @@ function chamar(filtro: FiltroDeErros, erro: unknown, requisicao = { method: 'GE
     },
     json(corpo: unknown) {
       resposta.corpo = corpo;
+      ordem.push('resposta');
     },
   };
   const host = { switchToHttp: () => ({ getResponse: () => res, getRequest: () => requisicao }) } as unknown as ArgumentsHost;
@@ -178,6 +194,259 @@ describe('FiltroDeErros', () => {
       },
     };
     expect(chamar(new FiltroDeErros(log), new Error('x')).status).toBe(500);
+  });
+});
+
+describe('FiltroDeErros: o 5xx vira relato', () => {
+  const SEGREDO = 'ntv_segredo';
+  const GET_GRADE = { method: 'GET', originalUrl: '/api/grades/2026-12-19?x=1', route: { path: '/api/grades/:data' } };
+  const RESPOSTA_500 = { status: 500, corpo: { statusCode: 500, message: ['erro interno do serviço'] } };
+
+  /** O filtro com a central de mentira e o relógio nas mãos do teste. */
+  function comRelatos(segredos: string[] = [SEGREDO]) {
+    const falhas: Falha[] = [];
+    const relogio = { agora: 0 };
+    const filtro = new FiltroDeErros(registradorDeTeste(), segredos, {
+      relatar: (falha) => falhas.push(falha),
+      relogio: () => relogio.agora,
+    });
+    return { filtro, falhas, relogio };
+  }
+
+  it('500 de um bug: a resposta sai igual e depois um erroNoServico com a rota do Express', () => {
+    const falhas: Falha[] = [];
+    const filtro = new FiltroDeErros(registradorDeTeste(), ['ntv_segredo'], {
+      relatar: (f) => falhas.push(f),
+      relogio: () => 0,
+    });
+    const resposta = chamar(filtro, new TypeError('quebrou ntv_segredo'), {
+      method: 'GET',
+      originalUrl: '/api/grades/2026-12-19',
+      route: { path: '/api/grades/:data' },
+    });
+    expect(resposta).toEqual({ status: 500, corpo: { statusCode: 500, message: ['erro interno do serviço'] } });
+    expect(falhas).toEqual([
+      {
+        tipo: 'erroNoServico',
+        agrupamento: 'TypeError:GET /api/grades/:data',
+        detalhe: expect.stringContaining('TypeError: quebrou ***'),
+        contexto: { metodo: 'GET', rota: '/api/grades/:data', status: 500 },
+      },
+    ]);
+    expect(falhas[0].detalhe).not.toContain('ntv_segredo');
+  });
+
+  it('a pilha vai no detalhe, com os segredos trocados por ***', () => {
+    const { filtro, falhas } = comRelatos();
+    const erro = new Error(`falhou com ${SEGREDO}`);
+    erro.stack = `Error: falhou com ${SEGREDO}\n    at montar (/srv/${SEGREDO}/x.ts:1:1)\n    at rota (/srv/y.ts:2:2)`;
+
+    chamar(filtro, erro, GET_GRADE);
+
+    expect(falhas).toHaveLength(1);
+    expect(falhas[0].detalhe).toBe(
+      'Error: falhou com ***\n    at montar (/srv/***/x.ts:1:1)\n    at rota (/srv/y.ts:2:2)',
+    );
+  });
+
+  it('a pilha de um erro de verdade traz a mensagem uma vez só, seguida das linhas "at"', () => {
+    const { filtro, falhas } = comRelatos();
+
+    chamar(filtro, new RangeError('fora da faixa'), GET_GRADE);
+
+    const linhas = falhas[0].detalhe.split('\n');
+    expect(linhas[0]).toBe('RangeError: fora da faixa');
+    expect(linhas[1]).toMatch(/^\s+at /);
+    expect(falhas[0].detalhe.split('fora da faixa')).toHaveLength(2);
+  });
+
+  it('o erro sem pilha leva só o nome e a mensagem', () => {
+    const { filtro, falhas } = comRelatos();
+    const erro = new Error('sem pilha');
+    erro.stack = undefined;
+
+    chamar(filtro, erro, GET_GRADE);
+
+    expect(falhas[0].detalhe).toBe('Error: sem pilha');
+  });
+
+  it('falhar(500, ...) também relata, com as linhas da mensagem no detalhe', () => {
+    const { filtro, falhas } = comRelatos();
+    const erro = capturar(() => falhar(500, ['o manual valeu mas não foi gravado', `motivo: ${SEGREDO}`]));
+
+    const resposta = chamar(filtro, erro, {
+      method: 'POST',
+      originalUrl: '/api/no-ar/assumir-manual',
+      route: { path: '/api/no-ar/assumir-manual' },
+    });
+
+    expect(resposta).toEqual({
+      status: 500,
+      corpo: { statusCode: 500, message: ['o manual valeu mas não foi gravado', `motivo: ${SEGREDO}`] },
+    });
+    expect(falhas).toEqual([
+      {
+        tipo: 'erroNoServico',
+        agrupamento: 'FalhaDoServico:POST /api/no-ar/assumir-manual',
+        detalhe: 'o manual valeu mas não foi gravado; motivo: ***',
+        contexto: { metodo: 'POST', rota: '/api/no-ar/assumir-manual', status: 500 },
+      },
+    ]);
+  });
+
+  it('sem rota (erro antes do roteamento): rota "(sem rota)"', () => {
+    const { filtro, falhas } = comRelatos();
+
+    chamar(filtro, new Error('quebrou'), { method: 'GET', originalUrl: '/api/x?q=1' });
+
+    expect(falhas).toHaveLength(1);
+    expect(falhas[0].agrupamento).toBe('Error:GET (sem rota)');
+    expect(falhas[0].contexto).toEqual({ metodo: 'GET', rota: '(sem rota)', status: 500 });
+  });
+
+  it('a rota que não é texto (uma expressão regular) também vira "(sem rota)"', () => {
+    const { filtro, falhas } = comRelatos();
+    const requisicao = { method: 'GET', originalUrl: '/api/x', route: { path: /^\/api\/x$/ } } as unknown as Requisicao;
+
+    chamar(filtro, new Error('quebrou'), requisicao);
+
+    expect(falhas[0].contexto).toEqual({ metodo: 'GET', rota: '(sem rota)', status: 500 });
+  });
+
+  it('o que se lança sem ser Error: nome "Erro" e nada do valor lançado', () => {
+    const { filtro, falhas } = comRelatos();
+
+    chamar(filtro, `lançado ${SEGREDO}`, GET_GRADE);
+
+    expect(falhas).toEqual([
+      {
+        tipo: 'erroNoServico',
+        agrupamento: 'Erro:GET /api/grades/:data',
+        detalhe: 'lançaram algo que não é um Error',
+        contexto: { metodo: 'GET', rota: '/api/grades/:data', status: 500 },
+      },
+    ]);
+  });
+
+  it('o contexto leva só método, rota e status: nunca o caminho com a query, o corpo nem os cabeçalhos', () => {
+    const { filtro, falhas } = comRelatos();
+
+    chamar(filtro, new Error('quebrou'), {
+      ...GET_GRADE,
+      headers: { authorization: 'Bearer abc' },
+      body: { senha: 'xyz' },
+    });
+
+    expect(Object.keys(falhas[0].contexto ?? {}).sort()).toEqual(['metodo', 'rota', 'status']);
+    expect(JSON.stringify(falhas[0])).not.toMatch(/Bearer|xyz|2026-12-19|x=1/);
+  });
+
+  it('o mesmo agrupamento a cada 5 s: um relato; passados 10 min, outro', () => {
+    const { filtro, falhas, relogio } = comRelatos();
+
+    for (relogio.agora = 0; relogio.agora < INTERVALO_DO_MESMO_ERRO_MS; relogio.agora += 5_000) {
+      expect(chamar(filtro, new Error('quebrou'), GET_GRADE)).toEqual(RESPOSTA_500);
+    }
+    expect(INTERVALO_DO_MESMO_ERRO_MS).toBe(600_000);
+    expect(falhas).toHaveLength(1); // das 120 chamadas, a primeira
+
+    relogio.agora = INTERVALO_DO_MESMO_ERRO_MS;
+    expect(chamar(filtro, new Error('quebrou'), GET_GRADE)).toEqual(RESPOSTA_500);
+    expect(falhas).toHaveLength(2);
+  });
+
+  it('o intervalo conta do último relato, não da última ocorrência', () => {
+    const { filtro, falhas, relogio } = comRelatos();
+
+    relogio.agora = 0;
+    chamar(filtro, new Error('a'), GET_GRADE); // relata
+    relogio.agora = INTERVALO_DO_MESMO_ERRO_MS - 1;
+    chamar(filtro, new Error('b'), GET_GRADE); // suprimido: não adia o relógio
+    relogio.agora = INTERVALO_DO_MESMO_ERRO_MS;
+    chamar(filtro, new Error('c'), GET_GRADE); // relata
+
+    expect(falhas).toHaveLength(2);
+  });
+
+  it('agrupamentos diferentes (outra rota, outro método, outro erro) relatam cada um o seu', () => {
+    const { filtro, falhas } = comRelatos();
+
+    chamar(filtro, new TypeError('a'), GET_GRADE);
+    chamar(filtro, new TypeError('a'), { ...GET_GRADE, route: { path: '/api/registro/:data' } });
+    chamar(filtro, new TypeError('a'), { ...GET_GRADE, method: 'PUT' });
+    chamar(filtro, new RangeError('a'), GET_GRADE);
+
+    expect(falhas.map((f) => f.agrupamento)).toEqual([
+      'TypeError:GET /api/grades/:data',
+      'TypeError:GET /api/registro/:data',
+      'TypeError:PUT /api/grades/:data',
+      'RangeError:GET /api/grades/:data',
+    ]);
+  });
+
+  it('o 500 do falhar e o de um bug na mesma rota agrupam à parte (o nome do erro difere)', () => {
+    const { filtro, falhas } = comRelatos();
+
+    chamar(filtro, capturar(() => falhar(500, 'não gravou')), GET_GRADE);
+    chamar(filtro, new Error('bug'), GET_GRADE);
+
+    expect(falhas.map((f) => f.agrupamento)).toEqual([
+      'FalhaDoServico:GET /api/grades/:data',
+      'Error:GET /api/grades/:data',
+    ]);
+  });
+
+  it('4xx e FalhaDoServico 4xx não relatam', () => {
+    const { filtro, falhas } = comRelatos();
+
+    chamar(filtro, capturar(() => falhar(409, 'conflito')), GET_GRADE);
+    chamar(filtro, capturar(() => falhar(422, ['a', 'b'])), GET_GRADE);
+    chamar(filtro, new NotFoundException('Cannot GET /api/x'), GET_GRADE);
+    chamar(filtro, new BadRequestException('Unexpected token'), GET_GRADE);
+    chamar(filtro, Object.assign(new Error('grande'), { status: 413, expose: true }), GET_GRADE);
+
+    expect(falhas).toEqual([]);
+  });
+
+  it('o relato vem depois da resposta', () => {
+    const ordem: string[] = [];
+    const filtro = new FiltroDeErros(registradorDeTeste(), [], {
+      relatar: () => ordem.push('relato'),
+      relogio: () => 0,
+    });
+
+    chamar(filtro, new Error('quebrou'), GET_GRADE, ordem);
+    chamar(filtro, capturar(() => falhar(500, 'não gravou')), GET_GRADE, ordem);
+
+    expect(ordem).toEqual(['resposta', 'relato', 'resposta', 'relato']);
+  });
+
+  it('o relato que falha não derruba a resposta nem o filtro', () => {
+    const filtro = new FiltroDeErros(registradorDeTeste(), [], {
+      relatar: () => {
+        throw new Error('central caiu');
+      },
+      relogio: () => 0,
+    });
+
+    expect(chamar(filtro, new Error('quebrou'), GET_GRADE)).toEqual(RESPOSTA_500);
+    expect(chamar(filtro, new Error('quebrou'), GET_GRADE)).toEqual(RESPOSTA_500);
+  });
+
+  it('sem `relatar`, só responde e escreve no log', () => {
+    const log = registradorDeTeste();
+
+    expect(chamar(new FiltroDeErros(log, [SEGREDO]), new Error('quebrou'), GET_GRADE)).toEqual(RESPOSTA_500);
+    expect(log.linhas).toHaveLength(1);
+  });
+
+  it('o 500 que o relato conta é o da resposta, mesmo vindo de uma HttpException 5xx', () => {
+    const { filtro, falhas } = comRelatos();
+
+    chamar(filtro, new HttpException('Service Unavailable', 503), GET_GRADE);
+
+    expect(falhas[0].contexto).toEqual({ metodo: 'GET', rota: '/api/grades/:data', status: 500 });
+    expect(falhas[0].agrupamento).toBe('HttpException:GET /api/grades/:data');
   });
 });
 

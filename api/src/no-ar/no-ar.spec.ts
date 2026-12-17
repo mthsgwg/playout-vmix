@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { CentralDeAvisos } from '../adaptadores/central-de-avisos';
+import { CentralFalsa } from '../adaptadores/testes/central-falsa';
 import { GradeEntidade } from '../grades/grade.entity';
 import { ModeloEntidade } from '../grades/modelo.entity';
 import { paraGradeDoMotor } from '../grades/para-o-motor';
@@ -1061,6 +1062,72 @@ describe('no ar (o runtime dentro do serviço)', () => {
     ]);
     // O motor segue com os dois.
     expect(servico.playout.runtime.motor?.fatos()).toHaveLength(2);
+  });
+
+  it('o banco que falha: um registroSemGravar com a data; seguida, nenhum; depois de gravar, de novo', async () => {
+    const central = new CentralFalsa();
+    const linhas: string[] = [];
+    const servico = await subir(iso(SABADO, '09:55:00'), {
+      dependencias: { central, log: { info: (m) => linhas.push(`info: ${m}`), erro: (m) => linhas.push(`erro: ${m}`) } },
+    });
+    await armar(servico, SABADO, [missa()]);
+    await servico.ciclo(t('09:55'));
+    const insert = jest.spyOn(servico.fatos, 'insert');
+    const sinal = async (presente: boolean, hora: string): Promise<void> => {
+      servico.rt.sinais.definir('KEY-SRT', presente);
+      await servico.ler(t(hora));
+      await servico.playout.esperarGravacoes();
+    };
+
+    // A primeira falha relata; a seguinte (ainda sem gravar) só vai para o log.
+    insert.mockRejectedValueOnce(new Error('disco cheio')).mockRejectedValueOnce(new Error('disco cheio de novo'));
+    await sinal(true, '10:00');
+    expect(central.falhas).toEqual([
+      {
+        tipo: 'registroSemGravar',
+        data: SABADO,
+        detalhe: `Grade de ${SABADO}: falha ao guardar fatos no banco (disco cheio)`,
+      },
+    ]);
+    await sinal(false, '10:01');
+    expect(central.falhas).toHaveLength(1);
+    expect(linhas.filter((l) => l.startsWith('erro: Grade de'))).toHaveLength(2);
+
+    // Uma gravação que dá certo encerra a sequência; a falha seguinte relata de novo.
+    await sinal(true, '10:02');
+    expect(central.falhas).toHaveLength(1);
+    insert.mockRejectedValueOnce(new Error('banco travado'));
+    await sinal(false, '10:03');
+    expect(central.falhas).toEqual([
+      expect.objectContaining({ tipo: 'registroSemGravar' }),
+      {
+        tipo: 'registroSemGravar',
+        data: SABADO,
+        detalhe: `Grade de ${SABADO}: falha ao guardar fatos no banco (banco travado)`,
+      },
+    ]);
+  });
+
+  it('a central que lança ao relatar o registroSemGravar não quebra a fila de gravações', async () => {
+    const central = new CentralFalsa();
+    jest.spyOn(central, 'relatarFalha').mockImplementation(() => {
+      throw new Error('central quebrou');
+    });
+    const servico = await subir(iso(SABADO, '09:55:00'), { dependencias: { central } });
+    await armar(servico, SABADO, [missa()]);
+    await servico.ciclo(t('09:55'));
+    jest.spyOn(servico.fatos, 'insert').mockRejectedValueOnce(new Error('disco cheio'));
+
+    servico.rt.sinais.definir('KEY-SRT', true);
+    await servico.ler(t('10:00'));
+    servico.rt.sinais.definir('KEY-SRT', false);
+    await servico.ler(t('10:01'));
+    await servico.playout.esperarGravacoes();
+
+    // A primeira gravação falhou e a central lançou; a segunda entrou normalmente.
+    expect((await servico.fatos.find()).map((f) => f.fato)).toEqual([
+      { tipo: 'sinal', input: 'KEY-SRT', presente: false, em: t('10:01') },
+    ]);
   });
 
   it('gravações em fila: a seguinte espera a anterior, e os fatos ficam na ordem do motor', async () => {

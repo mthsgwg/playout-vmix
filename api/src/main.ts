@@ -4,6 +4,7 @@ import { OpcoesDaCentral } from './adaptadores/central-de-avisos';
 import { escreverNoLog, registradorConsole } from './adaptadores/registrador';
 import { camposObsoletos, lerConfig, textoDoCampoObsoleto } from './runtime/config';
 import { lerJson } from './runtime/ensaio';
+import { segredosDoAmbiente } from './segredos-do-ambiente';
 import { criarApp } from './servico/app';
 
 const CONFIG_PADRAO = 'playout.config.json';
@@ -20,13 +21,6 @@ const centralDoAmbiente = (): OpcoesDaCentral => ({
   chave: process.env.AVISOS_CHAVE,
   ambiente: process.env.AVISOS_AMBIENTE,
 });
-
-/**
- * Os segredos do ambiente que o log esconde: o proxy (que o próprio Node segue, com `NODE_USE_ENV_PROXY`) pode ter
- * usuário e senha. Só é lido para isso.
- */
-const segredosDoAmbiente = (): string[] =>
-  [process.env.HTTPS_PROXY ?? process.env.https_proxy].filter((s): s is string => s !== undefined);
 
 const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.message : String(erro));
 
@@ -52,7 +46,7 @@ async function iniciar(): Promise<void> {
     banco: config.servico.banco,
     web: pastaDaWeb(),
     avisos: centralDoAmbiente(),
-    segredos: segredosDoAmbiente(),
+    segredos: segredosDoAmbiente(process.env),
   });
   app.enableShutdownHooks();
   await app.listen(config.servico.porta, '0.0.0.0');

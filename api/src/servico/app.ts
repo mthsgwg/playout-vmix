@@ -277,7 +277,12 @@ export async function criarApp(opcoes: OpcoesApp): Promise<INestApplication> {
   app.use(corpoNaoEJson);
   if (web !== null) app.use(servirAWeb(web));
   app.setGlobalPrefix('api');
-  app.useGlobalFilters(new FiltroDeErros(dependencias.log, segredosDe(opcoes)));
+  app.useGlobalFilters(
+    new FiltroDeErros(dependencias.log, segredosDe(opcoes), {
+      relatar: (falha) => dependencias.central.relatarFalha(falha),
+      relogio: dependencias.relogio,
+    }),
+  );
   await app.init();
   return app;
 }

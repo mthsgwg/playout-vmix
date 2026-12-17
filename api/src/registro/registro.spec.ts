@@ -1,5 +1,6 @@
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { CentralFalsa } from '../adaptadores/testes/central-falsa';
 import { GradeEntidade } from '../grades/grade.entity';
 import { somarDias } from '../grades/horarios';
 import { ItemDia } from '../grades/tipos';
@@ -153,11 +154,11 @@ describe('registro do que foi ao ar', () => {
     for (const aberto of abertos.splice(0)) await aberto.fechar();
   });
 
-  async function subir(agora: string): Promise<Servico> {
+  async function subir(agora: string, central: CentralFalsa = new CentralFalsa()): Promise<Servico> {
     const rt = criarRuntimeDeTeste();
     const teste = await criarAppDeTeste({
       agora,
-      dependencias: { criarRuntime: rt.criarRuntime, avisos: rt.avisos, arquivos, midia },
+      dependencias: { criarRuntime: rt.criarRuntime, avisos: rt.avisos, arquivos, midia, central },
     });
     abertos.push(teste);
     const grades = teste.app.get<Repository<GradeEntidade>>(getRepositoryToken(GradeEntidade));
@@ -590,6 +591,52 @@ describe('registro do que foi ao ar', () => {
 
       expect(resposta.status).toBe(500);
       expect(resposta.body).toEqual(ERRO_INTERNO);
+    });
+
+    it('o 500 vira um erroNoServico na central, com a rota do Express e não o caminho', async () => {
+      const central = new CentralFalsa();
+      const servico = await subir(DEPOIS, central);
+      await servico.armar(SABADO, [{ ...gravado('a', 'Jornal', 30, '09:00:00'), congelado: null }]);
+
+      const resposta = await servico.registro(SABADO);
+
+      expect(resposta.status).toBe(500);
+      expect(resposta.body).toEqual(ERRO_INTERNO);
+      expect(central.falhas).toEqual([
+        {
+          tipo: 'erroNoServico',
+          agrupamento: expect.stringMatching(/^\w+:GET \/api\/registro\/:data$/),
+          detalhe: expect.any(String),
+          contexto: { metodo: 'GET', rota: '/api/registro/:data', status: 500 },
+        },
+      ]);
+      expect(JSON.stringify(central.falhas)).not.toContain(SABADO); // a data da URL não vai: só a rota
+    });
+
+    it('o mesmo 500 repetido: um relato; passados 10 min no relógio do serviço, outro', async () => {
+      const central = new CentralFalsa();
+      const servico = await subir(DEPOIS, central);
+      await servico.armar(SABADO, [{ ...gravado('a', 'Jornal', 30, '09:00:00'), congelado: null }]);
+
+      for (let i = 0; i < 3; i++) {
+        expect((await servico.registro(SABADO)).status).toBe(500);
+        servico.teste.relogio.avancar(5_000);
+      }
+      expect(central.falhas).toHaveLength(1);
+
+      servico.teste.relogio.avancar(600_000);
+      expect((await servico.registro(SABADO)).status).toBe(500);
+      expect(central.falhas).toHaveLength(2);
+    });
+
+    it('o 404 e o 400 do registro não relatam', async () => {
+      const central = new CentralFalsa();
+      const servico = await subir(DEPOIS, central);
+
+      expect((await servico.registro(SABADO)).status).toBe(404);
+      expect((await servico.registro('ontem')).status).toBe(400);
+
+      expect(central.falhas).toEqual([]);
     });
   });
 
