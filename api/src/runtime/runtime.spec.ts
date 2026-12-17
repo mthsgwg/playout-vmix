@@ -1308,34 +1308,103 @@ describe('Runtime — falhas relatadas à central', () => {
     ]);
   });
 
+  it('o registroSemGravar leva a data que o gancho recebe, não a da grade em andamento', async () => {
+    let falhar = false;
+    const vigia = new VigiaFalso();
+    const { runtime, fonte, central, detectores, ciclo, ler } = montar(gradeL(), {
+      vigia,
+      aoAcrescentarFatos: () => {
+        if (falhar) throw new Error('disco cheio');
+      },
+      aoAvisar: () => {
+        if (falhar) throw new Error('banco fora');
+      },
+    });
+    await ciclo(h('09:50'));
+    await ler(h('09:50'));
+    await runtime.vigiar(h('09:50') + 500);
+    const detectorDo29 = detectores[0];
+    const vigiaDo29 = vigia.ultimo.ctx;
+    // O dia 29 encerra (30 min depois do fim, o prazo para fechar) e o motor do dia 30 já nasceu.
+    await ciclo(h('11:30'));
+    expect(runtime.motor).toBeNull();
+    fonte.grade = grade([gravado('B', 30, '2026-11-30 10:00')], [], '2026-11-30');
+    await ciclo(h('2026-11-30 09:55'));
+    expect(runtime.dataEmAndamento).toBe('2026-11-30');
+
+    // Uma decisão do detector e um aviso do vigia do dia 29 que chegam agora, com o banco fora.
+    falhar = true;
+    detectorDo29.decidir('SRT-1', true, h('2026-11-30 09:56'));
+    vigiaDo29.avisar({ chave: 'vmix:inicio:1', tipo: 'vmixFora', texto: '10h05 — vMix fechou', em: h('10:05') });
+    await esvaziar();
+    expect(central.falhas).toEqual([
+      { tipo: 'registroSemGravar', data: DATA, detalhe: 'Gancho de fatos falhou: disco cheio' },
+      { tipo: 'registroSemGravar', data: DATA, detalhe: 'Gancho de avisos falhou: banco fora' },
+    ]);
+  });
+
   it('o primeiro motor do processo que nasce de sementes com fatos: um reinicioNaGrade com a data', async () => {
-    const { central, ciclo } = montar(gradeL(), {
+    // O serviço volta às 10:30:58, no meio da live: o relato só sai no primeiro tick bom, que espera a decisão de sinal
+    // da live (até 5 s), e leva a hora dele.
+    const { runtime, central, ciclo } = montar(gradeL(), {
       sementes: () => ({ fatos: [sinal('SRT-1', true, '10:00')], avisosEmitidos: [], manual: false }),
     });
-    await ciclo(h('10:30'));
+    await ciclo(h('10:30:58'));
+    expect(runtime.motor).not.toBeNull();
+    expect(central.falhas).toEqual([]);
+
+    await ciclo(h('10:31:03'));
     expect(central.falhas).toEqual([
       {
         tipo: 'reinicioNaGrade',
         data: DATA,
-        detalhe: '10h30 — o playout voltou no meio da grade e retomou de onde parou',
+        detalhe: '10h31 — o playout voltou no meio da grade e retomou de onde parou',
       },
     ]);
     // Os ciclos seguintes do mesmo motor não relatam de novo.
-    await ciclo(h('10:30') + 250);
+    await ciclo(h('10:31:03') + 250);
     expect(central.falhas).toHaveLength(1);
   });
 
+  it('o reinício no preparo ou depois do fim da grade, mesmo com fatos: nenhum reinicioNaGrade', async () => {
+    const comFatos = {
+      sementes: () => ({ fatos: [sinal('SRT-1', true, '09:51')], avisosEmitidos: [], manual: false }),
+    };
+    // No preparo (09:55): o motor nasce, tica e leva a grade inteira sem relatar.
+    const preparo = montar(gradeA(), comFatos);
+    for (const t of [h('09:55'), h('10:00'), h('10:15')]) await preparo.ciclo(t);
+    expect(preparo.runtime.motor).not.toBeNull();
+    expect(preparo.central.falhas).toEqual([]);
+
+    // Bem depois do fim (a live das 10:00 às 11:00; o serviço volta às 15:00): o motor fecha a grade no primeiro ciclo.
+    const depois = montar(gradeL(), comFatos);
+    await depois.ciclo(h('15:00'));
+    expect(depois.runtime.motor).toBeNull();
+    expect(depois.central.falhas).toEqual([]);
+
+    // Logo depois do fim (A acabou às 10:30), com o vMix sem responder: a Rede Minas não entra e o motor segue, depois
+    // dos primeiros ticks bons, tentando fechar a grade. Também não é um reinício no meio dela.
+    const fechando = montar(gradeA(), comFatos);
+    fechando.vmix.semRespostaEntre(h('10:00'), h('11:00'));
+    await fechando.ciclo(h('10:40'));
+    await fechando.ciclo(h('10:40') + 250);
+    expect(fechando.runtime.motor).not.toBeNull();
+    expect(fechando.central.falhas).toEqual([]);
+  });
+
   it('sementes sem fatos, sem sementes, ou o segundo motor do mesmo processo: nenhum reinicioNaGrade', async () => {
-    const semFatos = montar(gradeL(), { sementes: () => ({ fatos: [], avisosEmitidos: [], manual: false }) });
-    const nulas = montar(gradeL(), { sementes: () => null });
-    const ausentes = montar(gradeL());
-    const quebradas = montar(gradeL(), {
+    // No meio da grade (A vai das 10:00 às 10:30): o motor nasce e tica no mesmo ciclo.
+    const semFatos = montar(gradeA(), { sementes: () => ({ fatos: [], avisosEmitidos: [], manual: false }) });
+    const nulas = montar(gradeA(), { sementes: () => null });
+    const ausentes = montar(gradeA());
+    const quebradas = montar(gradeA(), {
       sementes: () => {
         throw new Error('banco fora');
       },
     });
     for (const caso of [semFatos, nulas, ausentes, quebradas]) {
-      await caso.ciclo(h('10:30'));
+      await caso.ciclo(h('10:15'));
+      await caso.ciclo(h('10:15') + 250);
       expect(caso.runtime.motor).not.toBeNull();
       expect(caso.central.falhas).toEqual([]);
     }
@@ -1353,6 +1422,7 @@ describe('Runtime — falhas relatadas à central', () => {
     fatos = [sinal('SRT-1', true, '14:10')];
     fonte.grade = grade([gravado('b', 30, '16:00')]);
     await ciclo(h('16:05'));
+    await ciclo(h('16:05') + 250);
     expect(runtime.motor!.fatos()).toEqual(fatos);
     expect(central.falhas).toEqual([]);
   });

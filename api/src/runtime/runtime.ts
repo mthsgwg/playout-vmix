@@ -115,8 +115,9 @@ const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.messag
 
 /**
  * Uma falha que se repete a cada volta de um laço (a cada 250 ms): vai para o log a primeira da sequência e a volta
- * ao normal, não cada uma. Com `aoComecar`, a primeira da sequência também vai para ele, com a mesma linha do log (o
- * relato à central: um por sequência, de novo só depois de uma volta). `aoComecar` não pode lançar.
+ * ao normal, não cada uma. Com `aoComecar`, a primeira da sequência também vai para ele, com a mesma linha do log e a
+ * `data` da grade que quem falhou passou (o relato à central: um por sequência, de novo só depois de uma volta).
+ * `aoComecar` não pode lançar.
  */
 class SequenciaDeFalhas {
   private emFalha = false;
@@ -125,15 +126,15 @@ class SequenciaDeFalhas {
     private readonly log: Registrador,
     private readonly textoDaFalha: (motivo: string) => string,
     private readonly textoDaVolta: string,
-    private readonly aoComecar?: (texto: string) => void,
+    private readonly aoComecar?: (texto: string, data?: string) => void,
   ) {}
 
-  falhou(erro: unknown): void {
+  falhou(erro: unknown, data?: string): void {
     if (this.emFalha) return;
     this.emFalha = true;
     const texto = this.textoDaFalha(motivoDe(erro));
     escreverNoLog(this.log, 'erro', texto);
-    this.aoComecar?.(texto);
+    this.aoComecar?.(texto, data);
   }
 
   passou(): void {
@@ -177,6 +178,16 @@ interface Corrente {
   primeiraLeituraConcluida: boolean;
   /** A posição do vídeo da vez da lista da contingência no programa: parada com a lista tocando é sem leitura. */
   posicaoDaContingencia: PosicaoParada;
+  /**
+   * O motor nasceu de um reinício no meio da grade (o primeiro do processo, de sementes com fatos, entre o início e o
+   * fim dela): o relato sai no primeiro tick bom, se o motor seguir corrente depois dele (`avancar`).
+   */
+  reinicioPendente: boolean;
+}
+
+/** O fim da grade pela linha do tempo do motor (com os fatos que ele tem): o fim da última janela. */
+function fimDaGrade(motor: Motor): Instante {
+  return Math.max(...motor.linha().janelas.map((janela) => janela.fim));
 }
 
 /** Início do primeiro item; sem um fixo no começo a grade é inválida e o motor, ao nascer, diz por quê. */
@@ -282,11 +293,11 @@ export class Runtime {
     this.aoAvisar = deps.aoAvisar?.bind(deps);
     this.relogio = deps.relogio ?? Date.now;
     // As sequências que vão à central: a primeira falha de cada uma vira um relato, com a linha do log e a data da
-    // grade em andamento.
+    // grade de quem falhou (não a da grade corrente: um fato ou uma leitura pode chegar depois do fim da sua).
     const relatarComo =
       (tipo: TipoFalha) =>
-      (texto: string): void =>
-        this.relatar({ tipo, detalhe: texto, data: this.corrente?.data });
+      (texto: string, data?: string): void =>
+        this.relatar({ tipo, detalhe: texto, data });
     this.falhaCiclo = new SequenciaDeFalhas(
       this.log,
       (motivo) => `Ciclo do relógio falhou: ${motivo}`,
@@ -468,7 +479,7 @@ export class Runtime {
       await corrente.detector.observar(estado, agora);
       this.falhaDetector.passou();
     } catch (erro) {
-      this.falhaDetector.falhou(erro);
+      this.falhaDetector.falhou(erro, corrente.data);
     } finally {
       corrente.detectandoDesde = null;
       this.lendo = false;
@@ -570,7 +581,7 @@ export class Runtime {
       await vigia.passo(agora, this.contextoDoVigia(corrente, agora));
       this.falhaVigia.passou();
     } catch (erro) {
-      this.falhaVigia.falhou(erro);
+      this.falhaVigia.falhou(erro, corrente.data);
     }
   }
 
@@ -620,7 +631,8 @@ export class Runtime {
 
   /**
    * Motor da grade armada, se chegou o preparo e o trecho dela não encerrou; grade que o motor recusa encerra o trecho.
-   * O primeiro motor do processo que nasce de sementes com fatos é um reinício no meio da grade: vai para a central.
+   * O primeiro motor do processo que nasce de sementes com fatos entre o início e o fim da grade é um reinício no meio
+   * dela: o relato fica pendente até o primeiro tick bom (`reinicioPendente`).
    */
   private criarMotor(agora: Instante): Corrente | null {
     const grade = this.fonte.gradeEm(agora);
@@ -651,15 +663,10 @@ export class Runtime {
     const detector = this.criarDetector(inputs, (input, presente, em) => motor.observarSinal(input, presente, em));
 
     escreverNoLog(this.log, 'info', `Grade de ${grade.data}: motor criado (primeiro item às ${hora(inicio)})`);
-    // Um trecho novo (ou a grade seguinte) no mesmo processo não é um reinício, mesmo com os fatos de antes nas
-    // sementes.
-    if (!this.motorJaCriado && (sementes?.fatos.length ?? 0) > 0) {
-      this.relatar({
-        tipo: 'reinicioNaGrade',
-        data: grade.data,
-        detalhe: `${hora(agora)} — o playout voltou no meio da grade e retomou de onde parou`,
-      });
-    }
+    // Não é um reinício no meio da grade: um trecho novo (ou a grade seguinte) no mesmo processo, mesmo com os fatos de
+    // antes nas sementes; o motor que nasce no preparo; o que nasce depois do fim, só para fechar a grade.
+    const reinicioPendente =
+      !this.motorJaCriado && (sementes?.fatos.length ?? 0) > 0 && agora >= inicio && agora < fimDaGrade(motor);
     this.motorJaCriado = true;
     // Pedidos de um motor anterior não valem para este; a varredura vem depois do primeiro tick.
     this.estadoDesconhecidoPedido = false;
@@ -687,6 +694,7 @@ export class Runtime {
       respondeuAte: null,
       primeiraLeituraConcluida: false,
       posicaoDaContingencia: new PosicaoParada(),
+      reinicioPendente,
     };
   }
 
@@ -724,7 +732,7 @@ export class Runtime {
       this.aoAcrescentarFatos(data, fatos);
       this.falhaGanchoDeFatos.passou();
     } catch (erro) {
-      this.falhaGanchoDeFatos.falhou(erro);
+      this.falhaGanchoDeFatos.falhou(erro, data);
     }
   }
 
@@ -743,7 +751,7 @@ export class Runtime {
             aoAvisar(data, aviso);
             this.falhaGanchoDeAvisos.passou();
           } catch (erro) {
-            this.falhaGanchoDeAvisos.falhou(erro);
+            this.falhaGanchoDeAvisos.falhou(erro, data);
           }
           return this.portas.avisos.enviar(aviso, data);
         },
@@ -840,6 +848,16 @@ export class Runtime {
     if (motor.encerrado(agora)) {
       this.encerrar(corrente);
       return;
+    }
+    // O reinício no meio da grade se confirma no primeiro tick bom de um motor que segue corrente: o que fecha a grade
+    // nele não relata nada.
+    if (tickOk && corrente.reinicioPendente && this.corrente === corrente) {
+      corrente.reinicioPendente = false;
+      this.relatar({
+        tipo: 'reinicioNaGrade',
+        data: corrente.data,
+        detalhe: `${hora(agora)} — o playout voltou no meio da grade e retomou de onde parou`,
+      });
     }
     // As cargas que o tick pediu já estão na fila do adaptador, à frente da varredura: o que o motor adota não é órfão.
     // Em manual o tick não recarrega nada, então a varredura espera.
