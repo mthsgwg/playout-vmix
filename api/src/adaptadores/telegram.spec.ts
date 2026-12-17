@@ -8,7 +8,7 @@ const TOKEN = '123456:AAE-segredo_do_bot';
 const CHAT = '-1001234567890';
 const CAMINHO = `/bot${TOKEN}/sendMessage`;
 
-const aviso = (texto: string, em = 0): Aviso => ({ chave: texto, texto, em });
+const aviso = (texto: string, em = 0): Aviso => ({ chave: texto, texto, em, tipo: 'falhou' });
 
 function logFalso(): { log: Registrador; linhas: string[]; erros: string[]; infos: string[] } {
   const erros: string[] = [];

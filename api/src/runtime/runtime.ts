@@ -572,7 +572,7 @@ export class Runtime {
 
     let motor: Motor;
     try {
-      motor = new Motor(grade, this.portasDeAvisos(grade.data), this._tempos, {
+      motor = new Motor(grade, this.portasDeAvisos(), this._tempos, {
         sementes: this.lerSementes(grade.data),
         aoAcrescentarFatos: (fatos) => this.entregarFatos(grade.data, fatos),
       });
@@ -646,21 +646,24 @@ export class Runtime {
     }
   }
 
-  /** As portas do motor da data: cada aviso passa por `aoAvisar` antes da porta de avisos, que o recebe mesmo assim. */
-  private portasDeAvisos(data: string): PortasMotor {
+  /**
+   * As portas do motor: cada aviso passa por `aoAvisar` antes da porta de avisos, que o recebe mesmo assim. A data da
+   * grade vem com o aviso (o motor passa a da sua grade; o vigia, a da grade corrente) e segue para as duas.
+   */
+  private portasDeAvisos(): PortasMotor {
     const aoAvisar = this.aoAvisar;
     if (!aoAvisar) return this.portas;
     return {
       ...this.portas,
       avisos: {
-        enviar: (aviso) => {
+        enviar: (aviso, data) => {
           try {
             aoAvisar(data, aviso);
             this.falhaGanchoDeAvisos.passou();
           } catch (erro) {
             this.falhaGanchoDeAvisos.falhou(erro);
           }
-          return this.portas.avisos.enviar(aviso);
+          return this.portas.avisos.enviar(aviso, data);
         },
       },
     };
@@ -719,7 +722,7 @@ export class Runtime {
     const naoSaiu = (erro: unknown): void =>
       escreverNoLog(this.log, 'erro', `Aviso do vigia do vMix não saiu: ${motivoDe(erro)}`);
     try {
-      this.portasDeAvisos(data).avisos.enviar(aviso).catch(naoSaiu);
+      this.portasDeAvisos().avisos.enviar(aviso, data).catch(naoSaiu);
     } catch (erro) {
       naoSaiu(erro);
     }

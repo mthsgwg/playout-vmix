@@ -132,7 +132,7 @@ describe('agenda: as tarefas de um instante', () => {
 
 describe('agenda: o serviço', () => {
   // O mundo de fora, falso: nenhum teste chega ao disco, ao ffprobe, ao vMix, ao NTV-GC nem ao Telegram.
-  const avisos = { enviar: jest.fn<Promise<void>, [Aviso]>() } satisfies PortaAvisos;
+  const avisos = { enviar: jest.fn<Promise<void>, [Aviso, string]>() } satisfies PortaAvisos;
   const arquivos = {
     info: jest.fn(async (caminho: string) => {
       throw new Error(`o arquivo "${caminho}" não existe`);
@@ -337,9 +337,11 @@ describe('agenda: o serviço', () => {
         [
           {
             chave: 'agenda:naoArmada:2026-12-12',
+            tipo: 'gradeNaoArmada',
             texto: '09h00 — a grade de sábado 12/12 não está armada: às 10h00 (primeiro item) a Rede Minas segue no ar',
             em: em(SABADO, '09:00:00'),
           },
+          SABADO,
         ],
       ]);
       expect(conferir).not.toHaveBeenCalled();

@@ -1,7 +1,7 @@
 import { escreverNoLog, Registrador } from '../adaptadores/registrador';
 import { EstadoVmix } from '../adaptadores/vmix/estado-vmix';
 import { OlharDoWindows } from '../adaptadores/windows/windows-do-vmix';
-import { Aviso, hora, Instante } from '../motor';
+import { Aviso, hora, Instante, TipoAviso } from '../motor';
 
 /** Silêncio (desde a última leitura boa do runtime) que abre uma falta. */
 export const OLHAR_APOS_MS = 2_000;
@@ -267,7 +267,7 @@ export class VigiaDoVmix {
     if (lido.ok && lido.valor.externo) {
       this.ligandoExterna = null;
       const texto = `${hora(agora)} — a saída externa (SDI) do vMix estava desligada; liguei`;
-      return this.enviarAviso(agora, ctx, 'saidaExterna', pedido.desde, texto);
+      return this.enviarAviso(agora, ctx, 'saidaExterna', pedido.desde, texto, 'vmixSdiLigada');
     }
     if (agora - pedido.em < ESPERA_SAIDA_MS) return;
     if (pedido.pedidos === 1) {
@@ -280,7 +280,7 @@ export class VigiaDoVmix {
     const desisto = 'Vigia do vMix: a saída externa (SDI) não ligou depois de 2 pedidos; não peço de novo a este vMix';
     escreverNoLog(this.log, 'erro', desisto);
     const texto = `${hora(agora)} — a saída externa (SDI) do vMix está desligada e não consegui ligar; ligue no vMix`;
-    this.enviarAviso(agora, ctx, 'saidaExterna', pedido.desde, texto);
+    this.enviarAviso(agora, ctx, 'saidaExterna', pedido.desde, texto, 'vmixSemSdi');
   }
 
   /** O processo do vMix para a conferência da saída externa; sem ele (o olhar não achou), a grade. */
@@ -346,6 +346,7 @@ export class VigiaDoVmix {
           falta,
           'login',
           `${hora(agora)} — o usuário do vMix não entrou há 5 min: o login automático pode ter falhado; sem vMix, nada vai ao ar`,
+          'vmixSemLogin',
         );
       }
       return;
@@ -406,6 +407,7 @@ export class VigiaDoVmix {
         falta,
         'manual',
         `${hora(agora)} — vMix sem resposta desde ${hora(falta.desde)}; em manual, o playout não reabre o vMix`,
+        'vmixManual',
       );
       return;
     }
@@ -422,7 +424,7 @@ export class VigiaDoVmix {
     const n = this.tentativas;
     if (n === 1 && causa !== null) {
       const texto = `${hora(agora)} — ${INICIO[causa]}; sem vMix, nada vai ao ar até ele voltar`;
-      this.avisar(agora, ctx, falta, 'inicio', texto);
+      this.avisar(agora, ctx, falta, 'inicio', texto, 'vmixFora');
     }
     falta.primeiroDisparoEm ??= agora;
     this.situacao = n > 2 ? 'naoReabriu' : 'reabrindo';
@@ -461,6 +463,7 @@ export class VigiaDoVmix {
       falta,
       'naoReabriu',
       `${hora(agora)} — o vMix não reabriu depois de 2 tentativas (${motivo}); continuo tentando a cada 2 min; sem vMix, nada vai ao ar`,
+      'vmixNaoReabriu',
     );
     falta.proximaTentativaEm = falta.disparoEm + INTERVALO_TENTATIVAS_MS;
     this.situacao = 'naoReabriu';
@@ -485,7 +488,7 @@ export class VigiaDoVmix {
     }
     if (falta.avisos.size > 0) {
       const texto = `${hora(agora)} — vMix voltou a responder → no ar: ${this.noAr(ctx)}`;
-      this.avisar(agora, ctx, falta, 'voltouAResponder', texto);
+      this.avisar(agora, ctx, falta, 'voltouAResponder', texto, 'vmixVoltou');
     }
     this.fecharFalta(agora);
   }
@@ -549,14 +552,18 @@ export class VigiaDoVmix {
     const sdi = sdiReligada ? 'saída SDI religada' : 'mas a saída SDI não religou: confira o vMix';
     const noAr = this.noAr(ctx);
     const n = this.tentativas;
+    // Calculado antes do `avisar`, que acrescenta este aviso a `falta.avisos`: "voltou" só se a falta já tinha avisado.
+    const central: TipoAviso = !sdiReligada ? 'vmixSemSdi' : falta.avisos.size > 0 ? 'vmixVoltou' : 'vmixAbriu';
     if (n > 0) {
       const s = Math.round((agora - (falta.primeiroDisparoEm ?? agora)) / 1000);
       const vezes = n > 1 ? ` (${n} tentativas)` : '';
-      this.avisar(agora, ctx, falta, 'voltou', `${hh} — vMix reaberto em ${s} s${vezes}, ${sdi} → no ar: ${noAr}`);
+      const texto = `${hh} — vMix reaberto em ${s} s${vezes}, ${sdi} → no ar: ${noAr}`;
+      this.avisar(agora, ctx, falta, 'voltou', texto, central);
     } else if (jaViaAntes) {
-      this.avisar(agora, ctx, falta, 'reabertoFora', `${hh} — vMix reaberto fora do playout, ${sdi} → no ar: ${noAr}`);
+      const texto = `${hh} — vMix reaberto fora do playout, ${sdi} → no ar: ${noAr}`;
+      this.avisar(agora, ctx, falta, 'reabertoFora', texto, central);
     } else {
-      this.avisar(agora, ctx, falta, 'abriu', `${hh} — vMix aberto, ${sdi} → no ar: ${noAr}`);
+      this.avisar(agora, ctx, falta, 'abriu', `${hh} — vMix aberto, ${sdi} → no ar: ${noAr}`, central);
     }
     escreverNoLog(
       this.log,
@@ -586,17 +593,31 @@ export class VigiaDoVmix {
     return null;
   }
 
-  /** Um aviso por tipo e por falta. */
-  private avisar(agora: Instante, ctx: ContextoDoVigia, falta: Falta, tipo: TipoDeAviso, texto: string): void {
+  /** Um aviso por tipo e por falta. `central` é o tipo que o aviso leva para a central de avisos. */
+  private avisar(
+    agora: Instante,
+    ctx: ContextoDoVigia,
+    falta: Falta,
+    tipo: TipoDeAviso,
+    texto: string,
+    central: TipoAviso,
+  ): void {
     if (falta.avisos.has(tipo)) return;
     falta.avisos.add(tipo);
-    this.enviarAviso(agora, ctx, tipo, falta.desde, texto);
+    this.enviarAviso(agora, ctx, tipo, falta.desde, texto, central);
   }
 
   /** O aviso com a chave `vmix:<tipo>:<desde>`. Um `avisar` que lança vai ao log. */
-  private enviarAviso(agora: Instante, ctx: ContextoDoVigia, tipo: TipoDeAviso, desde: Instante, texto: string): void {
+  private enviarAviso(
+    agora: Instante,
+    ctx: ContextoDoVigia,
+    tipo: TipoDeAviso,
+    desde: Instante,
+    texto: string,
+    central: TipoAviso,
+  ): void {
     try {
-      ctx.avisar({ chave: `vmix:${tipo}:${desde}`, texto, em: agora });
+      ctx.avisar({ chave: `vmix:${tipo}:${desde}`, texto, em: agora, tipo: central });
     } catch (erro) {
       escreverNoLog(this.log, 'erro', `Vigia do vMix: o aviso "${tipo}" não saiu (${motivoDe(erro)})`);
     }

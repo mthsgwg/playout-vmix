@@ -230,6 +230,8 @@ export class GcFalso extends PortaFalsa implements PortaGc {
 
 export class AvisosFalsos implements PortaAvisos {
   readonly avisos: Aviso[] = [];
+  /** A data da grade que cada aviso de `avisos` recebeu como segundo argumento, na mesma ordem. */
+  readonly datas: string[] = [];
   private envioFalha = false;
 
   /** `enviar` passa a lançar (o aviso fica registrado em `avisos` mesmo assim). */
@@ -237,8 +239,9 @@ export class AvisosFalsos implements PortaAvisos {
     this.envioFalha = true;
   }
 
-  async enviar(aviso: Aviso): Promise<void> {
+  async enviar(aviso: Aviso, data: string): Promise<void> {
     this.avisos.push(aviso);
+    this.datas.push(data);
     if (this.envioFalha) throw new Error(`falha simulada: aviso ${aviso.chave}`);
   }
 }

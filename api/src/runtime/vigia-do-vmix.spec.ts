@@ -1,6 +1,6 @@
 import { Registrador } from '../adaptadores/registrador';
 import { OlharDoWindows } from '../adaptadores/windows/windows-do-vmix';
-import { Aviso, Instante } from '../motor';
+import { Aviso, Instante, TipoAviso } from '../motor';
 import { h } from '../motor/testes/tempo';
 import { ContextoDoVigia, SituacaoDoVmix, VigiaDoVmix, VmixDoVigia } from './vigia-do-vmix';
 
@@ -227,7 +227,7 @@ describe('VigiaDoVmix', () => {
     await c.rodar(seg(-5), seg(60));
 
     expect(c.windows.disparos).toEqual([seg(2)]);
-    expect(c.avisos).toEqual([{ chave: `vmix:inicio:${seg(0)}`, texto: FECHOU, em: seg(2) }]);
+    expect(c.avisos).toEqual([{ chave: `vmix:inicio:${seg(0)}`, tipo: 'vmixFora', texto: FECHOU, em: seg(2) }]);
     expect(c.vigia.estado()).toEqual({ situacao: 'reabrindo', desde: seg(0), tentativas: 1 });
   });
 
@@ -245,6 +245,7 @@ describe('VigiaDoVmix', () => {
     expect(c.avisos).toEqual([
       {
         chave: `vmix:inicio:${seg(0)}`,
+        tipo: 'vmixFora',
         texto: '10h48 — vMix sem resposta há 30 s → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
         em: seg(30),
       },
@@ -294,6 +295,7 @@ describe('VigiaDoVmix', () => {
     expect(c.avisos).toEqual([
       {
         chave: `vmix:manual:${seg(0)}`,
+        tipo: 'vmixManual',
         texto: '10h48 — vMix sem resposta desde 10h47; em manual, o playout não reabre o vMix',
         em: seg(30),
       },
@@ -311,7 +313,7 @@ describe('VigiaDoVmix', () => {
       '10h48 — vMix sem resposta desde 10h47; em manual, o playout não reabre o vMix',
       `10h48 — vMix voltou a responder → no ar: ${NO_AR}`,
     ]);
-    expect(c.avisos[1]).toMatchObject({ chave: `vmix:voltouAResponder:${seg(0)}`, em: seg(40) });
+    expect(c.avisos[1]).toMatchObject({ chave: `vmix:voltouAResponder:${seg(0)}`, tipo: 'vmixVoltou', em: seg(40) });
     expect(c.vmix.pedidosDeSaida).toEqual([]);
     expect(c.voltas).toEqual([]);
     expect(c.vigia.estado()).toEqual({ situacao: 'ok', desde: seg(40), tentativas: 0 });
@@ -335,6 +337,7 @@ describe('VigiaDoVmix', () => {
     expect(c.avisos).toEqual([
       {
         chave: `vmix:login:${seg(0)}`,
+        tipo: 'vmixSemLogin',
         texto:
           '10h52 — o usuário do vMix não entrou há 5 min: o login automático pode ter falhado; sem vMix, nada vai ao ar',
         em: seg(302),
@@ -386,6 +389,7 @@ describe('VigiaDoVmix', () => {
     expect(c.avisos).toEqual([
       {
         chave: `vmix:inicio:${seg(0)}`,
+        tipo: 'vmixFora',
         texto:
           '10h49 — o vMix não abriu depois do login → abrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
         em: seg(82),
@@ -426,9 +430,10 @@ describe('VigiaDoVmix', () => {
     expect(c.vmix.pedidosDeSaida).toEqual([seg(6.5)]);
     expect(c.voltas).toEqual([seg(7)]);
     expect(c.avisos).toEqual([
-      { chave: `vmix:inicio:${seg(0)}`, texto: FECHOU, em: seg(2) },
+      { chave: `vmix:inicio:${seg(0)}`, tipo: 'vmixFora', texto: FECHOU, em: seg(2) },
       {
         chave: `vmix:voltou:${seg(0)}`,
+        tipo: 'vmixVoltou',
         texto: `10h47 — vMix reaberto em 5 s, saída SDI religada → no ar: ${NO_AR}`,
         em: seg(7),
       },
@@ -458,6 +463,7 @@ describe('VigiaDoVmix', () => {
     expect(c.voltas).toEqual([seg(30)]);
     expect(c.avisos[c.avisos.length - 1]).toEqual({
       chave: `vmix:voltou:${seg(0)}`,
+      tipo: 'vmixSemSdi',
       texto: `10h48 — vMix reaberto em 28 s, mas a saída SDI não religou: confira o vMix → no ar: ${NO_AR}`,
       em: seg(30),
     });
@@ -493,15 +499,17 @@ describe('VigiaDoVmix', () => {
     await c.rodar(seg(243.5), seg(620));
     expect(c.windows.disparos).toEqual([seg(2), seg(122.5), seg(243), seg(363.5), seg(484), seg(604.5)]);
     expect(c.avisos).toEqual([
-      { chave: `vmix:inicio:${seg(0)}`, texto: FECHOU, em: seg(2) },
+      { chave: `vmix:inicio:${seg(0)}`, tipo: 'vmixFora', texto: FECHOU, em: seg(2) },
       {
         chave: `vmix:naoReabriu:${seg(0)}`,
+        tipo: 'vmixNaoReabriu',
         texto:
           '10h51 — o vMix não reabriu depois de 2 tentativas (o vMix não respondeu em 120 s); continuo tentando a cada 2 min; sem vMix, nada vai ao ar',
         em: seg(242.5),
       },
       {
         chave: `vmix:voltou:${seg(0)}`,
+        tipo: 'vmixVoltou',
         texto: `10h58 — vMix reaberto em 608 s (6 tentativas), saída SDI religada → no ar: ${NO_AR}`,
         em: seg(610),
       },
@@ -544,6 +552,7 @@ describe('VigiaDoVmix', () => {
     expect(c.avisos).toEqual([
       {
         chave: `vmix:reabertoFora:${seg(0)}`,
+        tipo: 'vmixAbriu',
         texto: `10h47 — vMix reaberto fora do playout, saída SDI religada → no ar: ${NO_AR}`,
         em: seg(4.5),
       },
@@ -567,6 +576,7 @@ describe('VigiaDoVmix', () => {
     expect(c.avisos).toEqual([
       {
         chave: `vmix:abriu:${seg(0)}`,
+        tipo: 'vmixAbriu',
         texto: `10h49 — vMix aberto, saída SDI religada → no ar: ${NO_AR}`,
         em: seg(70.5),
       },
@@ -690,6 +700,7 @@ describe('VigiaDoVmix', () => {
     expect(c.avisos.slice(1)).toEqual([
       {
         chave: `vmix:inicio:${seg(3600)}`,
+        tipo: 'vmixFora',
         texto: '11h47 — vMix fechou → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
         em: seg(3602),
       },
@@ -893,7 +904,9 @@ describe('VigiaDoVmix — a saída externa de um vMix que já responde (R13)', (
     expect(c.vmix.pedidosDeSaida).toEqual([seg(0)]);
     // A conferência é a da volta: lê o vMix no passo seguinte ao pedido, e para quando vê a saída ligada.
     expect(c.vmix.leituras).toEqual([seg(0.5)]);
-    expect(c.avisos).toEqual([{ chave: `vmix:saidaExterna:${seg(0)}`, texto: LIGUEI, em: seg(0.5) }]);
+    expect(c.avisos).toEqual([
+      { chave: `vmix:saidaExterna:${seg(0)}`, tipo: 'vmixSdiLigada', texto: LIGUEI, em: seg(0.5) },
+    ]);
     expect(c.eventos).toEqual(['ligarSaida', 'aviso saidaExterna']);
     expect(c.situacoes).toEqual([]);
     expect(c.windows.disparos).toEqual([]);
@@ -956,9 +969,10 @@ describe('VigiaDoVmix — a saída externa de um vMix que já responde (R13)', (
 
     expect(c.vmix.pedidosDeSaida).toEqual([seg(0), seg(3600)]);
     expect(c.avisos).toEqual([
-      { chave: `vmix:saidaExterna:${seg(0)}`, texto: LIGUEI, em: seg(0.5) },
+      { chave: `vmix:saidaExterna:${seg(0)}`, tipo: 'vmixSdiLigada', texto: LIGUEI, em: seg(0.5) },
       {
         chave: `vmix:saidaExterna:${seg(3600)}`,
+        tipo: 'vmixSdiLigada',
         texto: '11h47 — a saída externa (SDI) do vMix estava desligada; liguei',
         em: seg(3600.5),
       },
@@ -974,6 +988,7 @@ describe('VigiaDoVmix — a saída externa de um vMix que já responde (R13)', (
     expect(c.avisos).toEqual([
       {
         chave: `vmix:saidaExterna:${seg(0)}`,
+        tipo: 'vmixSemSdi',
         texto: '10h48 — a saída externa (SDI) do vMix está desligada e não consegui ligar; ligue no vMix',
         em: seg(20),
       },
@@ -1028,5 +1043,116 @@ describe('VigiaDoVmix — a saída externa de um vMix que já responde (R13)', (
 
     expect(c.vmix.pedidosDeSaida).toEqual([seg(0), seg(3600)]);
     expect(c.textos()).toHaveLength(2);
+  });
+});
+
+describe('VigiaDoVmix — o tipo de cada aviso (para a central)', () => {
+  type Cenario = ReturnType<typeof cenario>;
+  /** O cenário montado e os instantes entre os quais o vigia roda. */
+  interface Montado {
+    c: Cenario;
+    de: Instante;
+    ate: Instante;
+  }
+
+  /** O vMix já visto que fecha e a tarefa reabre, com a saída externa desligada na volta (a SDI liga, ou não). */
+  function reabertoPelaTarefa(sdiLiga: boolean): Montado {
+    const c = vmixQueFecha((t) => comUsuario(t < seg(5) ? null : { pid: 200, inicio: seg(5) }));
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(10);
+    voltaSemSaida(c);
+    c.vmix.ligaDeVerdade = sdiLiga;
+    return { c, de: seg(-5), ate: seg(60) };
+  }
+
+  /** O vMix mudo que alguém reabre à mão (outro PID). Em manual e depois dos 30 s, o aviso `manual` já saiu na volta. */
+  function reabertoPorFora(sdiLiga: boolean, comAvisoAntes: boolean): Montado {
+    const c = cenario();
+    c.ctx.manual = comAvisoAntes;
+    const volta = comAvisoAntes ? 40 : 4;
+    c.vmix.responde = (t) => t <= seg(0) || t >= seg(volta);
+    voltaSemSaida(c);
+    c.vmix.ligaDeVerdade = sdiLiga;
+    c.windows.mostra = (t) => comUsuario(t < seg(volta) ? P1 : { pid: 200, inicio: seg(volta - 1) });
+    return { c, de: seg(-5), ate: seg(120) };
+  }
+
+  /** O serviço que sobe antes do login e nunca viu o vMix: ele abre sozinho, com a saída desligada. */
+  function abertoPelaPrimeiraVez(sdiLiga: boolean, comAvisoAntes: boolean): Montado {
+    const c = cenario({ ultimaRespostaEm: seg(0) });
+    // Com aviso antes: o usuário só entra depois dos 5 min (aviso `login`).
+    const login = comAvisoAntes ? 350 : 40;
+    c.vmix.responde = (t) => t >= seg(login + 30);
+    c.vmix.externo = false;
+    c.vmix.ligaDeVerdade = sdiLiga;
+    c.windows.mostra = (t) =>
+      t < seg(login) ? SEM_USUARIO : comUsuario(t < seg(login + 10) ? null : { pid: 300, inicio: seg(login + 10) });
+    return { c, de: seg(0), ate: seg(login + 120) };
+  }
+
+  /** O vMix que já responde na primeira leitura com a saída desligada (reboot fora da grade). */
+  function saidaDesligadaNoComeco(sdiLiga: boolean): Montado {
+    const c = cenario();
+    c.windows.mostra = () => comUsuario({ pid: 400, inicio: seg(-5 * 3600) });
+    c.vmix.externo = false;
+    c.vmix.ligaDeVerdade = sdiLiga;
+    return { c, de: seg(0), ate: seg(60) };
+  }
+
+  // [o aviso do vigia (o `TipoDeAviso` interno, o da chave), o tipo que vai para a central, o cenário]
+  const casos: Array<[string, TipoAviso, () => Montado]> = [
+    ['inicio', 'vmixFora', () => ({ c: vmixQueFecha(), de: seg(-5), ate: seg(60) })],
+    ['naoReabriu', 'vmixNaoReabriu', () => ({ c: vmixQueFecha(), de: seg(-5), ate: seg(250) })],
+    [
+      'login',
+      'vmixSemLogin',
+      () => {
+        const c = cenario({ ultimaRespostaEm: seg(0) });
+        c.vmix.responde = () => false;
+        c.windows.mostra = () => SEM_USUARIO;
+        return { c, de: seg(0), ate: seg(302) };
+      },
+    ],
+    [
+      'manual',
+      'vmixManual',
+      () => {
+        const c = cenario();
+        c.ctx.manual = true;
+        c.vmix.responde = (t) => t <= seg(0);
+        return { c, de: seg(-5), ate: seg(60) };
+      },
+    ],
+    [
+      'voltouAResponder',
+      'vmixVoltou',
+      () => {
+        const c = cenario();
+        c.ctx.manual = true;
+        c.vmix.responde = (t) => t <= seg(0) || t >= seg(40);
+        return { c, de: seg(-5), ate: seg(60) };
+      },
+    ],
+    ['voltou, SDI religada', 'vmixVoltou', () => reabertoPelaTarefa(true)],
+    ['reabertoFora, SDI religada, a falta já mandou aviso', 'vmixVoltou', () => reabertoPorFora(true, true)],
+    ['abriu, SDI religada, a falta já mandou aviso', 'vmixVoltou', () => abertoPelaPrimeiraVez(true, true)],
+    ['reabertoFora, SDI religada, nenhum aviso antes', 'vmixAbriu', () => reabertoPorFora(true, false)],
+    ['abriu, SDI religada, nenhum aviso antes', 'vmixAbriu', () => abertoPelaPrimeiraVez(true, false)],
+    ['voltou, SDI não religou', 'vmixSemSdi', () => reabertoPelaTarefa(false)],
+    ['reabertoFora, SDI não religou', 'vmixSemSdi', () => reabertoPorFora(false, false)],
+    ['abriu, SDI não religou', 'vmixSemSdi', () => abertoPelaPrimeiraVez(false, false)],
+    ['saidaExterna, ligou', 'vmixSdiLigada', () => saidaDesligadaNoComeco(true)],
+    ['saidaExterna, não ligou', 'vmixSemSdi', () => saidaDesligadaNoComeco(false)],
+  ];
+
+  it.each(casos)('%s → tipo %s', async (descricao, esperado, montar) => {
+    const { c, de, ate } = montar();
+    await c.rodar(de, ate);
+    const interno = descricao.split(',')[0];
+    const aviso = c.avisos.find((a) => a.chave.startsWith(`vmix:${interno}:`));
+    expect(aviso).toBeDefined();
+    expect(aviso?.tipo).toBe(esperado);
+    // A chave de hoje não muda: `vmix:<tipo interno>:<desde>`.
+    expect(aviso?.chave).toMatch(new RegExp(`^vmix:${interno}:\\d+$`));
+    expect(aviso).not.toHaveProperty('item');
   });
 });

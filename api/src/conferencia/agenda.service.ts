@@ -181,7 +181,7 @@ export class AgendaService implements OnModuleInit, BeforeApplicationShutdown {
       `${hora(agora)} — a grade de ${textoDaData(tarefa.data)} não está armada: ` +
       `às ${hora(tarefa.primeiro)} (primeiro item) a Rede Minas segue no ar`;
     try {
-      await this.dependencias.avisos.enviar({ chave, texto, em: agora });
+      await this.dependencias.avisos.enviar({ chave, texto, em: agora, tipo: 'gradeNaoArmada' }, tarefa.data);
     } catch (erro) {
       escreverNoLog(this.dependencias.log, 'erro', `Agenda: o aviso ${chave} não saiu (${motivoDe(erro)})`);
     }

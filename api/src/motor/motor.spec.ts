@@ -313,8 +313,22 @@ describe('Motor', () => {
     vmix.falharGravacao();
     await tick(h('10:00'));
     expect(avisos.avisos).toEqual([
-      { chave: `gravacao:${h('10:00')}`, texto: '10h00 — gravação não respondeu → A no ar', em: h('10:00') },
+      {
+        chave: `gravacao:${h('10:00')}`,
+        tipo: 'gravacao',
+        texto: '10h00 — gravação não respondeu → A no ar',
+        em: h('10:00'),
+      },
     ]);
+  });
+
+  it('a porta de avisos recebe a data da grade como segundo argumento', async () => {
+    const g = grade([gravado('A', 30, '10:00', { gravar: true })]);
+    const { vmix, avisos, tick } = montar(g);
+    vmix.falharGravacao();
+    await tick(h('10:00'));
+    expect(avisos.avisos).toHaveLength(1);
+    expect(avisos.datas).toEqual([g.data]);
   });
 
   it('live que o vMix não aceita: o aviso usa o nome da live e diz o que ficou no ar', async () => {

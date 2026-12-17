@@ -1276,6 +1276,8 @@ describe('Runtime — sementes, fatos e avisos guardados', () => {
       chaves.map((chave) => ['2026-11-29', chave]),
     );
     expect(enviar).toHaveBeenCalledTimes(3);
+    // A porta embrulhada repassa a data da grade como segundo argumento.
+    expect(avisos.datas).toEqual(chaves.map(() => '2026-11-29'));
     for (let i = 0; i < 3; i++) {
       expect(aoAvisar.mock.invocationCallOrder[i]).toBeLessThan(enviar.mock.invocationCallOrder[i]);
     }
@@ -1531,6 +1533,7 @@ describe('Runtime — o vigia do vMix', () => {
   const gradeA = () => grade([gravado('A', 30, '10:00')]);
   const aviso = (): Aviso => ({
     chave: `vmix:inicio:${h('10:05')}`,
+    tipo: 'vmixFora',
     texto: '10h05 — vMix fechou → reabrindo o vMix; sem vMix, nada vai ao ar até ele voltar',
     em: h('10:05'),
   });
@@ -1707,6 +1710,19 @@ describe('Runtime — o vigia do vMix', () => {
     expect(avisos.avisos).toEqual([aviso()]);
     // O gancho (que grava o evento da data) vem antes da porta de avisos.
     expect(aoAvisar.mock.invocationCallOrder[0]).toBeLessThan(enviar.mock.invocationCallOrder[0]);
+  });
+
+  it('o aviso do vigia chega à porta com a data da grade', async () => {
+    const vigia = new VigiaFalso();
+    const { runtime, avisos, ciclo, ler } = montar(gradeA(), { vigia });
+    await ciclo(h('09:50'));
+    await ler(h('09:50'));
+    await runtime.vigiar(h('10:05'));
+
+    vigia.ultimo.ctx.avisar(aviso());
+    await esvaziar();
+    expect(avisos.avisos).toEqual([aviso()]);
+    expect(avisos.datas).toEqual(['2026-11-29']);
   });
 
   it('aviso do vigia que a porta recusa vai ao log, e o vigia nem fica sabendo', async () => {
@@ -1918,6 +1934,7 @@ describe('Runtime — o vigia de verdade, com o Windows falso', () => {
     expect(avisos.avisos).toEqual([
       {
         chave: `vmix:saidaExterna:${h('09:50')}`,
+        tipo: 'vmixSdiLigada',
         texto: '09h50 — a saída externa (SDI) do vMix estava desligada; liguei',
         em: h('09:50') + 500,
       },

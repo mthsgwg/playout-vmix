@@ -177,7 +177,8 @@ export class ConferenciaService {
   private async avisar(resultado: ResultadoConferencia, texto: string): Promise<void> {
     const { data, em } = resultado;
     try {
-      await this.dependencias.avisos.enviar({ chave: `conferencia:${data}:${em}`, texto, em });
+      const tipo = resultado.problemas.length > 0 ? 'conferenciaAntes' : 'conferenciaOk';
+      await this.dependencias.avisos.enviar({ chave: `conferencia:${data}:${em}`, texto, em, tipo }, data);
     } catch (erro) {
       escreverNoLog(this.dependencias.log, 'erro', `Conferência de ${data}: o aviso não saiu (${motivoDe(erro)})`);
     }

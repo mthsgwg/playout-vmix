@@ -21,7 +21,8 @@ import { validarGrade } from './validar-grade';
 export const PRAZO_PARA_FECHAR_A_GRADE_MS = 30 * 60_000;
 
 export interface PortaAvisos {
-  enviar(aviso: Aviso): Promise<void>;
+  /** `data` é a da grade a que o aviso pertence (AAAA-MM-DD). */
+  enviar(aviso: Aviso, data: string): Promise<void>;
 }
 
 export interface PortasMotor extends Portas {
@@ -275,7 +276,7 @@ export class Motor {
    */
   private enviar(aviso: Aviso): void {
     try {
-      this.portas.avisos.enviar(aviso).catch(() => undefined);
+      this.portas.avisos.enviar(aviso, this.grade.data).catch(() => undefined);
     } catch {
       // Ignorado, como a rejeição.
     }

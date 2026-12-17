@@ -77,6 +77,8 @@ describe('Avisador', () => {
     expect(a.avaliar(l, [], h('13:32'), [])).toEqual([
       {
         chave: 'semSinal:I',
+        tipo: 'semSinal',
+        item: 'I',
         em: h('13:32'),
         texto: '13h32 — live I sem sinal há 2 min → contingência no ar até 14h30 (Rede Minas)',
       },
@@ -104,7 +106,13 @@ describe('Avisador', () => {
       expect.objectContaining({ chave: 'semSinal:I' }),
     ]);
     expect(a.avaliar(l, [], h('13:35'), [])).toEqual([
-      { chave: 'reserva:I', em: h('13:35'), texto: '13h35 — live I não chegou → reserva de I no ar' },
+      {
+        chave: 'reserva:I',
+        tipo: 'reserva',
+        item: 'I',
+        em: h('13:35'),
+        texto: '13h35 — live I não chegou → reserva de I no ar',
+      },
     ]);
     expect(a.avaliar(l, [], h('13:36'), [])).toEqual([]);
   });
@@ -119,7 +127,13 @@ describe('Avisador', () => {
     expect(a.avaliar(l, fatos, h('13:40'), [])).toEqual([]);
     expect(a.avaliar(l, fatos, h('13:40:59'), [])).toEqual([]);
     expect(a.avaliar(l, fatos, h('13:41'), [])).toEqual([
-      { chave: `chegou:I:${h('13:40')}`, em: h('13:41'), texto: '13h41 — live Jogo chegou → Jogo no ar' },
+      {
+        chave: `chegou:I:${h('13:40')}`,
+        tipo: 'chegou',
+        item: 'I',
+        em: h('13:41'),
+        texto: '13h41 — live Jogo chegou → Jogo no ar',
+      },
     ]);
     expect(a.avaliar(l, fatos, h('13:41:01'), [])).toEqual([]);
     // Volta depois de uma queda é "voltou", não "chegou" de novo (e também só depois de 60 s no ar).
@@ -145,7 +159,13 @@ describe('Avisador', () => {
     expect(a.avaliar(l, fatos, h('11:05'), []).map((x) => x.chave)).toEqual(['semSinal:L2', 'reserva:L2']);
     expect(a.avaliar(l, fatos, h('11:20:10'), [])).toEqual([]);
     expect(a.avaliar(l, fatos, h('11:21:10'), [])).toEqual([
-      { chave: `chegou:L2:${h('11:20:10')}`, em: h('11:21:10'), texto: '11h21 — live L2 chegou → L2 no ar' },
+      {
+        chave: `chegou:L2:${h('11:20:10')}`,
+        tipo: 'chegou',
+        item: 'L2',
+        em: h('11:21:10'),
+        texto: '11h21 — live L2 chegou → L2 no ar',
+      },
     ]);
   });
 
@@ -175,6 +195,7 @@ describe('Avisador', () => {
     expect(fim.map((x) => x.chave)).toEqual(['encerrada:L', 'resumo:2026-11-29']);
     expect(fim[0]).toEqual({
       chave: 'encerrada:L',
+      tipo: 'encerrada',
       em: h('10:41'),
       texto: '10h41 — live L encerrou antes do limite → Rede Minas no ar',
     });
@@ -221,6 +242,7 @@ describe('Avisador', () => {
     expect(a.avaliar(l, fatos, h('07:58'), [])).toEqual([
       {
         chave: 'falhou:C:item:C:/videos/C.mp4',
+        tipo: 'falhou',
         em: h('07:58'),
         texto: '07h58 — arquivo de C falhou → contingência no ar até 09h30 (D)',
       },
@@ -235,6 +257,7 @@ describe('Avisador', () => {
     const avisos = new Avisador(g, T).avaliar(l, fatos, h('13:40'), []);
     expect(avisos).toContainEqual({
       chave: 'falhou:I:reserva:C:/videos/R.mp4',
+      tipo: 'falhou',
       em: h('13:40'),
       texto: '13h40 — arquivo de I (reserva) falhou → contingência no ar até 14h30 (Rede Minas)',
     });
@@ -246,7 +269,12 @@ describe('Avisador', () => {
     const a1 = new Avisador(g1, T);
     expect(a1.avaliar(l1, [], h('10:59:59'), [])).toEqual([]);
     expect(a1.avaliar(l1, [], h('11:00'), [])).toEqual([
-      { chave: 'cortado:B', em: h('11:00'), texto: '11h00 — B foi cortado pelo horário fixo → C no ar' },
+      {
+        chave: 'cortado:B',
+        tipo: 'cortado',
+        em: h('11:00'),
+        texto: '11h00 — B foi cortado pelo horário fixo → C no ar',
+      },
     ]);
     expect(a1.avaliar(l1, [], h('11:00:01'), [])).toEqual([]);
 
@@ -257,6 +285,7 @@ describe('Avisador', () => {
     expect(a2.avaliar(l2, [], h('11:00'), [])).toEqual([
       {
         chave: 'pulado:B',
+        tipo: 'pulado',
         em: h('11:00'),
         texto: '11h00 — B foi pulado (sem espaço antes do horário fixo) → C no ar',
       },
@@ -271,6 +300,7 @@ describe('Avisador', () => {
     const avisos = new Avisador(g, T).avaliar(l, [], h('11:00'), []);
     expect(avisos.find((x) => x.chave === 'pulado:L')).toEqual({
       chave: 'pulado:L',
+      tipo: 'pulado',
       em: h('11:00'),
       texto: '11h00 — live L foi pulada (o limite 10h50 chegou antes de ela começar) → C no ar',
     });
@@ -310,19 +340,26 @@ describe('Avisador', () => {
     ];
     const seg = h('10:00'); // início do segmento (gravado A) em que as ocorrências aconteceram
     expect(a.avaliar(l, [], em, ocorrencias)).toEqual([
-      { chave: 'gc:G1:A', em, texto: '10h10 — GC G1 não entrou (NTV-GC sem resposta) → A no ar' },
+      { chave: 'gc:G1:A', tipo: 'gc', em, texto: '10h10 — GC G1 não entrou (NTV-GC sem resposta) → A no ar' },
       {
         chave: `fonteFixa:contingencia:${seg}`,
+        tipo: 'fonteFixa',
         em,
         texto: '10h10 — contingência falhou → tela de segurança no ar',
       },
-      { chave: `fonteFixa:redeMinas:${seg}`, em, texto: '10h10 — Rede Minas falhou → tela de segurança no ar' },
+      {
+        chave: `fonteFixa:redeMinas:${seg}`,
+        tipo: 'fonteFixa',
+        em,
+        texto: '10h10 — Rede Minas falhou → tela de segurança no ar',
+      },
       {
         chave: `liveFalhou:SRT-1:${seg}`,
+        tipo: 'liveFalhou',
         em,
         texto: '10h10 — vMix não colocou SRT-1 no ar → contingência no ar, tentando de novo',
       },
-      { chave: `gravacao:${seg}`, em, texto: '10h10 — gravação não respondeu → A no ar' },
+      { chave: `gravacao:${seg}`, tipo: 'gravacao', em, texto: '10h10 — gravação não respondeu → A no ar' },
     ]);
   });
 
@@ -332,7 +369,12 @@ describe('Avisador', () => {
     const em = h('10:10');
     const a = new Avisador(g, T);
     expect(a.avaliar(l, [], em, [{ tipo: 'gcPreso', gcPadraoId: 'G1', em }])).toEqual([
-      { chave: `gcPreso:G1:${h('10:00')}`, em, texto: '10h10 — GC G1 não saiu do ar (NTV-GC sem resposta) → A no ar' },
+      {
+        chave: `gcPreso:G1:${h('10:00')}`,
+        tipo: 'gcPreso',
+        em,
+        texto: '10h10 — GC G1 não saiu do ar (NTV-GC sem resposta) → A no ar',
+      },
     ]);
     expect(a.avaliar(l, [], h('10:11'), [{ tipo: 'gcPreso', gcPadraoId: 'G1', em: h('10:11') }])).toEqual([]);
   });
@@ -349,11 +391,13 @@ describe('Avisador', () => {
     expect(new Avisador(g, T).avaliar(l, [], em, ocorrencias)).toEqual([
       {
         chave: `fonteFixa:contingencia:${seg}`,
+        tipo: 'fonteFixaNadaNoAr',
         em,
         texto: '10h10 — contingência falhou e a tela de segurança também → nada confirmado no ar',
       },
       {
         chave: `fonteFixa:redeMinas:${seg}`,
+        tipo: 'fonteFixaNadaNoAr',
         em,
         texto: '10h10 — Rede Minas falhou e a tela de segurança também → nada confirmado no ar',
       },
@@ -370,6 +414,7 @@ describe('Avisador', () => {
     expect(a.avaliar(l, [], h('10:05'), oc('10:05'))).toEqual([
       {
         chave: `liveFalhou:SRT-1:${h('10:00')}`,
+        tipo: 'liveFalhou',
         em: h('10:05'),
         texto: '10h05 — vMix não colocou SRT-1 no ar → contingência no ar, tentando de novo',
       },
@@ -378,6 +423,7 @@ describe('Avisador', () => {
     expect(a.avaliar(l, [], h('10:40'), oc('10:40'))).toEqual([
       {
         chave: `liveFalhou:SRT-1:${h('10:30')}`,
+        tipo: 'liveFalhou',
         em: h('10:40'),
         texto: '10h40 — vMix não colocou SRT-1 no ar → contingência no ar, tentando de novo',
       },
@@ -385,6 +431,7 @@ describe('Avisador', () => {
     expect(a.avaliar(l, [], h('11:10'), oc('11:10'))).toEqual([
       {
         chave: `liveFalhou:SRT-1:${h('11:00')}`,
+        tipo: 'liveFalhou',
         em: h('11:10'),
         texto: '11h10 — vMix não colocou SRT-1 no ar → contingência no ar, tentando de novo',
       },
@@ -442,6 +489,7 @@ describe('Avisador', () => {
       expect(a.avaliar(linhaDoTempo(comB(Y), fatos, T), fatos, h('10:19'), [])).toEqual([
         {
           chave: `falhou:B:item:${Y}`,
+          tipo: 'falhou',
           em: h('10:19'),
           texto: '10h19 — arquivo de B falhou → A no ar',
         },
@@ -480,6 +528,7 @@ describe('Avisador', () => {
     expect(avisos.map((x) => x.chave)).toEqual(['falhou:B:item:C:/videos/B.mp4', 'resumo:2026-11-29']);
     expect(avisos[1]).toEqual({
       chave: 'resumo:2026-11-29',
+      tipo: 'resumo',
       em: h('11:00'),
       texto: '11h00 — fim da grade de 29/11: 2 itens, 1 ok, 1 com ocorrência',
     });
@@ -632,7 +681,13 @@ describe('Avisador — live instável e volta estável (§6.5, §7.2)', () => {
     expect(a.avaliar(l, fatos, h('10:30:40'), [])).toEqual([]);
     expect(a.avaliar(l, fatos, h('10:31:39'), [])).toEqual([]);
     expect(a.avaliar(l, fatos, h('10:31:40'), [])).toEqual([
-      { chave: `voltou:L:${h('10:30:40')}`, em: h('10:31:40'), texto: '10h31 — live L voltou → L no ar' },
+      {
+        chave: `voltou:L:${h('10:30:40')}`,
+        tipo: 'voltou',
+        item: 'L',
+        em: h('10:31:40'),
+        texto: '10h31 — live L voltou → L no ar',
+      },
     ]);
     expect(a.avaliar(l, fatos, h('10:31:41'), [])).toEqual([]);
   });
@@ -729,6 +784,8 @@ describe('Avisador — semSinal e reserva com a live que já esteve no ar', () =
     expect(a.avaliar(l, fatos, h('10:02:10'), [])).toEqual([
       {
         chave: 'semSinal:L',
+        tipo: 'semSinal',
+        item: 'L',
         em: h('10:02:10'),
         texto: '10h02 — live L sem sinal há 2 min → contingência no ar até 11h00 (Rede Minas)',
       },
@@ -748,6 +805,8 @@ describe('Avisador — semSinal e reserva com a live que já esteve no ar', () =
     const reservaCedo = avisosPorSegundo(g, cedo, '10:00', '10:06').find((a) => a.chave === 'reserva:L');
     expect(reservaCedo).toEqual({
       chave: 'reserva:L',
+      tipo: 'reserva',
+      item: 'L',
       em: h('10:05'),
       texto: '10h05 — live Jogo caiu no começo e não voltou → reserva de Jogo no ar',
     });
@@ -824,5 +883,113 @@ describe('Avisador — liveFalhou diz o que está no ar', () => {
       { tipo: 'liveFalhou', input: 'SRT-1', noAr: 'telaSeguranca', em },
     ]);
     expect(aviso.texto).toBe('10h00 — vMix não colocou SRT-1 no ar → tela de segurança no ar, tentando de novo');
+  });
+});
+
+describe('Avisador — o tipo de cada aviso (para a central)', () => {
+  it('cada aviso leva o tipo; os de live levam o item', () => {
+    const I = live('I', 'SRT-1', '13:30', '14:30');
+    const g = grade([I]);
+    const a = new Avisador(g, T);
+    const l = linhaDoTempo(g, [], T);
+    expect(a.avaliar(l, [], h('13:32'), [])).toEqual([
+      {
+        chave: 'semSinal:I',
+        tipo: 'semSinal',
+        item: 'I',
+        em: h('13:32'),
+        texto: '13h32 — live I sem sinal há 2 min → contingência no ar até 14h30 (Rede Minas)',
+      },
+    ]);
+  });
+
+  it('caiu e instavel levam o item da live', () => {
+    const g = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    const fatos = [
+      sinal('SRT-1', true, '09:59'),
+      sinal('SRT-1', false, '10:30'),
+      sinal('SRT-1', true, '10:30:40'),
+      sinal('SRT-1', false, '10:40'),
+    ];
+    const l = linhaDoTempo(g, fatos, T);
+    const a = new Avisador(g, T);
+    expect(a.avaliar(l, fatos, h('10:30:15'), [])).toEqual([expect.objectContaining({ tipo: 'caiu', item: 'L' })]);
+    expect(a.avaliar(l, fatos, h('10:40:15'), [])).toEqual([expect.objectContaining({ tipo: 'instavel', item: 'L' })]);
+  });
+
+  it.each([
+    ['reserva', 'liveFalhou'],
+    ['contingencia', 'liveFalhou'],
+    ['telaSeguranca', 'liveFalhou'],
+    ['nada', 'liveFalhouNadaNoAr'],
+  ] as const)('liveFalhou com %s no ar é do tipo %s', (noAr, tipo) => {
+    const g = grade([gravado('A', 30, '10:00')]);
+    const em = h('10:10');
+    const [aviso, ...outros] = new Avisador(g, T).avaliar(linhaDoTempo(g, [], T), [], em, [
+      { tipo: 'liveFalhou', input: 'SRT-1', noAr, em },
+    ]);
+    expect(outros).toEqual([]);
+    expect(aviso.tipo).toBe(tipo);
+    expect(aviso).not.toHaveProperty('item');
+  });
+
+  it.each([
+    ['redeMinas', true, 'fonteFixa'],
+    ['contingencia', true, 'fonteFixa'],
+    ['redeMinas', false, 'fonteFixaNadaNoAr'],
+    ['contingencia', false, 'fonteFixaNadaNoAr'],
+  ] as const)('fonteFixa de %s com a tela de segurança no ar = %s é do tipo %s', (papel, telaNoAr, tipo) => {
+    const g = grade([gravado('A', 30, '10:00')]);
+    const em = h('10:10');
+    const [aviso, ...outros] = new Avisador(g, T).avaliar(linhaDoTempo(g, [], T), [], em, [
+      { tipo: 'fonteFixaFalhou', papel, telaNoAr, em },
+    ]);
+    expect(outros).toEqual([]);
+    expect(aviso.tipo).toBe(tipo);
+    expect(aviso).not.toHaveProperty('item');
+  });
+
+  it('encerrada, resumo, falhou, cortado, pulado, gc, gcPreso e gravacao levam o tipo e não levam item', () => {
+    const porTipo = (avisos: Aviso[]): Record<string, Aviso> => Object.fromEntries(avisos.map((a) => [a.tipo, a]));
+
+    // Live que cai e não volta: encerrada, e como é o último item o resumo sai junto.
+    const gLive = grade([live('L', 'SRT-1', '10:00', '11:00')]);
+    const fatosLive = [sinal('SRT-1', true, '09:59'), sinal('SRT-1', false, '10:40')];
+    const aLive = new Avisador(gLive, T);
+    const fimDaLive = aLive.avaliar(linhaDoTempo(gLive, fatosLive, T), fatosLive, h('10:41'), []);
+
+    // Gravado cortado pelo fixo e item pulado por falta de espaço; arquivo que falhou.
+    const gCortado = grade([gravado('A', 30, '10:00'), gravado('B', 45), gravado('C', 30, '11:00')]);
+    const gPulado = grade([gravado('A', 60, '10:00'), gravado('B', 10), gravado('C', 30, '11:00')]);
+    const gArquivo = grade([gravado('A', 30, '10:00')]);
+    const fatosArquivo = [falha('A', 'item', '10:05')];
+    const cortado = new Avisador(gCortado, T).avaliar(linhaDoTempo(gCortado, [], T), [], h('11:00'), []);
+    const pulado = new Avisador(gPulado, T).avaliar(linhaDoTempo(gPulado, [], T), [], h('11:00'), []);
+    const falhou = new Avisador(gArquivo, T).avaliar(
+      linhaDoTempo(gArquivo, fatosArquivo, T),
+      fatosArquivo,
+      h('10:05'),
+      [],
+    );
+
+    // GC que não entrou, GC preso e gravação que não respondeu.
+    const em = h('10:10');
+    const dasOcorrencias = new Avisador(gArquivo, T).avaliar(linhaDoTempo(gArquivo, [], T), [], em, [
+      { tipo: 'gcFalhou', gcPadraoId: 'G1', itemId: 'A', em },
+      { tipo: 'gcPreso', gcPadraoId: 'G1', em },
+      { tipo: 'gravacaoFalhou', em },
+    ]);
+
+    const todos = {
+      ...porTipo(fimDaLive),
+      ...porTipo(cortado),
+      ...porTipo(pulado),
+      ...porTipo(falhou),
+      ...porTipo(dasOcorrencias),
+    };
+    expect(Object.keys(todos).sort()).toEqual(
+      ['cortado', 'encerrada', 'falhou', 'gc', 'gcPreso', 'gravacao', 'pulado', 'resumo'].sort(),
+    );
+    for (const aviso of Object.values(todos)) expect(aviso).not.toHaveProperty('item');
   });
 });

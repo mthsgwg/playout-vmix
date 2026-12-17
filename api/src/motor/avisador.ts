@@ -3,15 +3,32 @@ import { diaMes, hora } from './hora';
 import { caminhoAtual } from './linha-do-tempo';
 import { Fato, Fonte, GradeDoDia, Instante, Item, JanelaItem, Linha, Segmento, Tempos } from './tipos';
 
+/**
+ * O que o aviso é, para quem o recebe (a central de avisos): um rótulo, sem comportamento aqui. Cada situação que o
+ * motor avisa, cada aviso do vigia do vMix e os da agenda e da conferência têm o seu.
+ */
+export type TipoAviso =
+  | 'semSinal' | 'reserva' | 'caiu' | 'instavel' | 'chegou' | 'voltou'
+  | 'liveFalhou' | 'liveFalhouNadaNoAr' | 'fonteFixa' | 'fonteFixaNadaNoAr'
+  | 'falhou' | 'gravacao' | 'gcPreso' | 'pulado' | 'gc' | 'cortado' | 'encerrada' | 'resumo'
+  | 'vmixFora' | 'vmixNaoReabriu' | 'vmixSemLogin' | 'vmixManual' | 'vmixVoltou' | 'vmixAbriu'
+  | 'vmixSemSdi' | 'vmixSdiLigada'
+  | 'gradeNaoArmada' | 'conferenciaAntes' | 'conferenciaSemanal' | 'conferenciaOk';
+
 export interface Aviso {
   chave: string;
   texto: string;
   em: Instante;
+  tipo: TipoAviso;
+  /** O id do item, só nos avisos de live (semSinal, reserva, caiu, instavel, chegou, voltou). */
+  item?: string;
 }
 
 interface Candidato {
   chave: string;
   texto: string;
+  tipo: TipoAviso;
+  item?: string;
 }
 
 /** Desfechos que o resumo conta como sem ocorrência (live 'cortadoPorFixo' também, ver `resumo`). */
@@ -148,10 +165,11 @@ export class Avisador {
     ];
 
     const avisos: Aviso[] = [];
-    for (const { chave, texto } of candidatos) {
+    for (const { chave, texto, tipo, item } of candidatos) {
       if (this.emitidas.has(chave)) continue;
       this.emitidas.add(chave);
-      avisos.push({ chave, texto, em: agora });
+      // Sem `item: undefined` nos que não são de live: o registro grava o objeto como veio.
+      avisos.push(item === undefined ? { chave, texto, em: agora, tipo } : { chave, texto, em: agora, tipo, item });
     }
     return avisos;
   }
@@ -175,6 +193,8 @@ export class Avisador {
       })
       .map((j) => ({
         chave: `semSinal:${j.itemId}`,
+        tipo: 'semSinal',
+        item: j.itemId,
         texto: `${hh} — live ${nomeDe(this.grade, j.itemId)} sem sinal há ${minutos} min → ${noAr}`,
       }));
   }
@@ -187,7 +207,14 @@ export class Avisador {
       (s) => s.fonte.tipo === 'live' && s.itemId === id && s.inicio < segmento.inicio,
     );
     const situacao = jaEsteveNoAr ? 'caiu no começo e não voltou' : 'não chegou';
-    return [{ chave: `reserva:${id}`, texto: `${hh} — live ${nomeDe(this.grade, id)} ${situacao} → ${noAr}` }];
+    return [
+      {
+        chave: `reserva:${id}`,
+        tipo: 'reserva',
+        item: id,
+        texto: `${hh} — live ${nomeDe(this.grade, id)} ${situacao} → ${noAr}`,
+      },
+    ];
   }
 
   /**
@@ -206,6 +233,8 @@ export class Avisador {
     return [
       {
         chave: `chegou:${id}:${janela.inicioNoAr}`,
+        tipo: 'chegou',
+        item: id,
         texto: `${hh} — live ${nomeDe(this.grade, id)} chegou → ${noAr}`,
       },
     ];
@@ -229,13 +258,22 @@ export class Avisador {
       (s) => s.fonte.tipo === 'contingencia' && s.itemId === id && s.inicio >= noArDesde && s.inicio <= agora,
     );
     if (quedas.length === 1) {
-      return [{ chave: `caiu:${id}:${segmento.inicio}`, texto: `${hh} — live ${nome} caiu → ${noAr}` }];
+      return [
+        {
+          chave: `caiu:${id}:${segmento.inicio}`,
+          tipo: 'caiu',
+          item: id,
+          texto: `${hh} — live ${nome} caiu → ${noAr}`,
+        },
+      ];
     }
     const primeira = quedas[0].inicio;
     const intervalo = Math.floor((segmento.inicio - primeira) / this.tempos.avisoInstavelIntervaloMs);
     return [
       {
         chave: `instavel:${id}:${intervalo}`,
+        tipo: 'instavel',
+        item: id,
         texto: `${hh} — live ${nome} instável: ${quedas.length} quedas desde ${hora(primeira)} → ${noAr}`,
       },
     ];
@@ -255,6 +293,8 @@ export class Avisador {
     return [
       {
         chave: `voltou:${id}:${segmento.inicio}`,
+        tipo: 'voltou',
+        item: id,
         texto: `${hh} — live ${nomeDe(this.grade, id)} voltou → ${noAr}`,
       },
     ];
@@ -265,6 +305,7 @@ export class Avisador {
       .filter((j) => j.desfecho === 'encerrada' && agora >= j.fim)
       .map((j) => ({
         chave: `encerrada:${j.itemId}`,
+        tipo: 'encerrada',
         texto: `${hh} — live ${nomeDe(this.grade, j.itemId)} encerrou antes do limite → ${noAr}`,
       }));
   }
@@ -283,6 +324,7 @@ export class Avisador {
       const quem = fato.alvo === 'reserva' ? `${doItem.nome} (reserva)` : doItem.nome;
       candidatos.push({
         chave: `falhou:${fato.itemId}:${fato.alvo}:${fato.caminho}`,
+        tipo: 'falhou',
         texto: `${hh} — arquivo de ${quem} falhou → ${noAr}`,
       });
     }
@@ -295,6 +337,7 @@ export class Avisador {
       .filter((j) => item(this.grade, j.itemId)?.tipo === 'gravado') // live cortada por fixo é fim normal
       .map((j) => ({
         chave: `cortado:${j.itemId}`,
+        tipo: 'cortado',
         texto: `${hh} — ${nomeDe(this.grade, j.itemId)} foi cortado pelo horário fixo → ${noAr}`,
       }));
   }
@@ -313,7 +356,7 @@ export class Avisador {
           doItem?.tipo === 'live' && j.inicio >= doItem.limite
             ? `${hh} — live ${nome} foi pulada (o limite ${hora(doItem.limite)} chegou antes de ela começar) → ${noAr}`
             : `${hh} — ${nome} foi pulado (sem espaço antes do horário fixo) → ${noAr}`;
-        return { chave: `pulado:${j.itemId}`, texto };
+        return { chave: `pulado:${j.itemId}`, tipo: 'pulado', texto };
       });
   }
 
@@ -332,17 +375,20 @@ export class Avisador {
         case 'gcFalhou':
           return {
             chave: `gc:${o.gcPadraoId}:${o.itemId ?? ''}`,
+            tipo: 'gc',
             texto: `${hh} — GC ${o.gcPadraoId} não entrou (NTV-GC sem resposta) → ${noAr}`,
           };
         case 'gcPreso':
           return {
             chave: `gcPreso:${o.gcPadraoId}:${trecho}`,
+            tipo: 'gcPreso',
             texto: `${hh} — GC ${o.gcPadraoId} não saiu do ar (NTV-GC sem resposta) → ${noAr}`,
           };
         case 'fonteFixaFalhou': {
           const fonte = o.papel === 'redeMinas' ? 'Rede Minas' : 'contingência';
           return {
             chave: `fonteFixa:${o.papel}:${trecho}`,
+            tipo: o.telaNoAr ? 'fonteFixa' : 'fonteFixaNadaNoAr',
             texto: o.telaNoAr
               ? `${hh} — ${fonte} falhou → tela de segurança no ar`
               : `${hh} — ${fonte} falhou e a tela de segurança também → nada confirmado no ar`,
@@ -356,11 +402,12 @@ export class Avisador {
               : null;
           return {
             chave: `liveFalhou:${o.input}:${trecho}`,
+            tipo: o.noAr === 'nada' ? 'liveFalhouNadaNoAr' : 'liveFalhou',
             texto: `${hh} — vMix não colocou ${nome ?? o.input} no ar → ${descreverCamada(o.noAr, nome)}, tentando de novo`,
           };
         }
         case 'gravacaoFalhou':
-          return { chave: `gravacao:${trecho}`, texto: `${hh} — gravação não respondeu → ${noAr}` };
+          return { chave: `gravacao:${trecho}`, tipo: 'gravacao', texto: `${hh} — gravação não respondeu → ${noAr}` };
       }
     });
   }
@@ -379,6 +426,7 @@ export class Avisador {
     return [
       {
         chave: `resumo:${this.grade.data}`,
+        tipo: 'resumo',
         texto: `${hh} — fim da grade de ${diaMes(this.grade.data)}: ${janelas.length} ${janelas.length === 1 ? 'item' : 'itens'}, ${ok} ok, ${janelas.length - ok} com ocorrência`,
       },
     ];

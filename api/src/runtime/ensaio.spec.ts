@@ -304,6 +304,8 @@ describe('prepararEnsaio', () => {
   });
 
   describe('Telegram', () => {
+    /** A data da grade que a porta de avisos recebe junto com cada aviso. */
+    const DATA = '2026-12-17';
     let telegram: ServidorHttpFalso;
     let urlTelegram: string;
 
@@ -322,13 +324,19 @@ describe('prepararEnsaio', () => {
       ensaio = await prepararEnsaio(config, gradeDeAmanha(), { log: registro.log, telegramUrlBase: urlTelegram });
       ensaio.iniciar();
 
-      await ensaio.avisos.enviar({ chave: 'um', texto: '14h00 — primeiro aviso', em: Date.now() });
+      await ensaio.avisos.enviar(
+        { chave: 'um', tipo: 'falhou', texto: '14h00 — primeiro aviso', em: Date.now() },
+        DATA,
+      );
       await ate(() => telegram.requisicoes.length === 1, 5000, 'o primeiro aviso chegar ao Telegram');
       expect(telegram.requisicoes[0].caminho).toBe(`/bot${TOKEN}/sendMessage`);
       expect(JSON.parse(telegram.requisicoes[0].corpo)).toEqual({ chat_id: '-100123', text: '14h00 — primeiro aviso' });
 
       telegram.status = 500;
-      await ensaio.avisos.enviar({ chave: 'dois', texto: '14h01 — segundo aviso', em: Date.now() });
+      await ensaio.avisos.enviar(
+        { chave: 'dois', tipo: 'falhou', texto: '14h01 — segundo aviso', em: Date.now() },
+        DATA,
+      );
       await ate(() => registro.linhas.some((l) => l.includes('Telegram: não consegui enviar')), 5000, 'o erro do Telegram ir ao log');
       expect(telegram.requisicoes[1].caminho).toBe(`/bot${TOKEN}/sendMessage`);
 
@@ -342,21 +350,24 @@ describe('prepararEnsaio', () => {
       const config = configJson(vmixUrl, gcUrl, { telegram: { token: TOKEN, chatId: '-100123' } });
       ensaio = await prepararEnsaio(config, gradeDeAmanha(), { log: registro.log, telegramUrlBase: urlTelegram });
       ensaio.iniciar();
-      await ensaio.avisos.enviar({ chave: 'um', texto: 'antes de parar', em: Date.now() });
+      await ensaio.avisos.enviar({ chave: 'um', tipo: 'falhou', texto: 'antes de parar', em: Date.now() }, DATA);
       await ate(() => telegram.requisicoes.length === 1, 5000, 'o aviso chegar com o laço ligado');
       // Um envio em andamento termina (e esvazia a fila que houver) mesmo depois do `parar`: espera ele acabar.
       await ate(() => telegram.emAtendimento === 0, 5000, 'o envio terminar');
       await dormir(100);
 
       ensaio.parar();
-      await ensaio.avisos.enviar({ chave: 'dois', texto: 'depois de parar', em: Date.now() });
+      await ensaio.avisos.enviar({ chave: 'dois', tipo: 'falhou', texto: 'depois de parar', em: Date.now() }, DATA);
       await dormir(1500);
       expect(telegram.requisicoes).toHaveLength(1);
     });
 
     it('sem Telegram, os avisos vão para o log', async () => {
       ensaio = await prepararEnsaio(configJson(vmixUrl, gcUrl), gradeDeAmanha(), { log: registro.log });
-      await ensaio.avisos.enviar({ chave: 'um', texto: '14h00 — aviso de teste', em: Date.now() });
+      await ensaio.avisos.enviar(
+        { chave: 'um', tipo: 'falhou', texto: '14h00 — aviso de teste', em: Date.now() },
+        DATA,
+      );
       expect(registro.linhas).toContain('Aviso: 14h00 — aviso de teste');
     });
   });

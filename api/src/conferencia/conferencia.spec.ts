@@ -249,7 +249,7 @@ describe('conferência da grade', () => {
   const vmixEstado = jest.fn<Promise<EstadoVmix>, []>();
   const gcs = { listar: jest.fn<Promise<GcPadrao[]>, []>() };
   const telegram = { conferir: jest.fn<Promise<void>, []>() };
-  const avisos = { enviar: jest.fn<Promise<void>, [Aviso]>() } satisfies PortaAvisos;
+  const avisos = { enviar: jest.fn<Promise<void>, [Aviso, string]>() } satisfies PortaAvisos;
 
   const abertos: AppDeTeste[] = [];
   const linhasDoLog: string[] = [];
@@ -1045,12 +1045,36 @@ describe('conferência da grade', () => {
       const resultado = await conferir(servico, true);
 
       expect(avisos.enviar).toHaveBeenCalledTimes(1);
-      expect(avisos.enviar).toHaveBeenCalledWith({
-        chave: `conferencia:${SABADO}:${EM}`,
-        texto: '12h00 — conferência de sábado 12/12: OK',
-        em: EM,
-      });
+      expect(avisos.enviar).toHaveBeenCalledWith(
+        {
+          chave: `conferencia:${SABADO}:${EM}`,
+          texto: '12h00 — conferência de sábado 12/12: OK',
+          em: EM,
+          tipo: 'conferenciaOk',
+        },
+        SABADO,
+      );
       expect(resultado.problemas).toEqual([]);
+    });
+
+    it('com problema, o aviso é do tipo conferenciaAntes; a data é a conferida', async () => {
+      const servico = await subir();
+      await servico.armar(gradeOk());
+      vmixEstado.mockResolvedValue({ ...VMIX_OK, externo: false });
+
+      const resultado = await conferir(servico, true);
+
+      expect(resultado.problemas).toHaveLength(1);
+      expect(avisos.enviar).toHaveBeenCalledTimes(1);
+      expect(avisos.enviar).toHaveBeenCalledWith(
+        {
+          chave: `conferencia:${SABADO}:${EM}`,
+          texto: '12h00 — conferência de sábado 12/12: 1 problema\n• a saída externa (SDI) do vMix está desligada',
+          em: EM,
+          tipo: 'conferenciaAntes',
+        },
+        SABADO,
+      );
     });
 
     it('o aviso leva o mesmo texto do evento, com as observações', async () => {
@@ -1060,7 +1084,10 @@ describe('conferência da grade', () => {
       await conferir(servico, true);
 
       const texto = '12h00 — conferência de sábado 12/12: OK\nObservações:\n• Telegram não configurado: os avisos só vão para o log';
-      expect(avisos.enviar).toHaveBeenCalledWith({ chave: `conferencia:${SABADO}:${EM}`, texto, em: EM });
+      expect(avisos.enviar).toHaveBeenCalledWith(
+        { chave: `conferencia:${SABADO}:${EM}`, texto, em: EM, tipo: 'conferenciaOk' },
+        SABADO,
+      );
       expect((await servico.eventos.daData(SABADO)).map((e) => e.texto)).toEqual([texto]);
     });
 
