@@ -139,10 +139,11 @@ function Node-DoServico {
 # dizem (sem a linha, a das variáveis do sistema, que o serviço herdaria) e as outras linhas por cima. Um proxy que o
 # Node não lê o faz sair com erro antes de rodar qualquer coisa: no serviço, ele cairia e voltaria a cada 3 s. Os
 # valores vão só no ambiente do processo filho (este processo não muda); a saída dele, que pode repetir o proxy com a
-# senha, é lida e jogada fora. $false também se o Node não roda ou não termina em 30 s.
-function Node-SobeCom([string[]]$linhas) {
+# senha, é lida e jogada fora. Devolve 'sobe', ou por que não: 'sem node' (nem o Application do NSSM nem o node do
+# PATH), 'não roda' (o programa não abre), 'demora' (não terminou em 30 s) ou 'erro' (saiu com um código diferente de 0).
+function Partida-DoNode([string[]]$linhas) {
   $node = Node-DoServico
-  if (-not $node) { return $false }
+  if (-not $node) { return 'sem node' }
   $inicio = New-Object System.Diagnostics.ProcessStartInfo
   $inicio.FileName = $node
   $inicio.Arguments = '-e 0'
@@ -169,7 +170,7 @@ function Node-SobeCom([string[]]$linhas) {
   try {
     $processo = [System.Diagnostics.Process]::Start($inicio)
   } catch {
-    return $false
+    return 'não roda'
   }
   try {
     # Lidas até o fim (para o Node não travar com a saída cheia) e jogadas fora.
@@ -177,11 +178,12 @@ function Node-SobeCom([string[]]$linhas) {
     [void]$processo.StandardError.ReadToEndAsync()
     if (-not $processo.WaitForExit(30000)) {
       $processo.Kill()
-      return $false
+      return 'demora'
     }
-    return ($processo.ExitCode -eq 0)
+    if ($processo.ExitCode -eq 0) { return 'sobe' }
+    return 'erro'
   } catch {
-    return $false
+    return 'não roda'
   } finally {
     $processo.Dispose()
   }
@@ -404,8 +406,15 @@ try {
       $linhas += 'NODE_USE_ENV_PROXY=1'
     }
   }
-  # O serviço do ar nunca grava um ambiente com que o Node dele não sobe.
-  if (-not (Node-SobeCom $linhas)) {
+  # O serviço do ar nunca grava um ambiente com que o Node dele não sobe. Os textos são fixos: nada da saída do Node.
+  $partida = Partida-DoNode $linhas
+  if ($partida -eq 'sem node') {
+    throw ('não achei o Node do serviço (nem o Application do NSSM em {0}, nem node no PATH), e nada foi gravado: o serviço segue como estava. Confira a instalação com deploy\conferir.ps1' -f ($ChaveDoServico -replace '^HKLM:', 'HKLM'))
+  } elseif ($partida -eq 'não roda') {
+    throw 'o programa do Node do serviço (o Application do NSSM) não abriu, e nada foi gravado: o serviço segue como estava. Confira a instalação com deploy\conferir.ps1'
+  } elseif ($partida -eq 'demora') {
+    throw 'o Node do serviço não terminou um "node -e 0" em 30 s, e nada foi gravado: o serviço segue como estava. Rode de novo; se repetir, veja com o TI o que segura a máquina (antivírus, disco)'
+  } elseif ($partida -ne 'sobe') {
     throw 'o Node do serviço não sobe com esta configuração, e nada foi gravado: o serviço segue como estava. A causa provável é o proxy respondido, ou o HTTP_PROXY das variáveis do sistema (que o serviço herda) fora do formato http://host:porta; confira os dois (com o TI) e rode de novo'
   }
   Escrever-Resultado 'o Node do serviço sobe com o ambiente novo (node -e 0)'
@@ -425,37 +434,60 @@ try {
   # --- 4. Reiniciar --------------------------------------------------------------------------------------------------
 
   Escrever-Passo 4 ('Parar e ligar o serviço {0}, para ele ler o ambiente novo (GET /api/saude, até {1} s)' -f $NomeDoServico, $EsperaPelaSaudeS)
-  Reiniciar-OServico
-  $script:Concluido = $true
-  $saude = Esperar-Saude $EsperaPelaSaudeS
-  $voltouAoDeAntes = $false
+  # Um Stop-Service ou Start-Service que falha depois de gravar vale como o serviço que não responde: o ambiente de antes
+  # volta do mesmo jeito.
+  $saude = $null
+  $falhaAoReiniciar = $null
+  try {
+    Reiniciar-OServico
+    $script:Concluido = $true
+    $saude = Esperar-Saude $EsperaPelaSaudeS
+  } catch {
+    $falhaAoReiniciar = $_.Exception.Message
+  }
+  # A volta: $tentouVoltar, se ela foi preciso; $voltouOAmbiente, se o de antes foi gravado; $respondeuComOAntigo, se o
+  # serviço respondeu com ele. A última linha do avisos diz qual dos três aconteceu.
+  $tentouVoltar = $false
+  $voltouOAmbiente = $false
+  $respondeuComOAntigo = $false
   if ($null -ne $saude) {
     Escrever-Linha $true ('o serviço responde: versão {0}' -f $saude.versao)
   } else {
     # O avisos nunca deixa o serviço do ar caindo: o ambiente de antes volta, e o serviço é ligado de novo com ele.
     $codigoDeSaida = 1
-    $voltouAoDeAntes = $true
-    Escrever-Linha $false ('o serviço não respondeu em {0} s com o ambiente novo: volto o ambiente de antes, e a configuração da central não foi aplicada' -f $EsperaPelaSaudeS)
+    $tentouVoltar = $true
+    if ($null -ne $falhaAoReiniciar) {
+      Escrever-Linha $false ('não consegui parar e ligar o serviço com o ambiente novo ({0}): volto o ambiente de antes, e a configuração da central não foi aplicada' -f $falhaAoReiniciar)
+    } else {
+      Escrever-Linha $false ('o serviço não respondeu em {0} s com o ambiente novo: volto o ambiente de antes, e a configuração da central não foi aplicada' -f $EsperaPelaSaudeS)
+    }
     try {
       $script:Concluido = $false
       Gravar-AmbienteDoServico $linhasAtuais
+      $voltouOAmbiente = $true
+      Escrever-Resultado 'o ambiente de antes voltou ao registro'
       Reiniciar-OServico
       $script:Concluido = $true
       $saude = Esperar-Saude $EsperaPelaSaudeS
       if ($null -ne $saude) {
+        $respondeuComOAntigo = $true
         Escrever-Linha $true ('com o ambiente de antes, o serviço responde: versão {0}' -f $saude.versao)
       } else {
         Escrever-Linha $false ('nem com o ambiente de antes o serviço respondeu em {0} s: veja {1}\logs\playout.err.log e rode deploy\conferir.ps1' -f $EsperaPelaSaudeS, $PastaDeDados)
       }
     } catch {
-      Escrever-Linha $false ('não consegui voltar o ambiente de antes ({0}): veja o serviço em services.msc e rode deploy\conferir.ps1' -f $_.Exception.Message)
+      if ($voltouOAmbiente) {
+        Escrever-Linha $false ('o ambiente de antes voltou, mas não consegui parar e ligar o serviço com ele ({0}): ligue-o em services.msc e rode deploy\conferir.ps1' -f $_.Exception.Message)
+      } else {
+        Escrever-Linha $false ('não consegui voltar o ambiente de antes ({0}): o registro ainda tem o ambiente novo' -f $_.Exception.Message)
+      }
     }
   }
 
   # --- 5. A central --------------------------------------------------------------------------------------------------
 
   Escrever-Passo 5 ('A resposta da central (GET /api/servicos, até {0} s)' -f $EsperaPelaCentralS)
-  if ($voltouAoDeAntes) {
+  if ($tentouVoltar) {
     Escrever-Resultado 'pulado: o ambiente novo não foi aplicado'
   } else {
     $avisos = Esperar-Central $EsperaPelaCentralS
@@ -489,7 +521,12 @@ try {
   }
 
   Write-Host ''
-  if ($voltouAoDeAntes) {
+  if ($tentouVoltar -and -not $voltouOAmbiente) {
+    Write-Host 'O serviço ficou com a configuração nova da central no ambiente, e não respondeu com ela. Num PowerShell como administrador, rode deploy\avisos.ps1 -Desligar, que tira a central e o proxy do serviço e o liga de novo; se o registro não deixar, tire com o regedit as linhas da central (AVISOS_*, HTTPS_PROXY, NO_PROXY, NODE_USE_*) do valor AppEnvironmentExtra e ligue o serviço em services.msc.' -ForegroundColor Red
+    Write-Host ('    (a chave do serviço: {0})' -f ($ChaveDoServico -replace '^HKLM:', 'HKLM')) -ForegroundColor Red
+  } elseif ($tentouVoltar -and -not $respondeuComOAntigo) {
+    Write-Host 'O ambiente de antes voltou, mas o serviço não respondeu nem com ele: veja as linhas ATENÇÃO acima, ligue o serviço em services.msc se ele estiver parado e rode deploy\conferir.ps1.' -ForegroundColor Red
+  } elseif ($tentouVoltar) {
     Write-Host 'Nada mudou: o serviço voltou ao ambiente de antes, sem a configuração nova da central. Veja as linhas ATENÇÃO acima.' -ForegroundColor Yellow
   } elseif ($codigoDeSaida -ne 0) {
     Write-Host 'Gravado, mas a central não respondeu como devia: veja as linhas ATENÇÃO acima.' -ForegroundColor Yellow

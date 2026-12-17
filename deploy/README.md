@@ -220,7 +220,9 @@ o proxy e as opções do Node, e como terminou o último pedido à central. A te
 
 1. Se a configuração dela tem `sinalDeVida` com uma URL (um monitor externo), pause esse monitor: os pulsos vão parar.
 2. **Atualizar Playout.** A versão nova sobe com a central desligada (os avisos ficam só no log). Este atualizar ainda
-   roda o script que estava na máquina: a linha da central só aparece do próximo em diante.
+   roda o script que estava na máquina: a linha da central só aparece do próximo em diante. Depois dele, **recarregue
+   (F5) as telas abertas** em qualquer navegador (a do ar inclusive): uma tela aberta antes continua com a versão
+   anterior até ser recarregada.
 3. `deploy\avisos.bat`: a chave do projeto `playout`, `producao` e o proxy da emissora. Ele deve terminar com
    `central de avisos: ok`.
 4. Na central, confira o monitor `servico` em `ok` (`/v1/admin/monitores?projeto=playout`).

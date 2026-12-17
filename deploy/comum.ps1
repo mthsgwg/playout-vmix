@@ -428,6 +428,11 @@ function Proxy-SemSegredo($proxy) {
   if (-not [System.Uri]::TryCreate($proxy, [System.UriKind]::Absolute, [ref]$uri) -or -not $uri.Host) {
     return 'ilegível'
   }
+  # Um @ que a URL não leu como o fim do usuário e da senha (uma senha com /, ? ou #, um DOMINIO\usuario): o "host" e a
+  # "porta" seriam pedaços da senha.
+  if ($proxy.Contains('@') -and -not $uri.UserInfo) {
+    return 'ilegível'
+  }
   return ('{0}:{1}' -f $uri.Host, $uri.Port)
 }
 

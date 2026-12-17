@@ -10,7 +10,7 @@
     docker run --rm -v "$PWD/deploy:/deploy:ro" mcr.microsoft.com/powershell:lts-7.4-ubuntu-22.04 pwsh -NoProfile -File /deploy/testes/central.ps1
 
   Termina com o código 0 se tudo passou, ou com o número de falhas. Os scripts são copiados para uma pasta temporária,
-  com as esperas encurtadas (60 s e 15 s viram 3 s e 2 s); os de deploy\ não mudam. O que só o Windows tem (o registro
+  com as esperas encurtadas (60 s, 15 s e 30 s viram 3 s, 2 s e 1,5 s); os de deploy\ não mudam. O que só o Windows tem (o registro
   de verdade, o NSSM, o ServiceController, o netsh, as variáveis do sistema) fica para o roteiro da máquina de teste.
 #>
 $ErrorActionPreference = 'Stop'
@@ -27,7 +27,11 @@ $deploy = Split-Path -Parent $PSScriptRoot
 $pasta = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'central-' + [guid]::NewGuid().ToString('N'))
 [void][System.IO.Directory]::CreateDirectory($pasta)
 $comBom = New-Object System.Text.UTF8Encoding $true
-$trocas = @(('$EsperaPelaSaudeS = 60', '$EsperaPelaSaudeS = 3'), ('$EsperaPelaCentralS = 15', '$EsperaPelaCentralS = 2'))
+$trocas = @(
+  ('$EsperaPelaSaudeS = 60', '$EsperaPelaSaudeS = 3'),
+  ('$EsperaPelaCentralS = 15', '$EsperaPelaCentralS = 2'),
+  ('WaitForExit(30000)', 'WaitForExit(1500)')
+)
 foreach ($arquivo in @('comum.ps1', 'avisos.ps1', 'conferir.ps1')) {
   $texto = [System.IO.File]::ReadAllText([System.IO.Path]::Combine($deploy, $arquivo))
   if ($arquivo -eq 'avisos.ps1') {
@@ -51,6 +55,9 @@ echo "$* chave=${AVISOS_CHAVE:+sim} proxy=${HTTPS_PROXY:+sim}" >> "$NODE_FALSO_L
 if [ "$1" = "-p" ]; then
   echo "${NODE_FALSO_VERSAO:-24.16.0}"
   exit 0
+fi
+if [ -n "$NODE_FALSO_DEMORA" ]; then
+  sleep 5
 fi
 if [ -n "$NODE_FALSO_QUEBRA" ]; then
   echo "Error: o node de mentira quebrou" >&2
@@ -83,6 +90,10 @@ function Zerar([string[]]$registro) {
   $global:Central = @{ ok = $true; texto = 'ok'; motivo = $null }
   $global:SaudeFalha = { $false }
   $global:EstadoDoServico = 'Running'
+  # Os números das chamadas ao Stop-Service e ao Set-ItemProperty que lançam (1 = a primeira).
+  $global:PararFalhaNa = @()
+  $global:GravarFalhaNa = @()
+  $global:Paradas = 0
   [System.IO.File]::WriteAllText($logDoNode, '')
 }
 
@@ -100,6 +111,8 @@ function global:Read-Host {
 function global:Get-Service { param($Name, $ErrorAction) [pscustomobject]@{ Name = $Name; Status = $global:EstadoDoServico } }
 function global:Stop-Service {
   param($Name, [switch]$Force)
+  $global:Paradas++
+  if ($global:PararFalhaNa -contains $global:Paradas) { throw 'o serviço de mentira não parou' }
   $global:Chamadas.Add('Stop-Service:' + $Name)
   $global:EstadoDoServico = 'Stopped'
 }
@@ -118,6 +131,7 @@ function global:Get-ItemProperty {
 }
 function global:Set-ItemProperty {
   param($LiteralPath, $Name, $Type, $Value)
+  if ($global:GravarFalhaNa -contains ($global:Gravacoes.Count + 1)) { throw 'o registro de mentira não deixou gravar' }
   $global:Chamadas.Add('Set-ItemProperty:' + $Name)
   $global:TipoGravado = $Type
   $global:Registro[$Name] = [string[]]$Value
@@ -139,6 +153,12 @@ function global:Invoke-RestMethod {
   if ($Uri -like '*/api/servicos') { return [pscustomobject]@{ avisos = [pscustomobject]$global:Central } }
   throw ('sem rota de mentira para {0}' -f $Uri)
 }
+# Sem o Application do NSSM, o avisos procura o node no PATH: aqui, nunca acha.
+function global:Get-Command {
+  param($Name, $CommandType, $ErrorAction)
+  if ($Name -eq 'node') { return $null }
+  Microsoft.PowerShell.Core\Get-Command -Name $Name
+}
 function global:netsh.exe { 'Current WinHTTP proxy settings:'; ''; '    Direct access (no proxy server).' }
 
 # --- Os cenários --------------------------------------------------------------------------------------------------
@@ -154,10 +174,15 @@ function Cenario([string[]]$registro, [string[]]$respostas, [hashtable]$opcoes) 
   if ($opcoes.fase) { $global:Fase = $opcoes.fase }
   if ($opcoes.central) { $global:Central = $opcoes.central }
   if ($opcoes.saudeFalha) { $global:SaudeFalha = $opcoes.saudeFalha }
+  if ($opcoes.pararFalhaNa) { $global:PararFalhaNa = $opcoes.pararFalhaNa }
+  if ($opcoes.gravarFalhaNa) { $global:GravarFalhaNa = $opcoes.gravarFalhaNa }
+  if ($opcoes.semApplication) { [void]$global:Registro.Remove('Application') }
+  if ($opcoes.application) { $global:Registro['Application'] = $opcoes.application }
   $parametros = @{}
   if ($opcoes.desligar) { $parametros.Desligar = $true }
   $env:NODE_FALSO_VERSAO = $opcoes.versao
   $env:NODE_FALSO_QUEBRA = $opcoes.quebra
+  $env:NODE_FALSO_DEMORA = $opcoes.demora
   # O que o serviço herdaria das variáveis do sistema; o avisos.ps1 e o Node dele herdam deste processo.
   $env:HTTP_PROXY = $opcoes.httpDoSistema
   try {
@@ -166,6 +191,7 @@ function Cenario([string[]]$registro, [string[]]$respostas, [hashtable]$opcoes) 
   } finally {
     $env:NODE_FALSO_VERSAO = $null
     $env:NODE_FALSO_QUEBRA = $null
+    $env:NODE_FALSO_DEMORA = $null
     $env:HTTP_PROXY = $null
   }
   $doNode = @([System.IO.File]::ReadAllLines($logDoNode) | Where-Object { $_ })
@@ -324,6 +350,37 @@ Confere 'L: -Desligar sem resposta: o ambiente de antes volta' (($l.Gravacoes.Co
 # M: nem com o ambiente de antes o serviço responde: diz isso, e o registro fica com o de antes.
 $m = Cenario $antes @('', '', '', '') @{ saudeFalha = { $true } }
 Confere 'M: nem com o de antes: ATENÇÃO, código 1, o de antes no registro' ((Contem $m 'nem com o ambiente de antes o serviço respondeu') -and ($m.Codigo -eq 1) -and ($m.Registro -eq ($antes -join '|'))) $m
+Confere 'M: a última linha diz que o serviço não respondeu nem com o de antes, e não "Nada mudou"' ((Contem $m 'O ambiente de antes voltou, mas o serviço não respondeu nem com ele') -and -not (Contem $m 'Nada mudou')) $m
+
+# I3: o Stop-Service lança depois de gravar o ambiente novo: vale como o serviço que não responde, e o de antes volta.
+$pararFalha = Cenario $antes @('', '', 'teste', '') @{ pararFalhaNa = @(1) }
+Confere 'parar falha: diz que não conseguiu e volta o ambiente de antes' ((Contem $pararFalha 'não consegui parar e ligar o serviço com o ambiente novo (o serviço de mentira não parou)') -and ($pararFalha.Gravacoes.Count -eq 2) -and ($pararFalha.Registro -eq ($antes -join '|'))) $pararFalha
+Confere 'parar falha: liga com o de antes, responde, Nada mudou, código 1' (((Chamou $pararFalha 'Start-Service:NTV-Playout') -eq 1) -and (Contem $pararFalha 'com o ambiente de antes, o serviço responde') -and (Contem $pararFalha 'Nada mudou') -and ($pararFalha.Codigo -eq 1)) $pararFalha
+
+# O finally do avisos.ps1 tenta o ServiceController quando a volta não terminou; o Linux não o tem: as linhas "pode ter
+# ficado parado" que os dois cenários abaixo escrevem direto no console são esperadas.
+Write-Host '(os dois cenários seguintes escrevem "O serviço NTV-Playout pode ter ficado parado...": esperado, o Linux não tem o ServiceController)'
+
+# I4: o registro não deixa voltar o de antes: a última linha diz que o novo ficou, e o que fazer.
+$naoVolta = Cenario $antes @('', '', 'teste', '') @{ gravarFalhaNa = @(2); saudeFalha = { @($global:Registro['AppEnvironmentExtra']) -contains 'AVISOS_AMBIENTE=teste' } }
+Confere 'não volta: o registro fica com o novo, e diz isso' (($naoVolta.Registro.Contains('AVISOS_AMBIENTE=teste')) -and (Contem $naoVolta 'não consegui voltar o ambiente de antes (o registro de mentira não deixou gravar): o registro ainda tem o ambiente novo')) $naoVolta
+Confere 'não volta: a última linha manda tirar a central, e não diz "Nada mudou"' ((Contem $naoVolta 'O serviço ficou com a configuração nova da central no ambiente') -and (Contem $naoVolta 'avisos.ps1 -Desligar') -and -not (Contem $naoVolta 'Nada mudou') -and ($naoVolta.Codigo -eq 1)) $naoVolta
+Confere 'não volta: sem segredo na tela' (SemSegredo $naoVolta $segredosDeAntes) $naoVolta
+
+# I4: o de antes volta, mas o Stop-Service da volta lança.
+$voltaSemLigar = Cenario $antes @('', '', 'teste', '') @{ pararFalhaNa = @(2); saudeFalha = { @($global:Registro['AppEnvironmentExtra']) -contains 'AVISOS_AMBIENTE=teste' } }
+Confere 'volta sem ligar: o de antes no registro, e a última linha não diz "Nada mudou"' (($voltaSemLigar.Registro -eq ($antes -join '|')) -and (Contem $voltaSemLigar 'o ambiente de antes voltou, mas não consegui parar e ligar o serviço com ele') -and (Contem $voltaSemLigar 'O ambiente de antes voltou, mas o serviço não respondeu nem com ele') -and -not (Contem $voltaSemLigar 'Nada mudou')) $voltaSemLigar
+
+# M1: o Node que não sobe por outro motivo que o proxy: um texto para cada, nada gravado nem parado.
+$semNode = Cenario @('NODE_ENV=production') @('', 'ntv_SEGREDO123', '', '') @{ semApplication = $true }
+$naoRoda = Cenario @('NODE_ENV=production') @('', 'ntv_SEGREDO123', '', '') @{ application = '/nao/existe/node' }
+$demora = Cenario @('NODE_ENV=production') @('', 'ntv_SEGREDO123', '', '') @{ demora = '1' }
+foreach ($caso in @(@($semNode, 'sem node', 'não achei o Node do serviço'), @($naoRoda, 'não roda', 'o programa do Node do serviço (o Application do NSSM) não abriu'), @($demora, 'demora', 'não terminou um "node -e 0" em 30 s'))) {
+  $doCaso = $caso[0]
+  Confere ('Node {0}: o texto dele, e não o do proxy' -f $caso[1]) ((Contem $doCaso $caso[2]) -and -not (Contem $doCaso 'A causa provável é o proxy')) $doCaso
+  Confere ('Node {0}: nada gravado nem parado, código 1' -f $caso[1]) (($doCaso.Gravacoes.Count -eq 0) -and ((Chamou $doCaso 'Stop-Service:NTV-Playout') -eq 0) -and ($doCaso.Codigo -eq 1)) $doCaso
+}
+Confere 'H: o texto do proxy, e não os outros' ((Contem $h 'A causa provável é o proxy') -and -not (Contem $h 'não achei o Node') -and -not (Contem $h 'não abriu') -and -not (Contem $h 'em 30 s')) $h
 
 # N: um proxy no serviço fora do formato (posto à mão) não é mantido com Enter nem mostrado com a senha.
 $n = Cenario (@('NODE_ENV=production') + $daCentral + @('HTTPS_PROXY=http://u:SECRETA@proxy.emissora:99999', 'NO_PROXY=localhost,127.0.0.1', 'NODE_USE_ENV_PROXY=1')) @('', '', '', '') @{}
@@ -344,6 +401,11 @@ Confere 'Resumo: o ambiente padrão e a caixa do nome' (((Resumo-DaCentral @('AV
 Confere 'Resumo: o proxy sem o usuário e a senha' ((Resumo-DaCentral @('AVISOS_URL=https://a', 'AVISOS_CHAVE=ntv_x', 'HTTPS_PROXY=http://u:SECRETA@h.x:3128')) -eq 'central de avisos configurada (producao, proxy h.x:3128)') $null
 Confere 'Proxy-SemSegredo: sem o esquema, lê como http://' ((Proxy-SemSegredo 'proxy.emissora:3128') -eq 'proxy.emissora:3128') $null
 Confere 'Proxy-SemSegredo: ilegível não repete o texto' (((Proxy-SemSegredo 'http://u:SECRETA@h.x:99999') -eq 'ilegível') -and ((Proxy-SemSegredo '') -eq 'ilegível')) $null
+# Um @ que a URL não lê como o fim do usuário e da senha: o "host:porta" seria um pedaço da senha.
+foreach ($ruim in @('http://fulano:1234/x@proxy:3128', 'http://fulano:1234#x@proxy:3128', 'http://fulano:1234?x@proxy:3128', 'fulano:1234/x@proxy:3128', 'http://DOMINIO\fulano:1234@proxy:3128')) {
+  Confere ('Proxy-SemSegredo: {0} é ilegível' -f ($ruim -replace '1234', '****')) ((Proxy-SemSegredo $ruim) -eq 'ilegível') $null
+}
+Confere 'Proxy-SemSegredo: com usuário e senha bem escritos, o host:porta' (((Proxy-SemSegredo 'http://u:p%2Fx@proxy.emissora:3128') -eq 'proxy.emissora:3128') -and ((Proxy-SemSegredo 'u:p@proxy.emissora:3128') -eq 'proxy.emissora:3128')) $null
 Confere 'Valor-NoAmbiente e Nome-DaLinha' (((Valor-NoAmbiente @('X=a=b') 'x') -eq 'a=b') -and ((Nome-DaLinha 'NODE_ENV=production') -eq 'NODE_ENV') -and ((Nome-DaLinha 'sem igual') -eq '')) $null
 
 # --- A parte da central do conferir.ps1 ---------------------------------------------------------------------------

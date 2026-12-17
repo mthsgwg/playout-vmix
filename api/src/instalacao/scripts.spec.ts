@@ -413,7 +413,7 @@ describe('scripts do Windows (deploy/)', () => {
 
     it('antes de gravar, o avisos.ps1 confere que o Node do serviço sobe com o ambiente novo, sem a linha de comando nem a saída dele', () => {
       const avisos = codigo('avisos.ps1');
-      const inicio = avisos.indexOf('function Node-SobeCom');
+      const inicio = avisos.indexOf('function Partida-DoNode');
       expect(inicio).toBeGreaterThanOrEqual(0);
       const funcao = avisos.slice(inicio, avisos.indexOf('\n}\n', inicio));
       // Os valores vão no ambiente do processo filho; na linha de comando, só "-e 0"; a saída (pode ter a senha) não aparece.
@@ -423,7 +423,7 @@ describe('scripts do Windows (deploy/)', () => {
       expect(funcao).toContain('.RedirectStandardError = $true');
       expect(funcao).not.toMatch(/Write-Host|Escrever-/);
       // Antes de gravar; e, sem subir, nada é gravado.
-      const confere = avisos.indexOf('Node-SobeCom $linhas');
+      const confere = avisos.indexOf('$partida = Partida-DoNode $linhas');
       const grava = avisos.indexOf('Gravar-AmbienteDoServico $linhas');
       expect([confere > inicio, grava > confere]).toEqual([true, true]);
     });
