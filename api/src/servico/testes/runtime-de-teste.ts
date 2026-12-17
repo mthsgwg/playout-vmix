@@ -51,9 +51,10 @@ class DetectorFalso implements DetectorDoRuntime {
 }
 
 /**
- * Um runtime de verdade com portas falsas (vMix, NTV-GC, avisos), detector falso e sem sinal de vida, para os testes do
- * serviço. Os laços ficam desligados (`criarAppDeTeste` tem `lacos: false`): o teste chama `runtime.ciclo(t)`,
- * `runtime.lerSinais(t)` e `runtime.vigiar(t)`. Sem `vigia` (o padrão), ninguém vigia o vMix. Nenhuma rede.
+ * Um runtime de verdade com portas falsas (vMix, NTV-GC, avisos), detector falso e sem central de avisos (nem sinal de
+ * vida), para os testes do serviço. Os laços ficam desligados (`criarAppDeTeste` tem `lacos: false`): o teste chama
+ * `runtime.ciclo(t)`, `runtime.lerSinais(t)` e `runtime.vigiar(t)`. Sem `vigia` (o padrão), ninguém vigia o vMix.
+ * Nenhuma rede.
  */
 export function criarRuntimeDeTeste(opcoes: { vigia?: DependenciasRuntime['vigia'] } = {}): RuntimeDeTeste {
   const vmix = new VmixFalso();
@@ -77,7 +78,7 @@ export function criarRuntimeDeTeste(opcoes: { vigia?: DependenciasRuntime['vigia
         },
         vigia: opcoes.vigia ?? null,
         criarDetector: (inputs, aoMudar) => new DetectorFalso(inputs, aoMudar, sinais),
-        sinalDeVida: null,
+        central: null,
         log: registradorMudo,
         sementes: ganchos.sementes?.bind(ganchos),
         aoAcrescentarFatos: ganchos.aoAcrescentarFatos?.bind(ganchos),

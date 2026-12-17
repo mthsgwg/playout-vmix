@@ -107,7 +107,8 @@ export function montarRuntime(
     },
     vigia: montarVigia(config, a, log),
     criarDetector: (inputs, aoMudar) => new DetectorDeSinal(inputs, a.snapshots, aoMudar, { log }),
-    sinalDeVida: a.sinalDeVida,
+    // Ainda sem a central de avisos: nenhum sinal de vida, e as falhas ficam só no log.
+    central: null,
     log,
     tempos: config.tempos,
     // Presos a `ganchos`: um método de classe continua com o `this` dela.

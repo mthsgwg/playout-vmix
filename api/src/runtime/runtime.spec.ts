@@ -1,4 +1,5 @@
 import { registradorMudo } from '../adaptadores/registrador';
+import { CentralFalsa } from '../adaptadores/testes/central-falsa';
 import { AoMudarSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { EstadoVmix, LeituraDoVideo } from '../adaptadores/vmix/estado-vmix';
 import { OlharDoWindows } from '../adaptadores/windows/windows-do-vmix';
@@ -10,7 +11,7 @@ import { chaveDoTrecho, DependenciasRuntime, Runtime } from './runtime';
 import { ContextoDoVigia, EstadoDoVigia, OLHAR_APOS_MS, VigiaDoVmix } from './vigia-do-vmix';
 
 // Jest falha o teste em qualquer rejeição sem dono: todos os testes daqui também conferem que ciclo, leitura,
-// pulso e varredura nunca deixam uma escapar.
+// vigia e varredura nunca deixam uma escapar.
 
 interface Adiado<T> {
   promessa: Promise<T>;
@@ -133,21 +134,6 @@ class DetectorFalso {
   }
 }
 
-class SinalDeVidaFalso {
-  pulsos = 0;
-  segurar = false;
-  readonly retidos: Array<Adiado<void>> = [];
-
-  async pulsar(): Promise<void> {
-    this.pulsos++;
-    if (this.segurar) {
-      const retido = adiado();
-      this.retidos.push(retido);
-      await retido.promessa;
-    }
-  }
-}
-
 /** O vigia de mentira: guarda cada passo (o instante, o contexto e o manual de então) e devolve o estado que o teste mandar. */
 class VigiaFalso {
   readonly passos: Array<{ agora: Instante; ctx: ContextoDoVigia; manual: boolean }> = [];
@@ -196,7 +182,7 @@ function montar(g: GradeDoDia | null = null, extras: Partial<DependenciasRuntime
   const avisos = new AvisosFalsos();
   const leitor = new LeitorVmixFalso(vmix);
   const fonte = new FonteFalsa(g);
-  const sinalDeVida = new SinalDeVidaFalso();
+  const central = new CentralFalsa();
   const detectores: DetectorFalso[] = [];
   const linhas: string[] = [];
   let ultimaLeitura: Instante = 0;
@@ -209,7 +195,7 @@ function montar(g: GradeDoDia | null = null, extras: Partial<DependenciasRuntime
       detectores.push(detector);
       return detector;
     },
-    sinalDeVida,
+    central,
     log: { info: (msg) => linhas.push(`info: ${msg}`), erro: (msg) => linhas.push(`erro: ${msg}`) },
     relogio: () => ultimaLeitura,
     ...extras,
@@ -223,7 +209,7 @@ function montar(g: GradeDoDia | null = null, extras: Partial<DependenciasRuntime
     ultimaLeitura = agora;
     return runtime.lerSinais(agora);
   };
-  return { runtime, vmix, gc, avisos, leitor, fonte, sinalDeVida, detectores, linhas, ciclo, ler };
+  return { runtime, vmix, gc, avisos, leitor, fonte, central, detectores, linhas, ciclo, ler };
 }
 
 const noAr = (chamadas: string[]) => chamadas.filter((c) => c.includes(' noAr '));
@@ -1011,86 +997,364 @@ describe('Runtime — varredura de órfãos e estado desconhecido', () => {
 });
 
 describe('Runtime — sinal de vida', () => {
-  it('sinal de vida só com ciclo concluído nos últimos 10 s', async () => {
-    const { runtime, vmix, sinalDeVida, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
-    await runtime.pulsar(h('09:00'));
-    expect(sinalDeVida.pulsos).toBe(0);
+  const DATA = '2026-11-29';
 
+  it('na partida, antes do primeiro ciclo do relógio, não chama manterSinal', () => {
+    const { runtime, central, linhas } = montar(grade([gravado('A', 30, '10:00')]));
+    runtime.cuidarDoSinal(h('09:00'));
+    // Nem 2 min depois, ainda sem ciclo: a partida não conta como doente, nem vira um "travado".
+    runtime.cuidarDoSinal(h('09:02'));
+    expect(central.sinal).toEqual([]);
+    expect(central.falhas).toEqual([]);
+    expect(linhas.filter((l) => l.includes('Sinal de vida'))).toEqual([]);
+  });
+
+  it('sem motor, com um ciclo concluído há até 10 s: manterSinal(true); 10,001 s: manterSinal(false)', async () => {
+    const { runtime, central, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
     // Ciclo sem motor (fora da grade) conta: o serviço está vivo.
     await ciclo(h('09:00'));
     expect(runtime.motor).toBeNull();
-    await runtime.pulsar(h('09:00:10'));
-    expect(sinalDeVida.pulsos).toBe(1);
-    await runtime.pulsar(h('09:00:10') + 1);
-    expect(sinalDeVida.pulsos).toBe(1);
+    runtime.cuidarDoSinal(h('09:00:10'));
+    expect(central.sinal).toEqual([true]);
+    runtime.cuidarDoSinal(h('09:00:10') + 1);
+    expect(central.sinal).toEqual([true, false]);
     expect(linhas).toContain('erro: Sinal de vida suspenso: nenhum ciclo do relógio concluído nos últimos 10 s');
 
-    // Ciclo preso num tick não conta como concluído: o último concluído é o das 09:50.
+    // Um ciclo concluído de novo: o sinal volta.
+    await ciclo(h('09:00:11'));
+    runtime.cuidarDoSinal(h('09:00:15'));
+    expect(central.sinal).toEqual([true, false, true]);
+    expect(linhas).toContain('info: Sinal de vida retomado');
+    expect(central.falhas).toEqual([]);
+  });
+
+  it('com motor, vale o último tick bom (ou a criação, antes do primeiro)', async () => {
+    const { runtime, central, ciclo } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+    // Recém-criado, esperando a decisão de sinal da live (até 5 s): nenhum tick ainda, e conta a criação (09:50), não o
+    // último ciclo concluído (09:50:02).
+    await ciclo(h('09:50'));
+    await ciclo(h('09:50:02'));
+    runtime.cuidarDoSinal(h('09:50:10'));
+    runtime.cuidarDoSinal(h('09:50:10') + 1);
+    expect(central.sinal).toEqual([true, false]);
+
+    // Passada a espera, o tick sai: dele em diante, vale o último tick bom.
+    await ciclo(h('09:50:20'));
+    runtime.cuidarDoSinal(h('09:50:30'));
+    runtime.cuidarDoSinal(h('09:50:30') + 1);
+    expect(central.sinal).toEqual([true, false, true, false]);
+  });
+
+  it('ciclo preso num tick: o sinal para; quando o tick termina, volta', async () => {
+    const { runtime, vmix, central, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
     await ciclo(h('09:50'));
     expect(runtime.motor).not.toBeNull();
+    // O ciclo das 10:00 fica preso na carga de A: o último tick bom é o das 09:50.
     vmix.segurar('carregar A:item');
     const preso = ciclo(h('10:00'));
-    await runtime.pulsar(h('10:00:10'));
-    expect(sinalDeVida.pulsos).toBe(1);
+    await esvaziar();
+    runtime.cuidarDoSinal(h('10:00:10'));
+    expect(central.sinal).toEqual([false]);
     vmix.retida('carregar A:item').resolver();
     await preso;
-    await runtime.pulsar(h('10:00:10'));
-    expect(sinalDeVida.pulsos).toBe(2);
+    runtime.cuidarDoSinal(h('10:00:10'));
+    expect(central.sinal).toEqual([false, true]);
     expect(linhas).toContain('info: Sinal de vida retomado');
   });
 
   // Revisão final, I4: com motor, o que conta é o último tick bem-sucedido, não o ciclo que só capturou o erro.
-  it('motor cujo tick lança sempre: nenhum pulso; quando o tick volta a funcionar, volta a pulsar', async () => {
-    const { runtime, sinalDeVida, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
+  it('motor cujo tick lança sempre: manterSinal(false); quando o tick volta a funcionar, manterSinal(true)', async () => {
+    const { runtime, central, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
     await ciclo(h('09:50'));
     const tick = jest.spyOn(runtime.motor!, 'tick').mockRejectedValue(new Error('linha quebrada'));
     for (let t = h('09:50') + 250; t <= h('09:51'); t += 250) await ciclo(t);
 
-    await runtime.pulsar(h('09:51'));
-    expect(sinalDeVida.pulsos).toBe(0);
+    runtime.cuidarDoSinal(h('09:51'));
+    expect(central.sinal).toEqual([false]);
     expect(linhas).toContain('erro: Sinal de vida suspenso: nenhum tick do motor bem-sucedido nos últimos 10 s');
 
     tick.mockRestore();
     await ciclo(h('09:51:01'));
-    await runtime.pulsar(h('09:51:05'));
-    expect(sinalDeVida.pulsos).toBe(1);
+    runtime.cuidarDoSinal(h('09:51:05'));
+    expect(central.sinal).toEqual([false, true]);
     expect(linhas).toContain('info: Sinal de vida retomado');
   });
 
-  it('motor recém-criado ainda sem tick (esperando a decisão de sinal): a criação conta, por até 10 s', async () => {
-    const { runtime, sinalDeVida, ciclo } = montar(grade([live('L', 'SRT-1', '10:00', '11:00')]));
+  it('60 s seguidos sem tick bom, com motor: um playoutTravado com a data; aos 59 s, nenhum', async () => {
+    const { runtime, central, ciclo } = montar(grade([gravado('A', 30, '10:00')]));
     await ciclo(h('09:50'));
-    await ciclo(h('09:50:02'));
-    await runtime.pulsar(h('09:50:03'));
-    expect(sinalDeVida.pulsos).toBe(1);
+    jest.spyOn(runtime.motor!, 'tick').mockRejectedValue(new Error('linha quebrada'));
+    // Os laços: o ciclo segue concluindo (o tick lança em todos) e a saúde é vista a cada 5 s. Às 09:50:10 o tick bom
+    // das 09:50 ainda vale; às 09:50:15 o sinal para, e a suspensão conta daí.
+    for (let t = h('09:50:05'); t <= h('09:51:10'); t += 5_000) {
+      await ciclo(t);
+      runtime.cuidarDoSinal(t);
+    }
+    expect(central.sinal.slice(0, 3)).toEqual([true, true, false]);
+    runtime.cuidarDoSinal(h('09:51:14'));
+    expect(central.falhas).toEqual([]);
+
+    runtime.cuidarDoSinal(h('09:51:15'));
+    expect(central.falhas).toEqual([
+      { tipo: 'playoutTravado', data: DATA, detalhe: expect.stringContaining('o sinal de vida parou') },
+    ]);
+    expect(central.falhas[0].detalhe).toBe('09h51 — nenhum tick do motor bem-sucedido há 75 s; o sinal de vida parou');
+    // A suspensão que continua não relata de novo.
+    for (let t = h('09:51:20'); t <= h('09:55'); t += 5_000) runtime.cuidarDoSinal(t);
+    expect(central.falhas).toHaveLength(1);
+    expect(central.sinal.slice(2).every((saudavel) => !saudavel)).toBe(true);
   });
 
-  it('pulso em andamento: o seguinte não sai', async () => {
-    const { runtime, sinalDeVida, ciclo } = montar(null);
+  it('sem motor, 60 s sem ciclo concluído: playoutTravadoSemGrade, sem data', async () => {
+    const { runtime, fonte, central, linhas, ciclo } = montar(null);
     await ciclo(h('09:00'));
-    sinalDeVida.segurar = true;
-    const primeiro = runtime.pulsar(h('09:00:01'));
-    expect(await terminou(runtime.pulsar(h('09:00:02')))).toBe(true);
-    expect(sinalDeVida.pulsos).toBe(1);
-    sinalDeVida.retidos[0].resolver();
-    await primeiro;
-    sinalDeVida.segurar = false;
-    await runtime.pulsar(h('09:00:03'));
-    expect(sinalDeVida.pulsos).toBe(2);
+    // A fonte das grades passa a lançar: cada ciclo falha antes de concluir.
+    fonte.falha = new Error('banco travado');
+    for (let t = h('09:00:05'); t <= h('09:01:10'); t += 5_000) {
+      await ciclo(t);
+      runtime.cuidarDoSinal(t);
+    }
+    // Suspenso desde 09:00:15: aos 59 s, nada.
+    runtime.cuidarDoSinal(h('09:01:14'));
+    expect(central.falhas).toEqual([]);
+
+    runtime.cuidarDoSinal(h('09:01:15'));
+    expect(central.falhas).toEqual([
+      {
+        tipo: 'playoutTravadoSemGrade',
+        detalhe: '09h01 — nenhum ciclo do relógio concluído há 75 s; o sinal de vida parou',
+      },
+    ]);
+    expect(central.falhas[0]).not.toHaveProperty('data');
+    expect(linhas).toContain('erro: Ciclo do relógio falhou: banco travado');
   });
 
-  it('sem sinal de vida configurado, pulsar não faz nada', async () => {
+  it('a suspensão que volta e cai de novo relata de novo; a que continua, não', async () => {
+    // Nenhum ciclo entre as chamadas: é como um ciclo preso.
+    const { runtime, central, ciclo } = montar(null);
+    const travados = () => central.falhas.filter((f) => f.tipo === 'playoutTravadoSemGrade');
+    await ciclo(h('09:00'));
+
+    // 50 s suspenso (09:00:15 a 09:01:05) e volta: nada (um vMix lento não é um playout travado).
+    runtime.cuidarDoSinal(h('09:00:15'));
+    runtime.cuidarDoSinal(h('09:01:05'));
+    await ciclo(h('09:01:06'));
+    runtime.cuidarDoSinal(h('09:01:10'));
+    expect(central.sinal).toEqual([false, false, true]);
+
+    // Cai de novo: a suspensão conta do zero (09:01:25), não da primeira.
+    runtime.cuidarDoSinal(h('09:01:25'));
+    runtime.cuidarDoSinal(h('09:02:24'));
+    expect(travados()).toEqual([]);
+    runtime.cuidarDoSinal(h('09:02:25'));
+    expect(travados()).toHaveLength(1);
+
+    // Continua: nenhum relato a mais.
+    for (let t = h('09:02:30'); t <= h('09:10'); t += 5_000) runtime.cuidarDoSinal(t);
+    expect(travados()).toHaveLength(1);
+
+    // Volta e cai de novo: relata de novo, 60 s depois.
+    await ciclo(h('09:10:01'));
+    runtime.cuidarDoSinal(h('09:10:05'));
+    runtime.cuidarDoSinal(h('09:10:15'));
+    runtime.cuidarDoSinal(h('09:11:14'));
+    expect(travados()).toHaveLength(1);
+    runtime.cuidarDoSinal(h('09:11:15'));
+    expect(travados().map((f) => f.detalhe)).toEqual([
+      '09h02 — nenhum ciclo do relógio concluído há 79 s; o sinal de vida parou',
+      '09h11 — nenhum ciclo do relógio concluído há 74 s; o sinal de vida parou',
+    ]);
+  });
+
+  it('a central que lança (fora do contrato) não derruba cuidarDoSinal; a falha vai ao log uma vez por sequência', async () => {
+    const central = new CentralFalsa();
+    let quebrada = true;
+    central.manterSinal = (saudavel) => {
+      if (quebrada) throw new Error('cliente quebrado');
+      central.sinal.push(saudavel);
+    };
+    central.relatarFalha = () => {
+      throw new Error('cliente quebrado');
+    };
+    const { runtime, linhas, ciclo } = montar(null, { central });
+    await ciclo(h('09:00'));
+    // Sem ciclo até 09:02: o sinal para às 09:00:15 e o "travado" sai (e lança) às 09:01:15.
+    for (let t = h('09:00:05'); t <= h('09:02'); t += 5_000) expect(() => runtime.cuidarDoSinal(t)).not.toThrow();
+    expect(linhas.filter((l) => l.includes('central'))).toEqual([
+      'erro: Sinal de vida da central falhou: cliente quebrado',
+      'erro: Relato à central de avisos falhou: cliente quebrado',
+    ]);
+
+    quebrada = false;
+    await ciclo(h('09:02:01'));
+    runtime.cuidarDoSinal(h('09:02:05'));
+    expect(central.sinal).toEqual([true]);
+    expect(linhas).toContain('info: Sinal de vida da central voltou a funcionar');
+  });
+
+  it('sem central, cuidarDoSinal não faz nada e nada lança', async () => {
+    const { runtime, linhas, ciclo } = montar(null, { central: null });
+    await ciclo(h('09:00'));
+    expect(() => runtime.cuidarDoSinal(h('09:00:01'))).not.toThrow();
+    // Nem suspenso, nem travado: sem central, não há sinal a cuidar.
+    expect(() => runtime.cuidarDoSinal(h('09:05'))).not.toThrow();
+    expect(linhas.filter((l) => l.includes('Sinal de vida'))).toEqual([]);
+
+    // A central ausente das dependências vale o mesmo.
     const vmix = new VmixFalso();
-    const runtime = new Runtime({
+    const semCentral = new Runtime({
       fonte: new FonteFalsa(null),
       portas: { vmix, gc: new GcFalso(), avisos: new AvisosFalsos() },
       vmix: new LeitorVmixFalso(vmix),
       criarDetector: (inputs, aoMudar) => new DetectorFalso(inputs, aoMudar),
-      sinalDeVida: null,
       log: { info: () => undefined, erro: () => undefined },
     });
-    await runtime.ciclo(h('09:00'));
-    await expect(runtime.pulsar(h('09:00:01'))).resolves.toBeUndefined();
+    await semCentral.ciclo(h('09:00'));
+    expect(() => semCentral.cuidarDoSinal(h('09:05'))).not.toThrow();
+  });
+});
+
+describe('Runtime — falhas relatadas à central', () => {
+  const DATA = '2026-11-29';
+  const gradeA = () => grade([gravado('A', 30, '10:00')]);
+  const gradeL = () => grade([live('L', 'SRT-1', '10:00', '11:00')]);
+
+  it('o passo do vigia que lança: um vigiaComFalha por sequência; de novo só depois de um passo que passa', async () => {
+    const vigia = new VigiaFalso();
+    const { runtime, central, ciclo, ler } = montar(gradeA(), { vigia });
+    await ciclo(h('09:50'));
+    await ler(h('09:50'));
+    vigia.falha = new Error('estourou');
+    for (let t = h('09:51'); t < h('09:52'); t += 500) await runtime.vigiar(t);
+    expect(central.falhas).toEqual([{ tipo: 'vigiaComFalha', data: DATA, detalhe: 'Vigia do vMix falhou: estourou' }]);
+
+    vigia.falha = null;
+    await runtime.vigiar(h('09:52'));
+    vigia.falha = new Error('estourou de novo');
+    await runtime.vigiar(h('09:52') + 500);
+    await runtime.vigiar(h('09:53'));
+    expect(central.falhas).toEqual([
+      { tipo: 'vigiaComFalha', data: DATA, detalhe: 'Vigia do vMix falhou: estourou' },
+      { tipo: 'vigiaComFalha', data: DATA, detalhe: 'Vigia do vMix falhou: estourou de novo' },
+    ]);
+  });
+
+  it('o detector que lança: um detectorComFalha por sequência', async () => {
+    const { central, detectores, ciclo, ler } = montar(gradeL());
+    await ciclo(h('09:50'));
+    detectores[0].falha = new Error('pasta sem permissão');
+    for (let t = h('09:50:01'); t < h('09:50:04'); t += 250) await ler(t);
+    expect(central.falhas).toEqual([
+      { tipo: 'detectorComFalha', data: DATA, detalhe: 'Detector de sinal falhou: pasta sem permissão' },
+    ]);
+
+    // Volta e lança de novo: outra sequência, outro relato.
+    detectores[0].falha = null;
+    await ler(h('09:50:04'));
+    detectores[0].falha = new Error('disco cheio');
+    await ler(h('09:50:05'));
+    await ler(h('09:50:06'));
+    expect(central.falhas.map((f) => f.detalhe)).toEqual([
+      'Detector de sinal falhou: pasta sem permissão',
+      'Detector de sinal falhou: disco cheio',
+    ]);
+  });
+
+  it('o gancho de fatos ou de avisos que lança: um registroSemGravar com a data', async () => {
+    // Fatos: cada decisão do detector vira um fato, e o gancho lança em todas.
+    const comFatos = montar(gradeL(), {
+      aoAcrescentarFatos: () => {
+        throw new Error('disco cheio');
+      },
+    });
+    await comFatos.ciclo(h('09:58'));
+    comFatos.detectores[0].decidir('SRT-1', true, h('09:58:01'));
+    comFatos.detectores[0].decidir('SRT-1', false, h('09:58:02'));
+    expect(comFatos.central.falhas).toEqual([
+      { tipo: 'registroSemGravar', data: DATA, detalhe: 'Gancho de fatos falhou: disco cheio' },
+    ]);
+
+    // Avisos: a gravação que não respondeu ao iniciar e ao parar, e o resumo do fim; o gancho lança nos três.
+    const comAvisos = montar(grade([gravado('A', 30, '10:00', { gravar: true })]), {
+      aoAvisar: () => {
+        throw new Error('banco fora');
+      },
+    });
+    comAvisos.vmix.falharGravacao();
+    await comAvisos.ciclo(h('10:00'));
+    await comAvisos.ciclo(h('10:30'));
+    expect(comAvisos.avisos.avisos).toHaveLength(3);
+    expect(comAvisos.central.falhas).toEqual([
+      { tipo: 'registroSemGravar', data: DATA, detalhe: 'Gancho de avisos falhou: banco fora' },
+    ]);
+  });
+
+  it('a falha que atravessa o fim da grade relata de novo na grade seguinte, com a data dela', async () => {
+    const { fonte, vmix, central, ciclo } = montar(grade([gravado('A', 30, '10:00', { gravar: true })]), {
+      aoAvisar: () => {
+        throw new Error('banco fora');
+      },
+    });
+    vmix.falharGravacao();
+    await ciclo(h('10:00'));
+    await ciclo(h('10:30'));
+    // O dia seguinte, com o gancho ainda lançando: a gravação que não respondeu avisa no tick depois da chamada.
+    fonte.grade = grade([gravado('B', 30, '2026-11-30 10:00', { gravar: true })], [], '2026-11-30');
+    await ciclo(h('2026-11-30 10:00'));
+    await ciclo(h('2026-11-30 10:00') + 250);
+    expect(central.falhas.map((f) => [f.tipo, f.data])).toEqual([
+      ['registroSemGravar', DATA],
+      ['registroSemGravar', '2026-11-30'],
+    ]);
+  });
+
+  it('o primeiro motor do processo que nasce de sementes com fatos: um reinicioNaGrade com a data', async () => {
+    const { central, ciclo } = montar(gradeL(), {
+      sementes: () => ({ fatos: [sinal('SRT-1', true, '10:00')], avisosEmitidos: [], manual: false }),
+    });
+    await ciclo(h('10:30'));
+    expect(central.falhas).toEqual([
+      {
+        tipo: 'reinicioNaGrade',
+        data: DATA,
+        detalhe: '10h30 — o playout voltou no meio da grade e retomou de onde parou',
+      },
+    ]);
+    // Os ciclos seguintes do mesmo motor não relatam de novo.
+    await ciclo(h('10:30') + 250);
+    expect(central.falhas).toHaveLength(1);
+  });
+
+  it('sementes sem fatos, sem sementes, ou o segundo motor do mesmo processo: nenhum reinicioNaGrade', async () => {
+    const semFatos = montar(gradeL(), { sementes: () => ({ fatos: [], avisosEmitidos: [], manual: false }) });
+    const nulas = montar(gradeL(), { sementes: () => null });
+    const ausentes = montar(gradeL());
+    const quebradas = montar(gradeL(), {
+      sementes: () => {
+        throw new Error('banco fora');
+      },
+    });
+    for (const caso of [semFatos, nulas, ausentes, quebradas]) {
+      await caso.ciclo(h('10:30'));
+      expect(caso.runtime.motor).not.toBeNull();
+      expect(caso.central.falhas).toEqual([]);
+    }
+
+    // A continuação da grade no mesmo processo: o motor do trecho novo nasce das sementes da data, que já têm os fatos
+    // do primeiro trecho. Não é um reinício.
+    let fatos: Fato[] = [];
+    const { runtime, fonte, central, ciclo } = montar(grade([gravado('a', 30, '14:00')]), {
+      sementes: () => ({ fatos, avisosEmitidos: [], manual: false }),
+    });
+    await ciclo(h('13:50'));
+    await ciclo(h('14:00'));
+    await ciclo(h('14:30'));
+    expect(runtime.motor).toBeNull();
+    fatos = [sinal('SRT-1', true, '14:10')];
+    fonte.grade = grade([gravado('b', 30, '16:00')]);
+    await ciclo(h('16:05'));
+    expect(runtime.motor!.fatos()).toEqual(fatos);
+    expect(central.falhas).toEqual([]);
   });
 });
 
@@ -1151,7 +1415,7 @@ describe('Runtime — sementes, fatos e avisos guardados', () => {
       portas: { vmix, gc: new GcFalso(), avisos: new AvisosFalsos() },
       vmix: new LeitorVmixFalso(vmix),
       criarDetector: (inputs: readonly string[], aoMudar: AoMudarSinal) => new DetectorFalso(inputs, aoMudar),
-      sinalDeVida: null,
+      central: null,
       log: { info: () => undefined, erro: () => undefined },
       sementes(data: string) {
         this.consultas.push(data);
@@ -1239,7 +1503,7 @@ describe('Runtime — sementes, fatos e avisos guardados', () => {
   });
 
   it('aoAcrescentarFatos que lança dentro do tick: o tick conclui e o ar segue', async () => {
-    const { runtime, vmix, sinalDeVida, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00'), gravado('B', 30)]), {
+    const { runtime, vmix, central, linhas, ciclo } = montar(grade([gravado('A', 30, '10:00'), gravado('B', 30)]), {
       aoAcrescentarFatos: () => {
         throw new Error('disco cheio');
       },
@@ -1254,8 +1518,8 @@ describe('Runtime — sementes, fatos e avisos guardados', () => {
     expect(linhas.filter((l) => l.includes('Gancho de fatos'))).toEqual(['erro: Gancho de fatos falhou: disco cheio']);
     // O tick das 10:00 aconteceu: sem A, B entra.
     expect(noAr(vmix.chamadas).slice(-1)).toEqual(['10:00:00 noAr carregado:B:item corte pos:0']);
-    await runtime.pulsar(h('10:00:01'));
-    expect(sinalDeVida.pulsos).toBe(1);
+    runtime.cuidarDoSinal(h('10:00:01'));
+    expect(central.sinal).toEqual([true]);
   });
 
   it('avisos passam por aoAvisar antes da porta; aoAvisar que lança não impede o aviso', async () => {
@@ -2190,23 +2454,25 @@ describe('Runtime — laços reais', () => {
     expect(leitor.leituras).toBe(leituras);
   });
 
-  it('iniciar: ciclo e leitura a cada 250 ms, pulso a cada 60 s; iniciar de novo não duplica; parar limpa tudo', async () => {
+  it('iniciar: ciclo e leitura a cada 250 ms, a saúde a cada 5 s; iniciar de novo não duplica; parar limpa tudo', async () => {
     jest.useFakeTimers({ now: h('09:00') });
     try {
-      const { runtime, fonte, sinalDeVida } = montar(null);
+      const { runtime, fonte, central } = montar(null);
       runtime.iniciar();
       runtime.iniciar();
       expect(jest.getTimerCount()).toBe(3);
       await jest.advanceTimersByTimeAsync(1_000);
       expect(fonte.chamadas).toBe(4);
+      expect(central.sinal).toEqual([]);
       await jest.advanceTimersByTimeAsync(59_000);
       expect(fonte.chamadas).toBe(240);
-      expect(sinalDeVida.pulsos).toBe(1);
+      // Um a cada 5 s, cada um logo depois de um ciclo concluído: saudável.
+      expect(central.sinal).toEqual(Array(12).fill(true));
       runtime.parar();
       expect(jest.getTimerCount()).toBe(0);
       await jest.advanceTimersByTimeAsync(120_000);
       expect(fonte.chamadas).toBe(240);
-      expect(sinalDeVida.pulsos).toBe(1);
+      expect(central.sinal).toHaveLength(12);
       // Depois de parar, iniciar volta a ligar os laços.
       runtime.iniciar();
       expect(jest.getTimerCount()).toBe(3);

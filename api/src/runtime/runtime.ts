@@ -1,3 +1,4 @@
+import { Falha, TipoFalha } from '../adaptadores/central-de-avisos';
 import { escreverNoLog, Registrador } from '../adaptadores/registrador';
 import { AoMudarSinal } from '../adaptadores/vmix/detector-de-sinal';
 import { EstadoVmix, LeituraDoVideo } from '../adaptadores/vmix/estado-vmix';
@@ -22,13 +23,18 @@ const INTERVALO_CICLO_MS = 250;
 const INTERVALO_LEITURA_MS = 250;
 /** O vigia do vMix (só com `vmix.reabrir`): um passo a cada 500 ms. */
 const INTERVALO_VIGIA_MS = 500;
-/** Sinal de vida externo: um pulso por minuto. */
-const INTERVALO_PULSO_MS = 60_000;
+/** A saúde do playout, que liga ou para o sinal de vida da central: vista a cada 5 s. */
+const INTERVALO_SAUDE_MS = 5_000;
 /**
- * O pulso só sai se o último ciclo concluído (sem motor) ou o último tick bem-sucedido (com motor) foi há no máximo
- * isto: um ciclo preso, ou um motor cujo tick lança, para o sinal de vida.
+ * Saudável: o último ciclo concluído (sem motor) ou o último tick bem-sucedido (com motor) foi há no máximo isto. Um
+ * ciclo preso, ou um motor cujo tick lança, para o sinal de vida.
  */
 const CICLO_RECENTE_MS = 10_000;
+/**
+ * O sinal suspenso por isto, seguidos, vira o relato "Playout travado". Não os 10 s do sinal: com o vMix mudo, cada
+ * chamada espera até 2 s, e um tick pode passar de 10 s sem o motor estar travado (aí o aviso é o "vMix fora do ar").
+ */
+const TRAVADO_APOS_MS = 60_000;
 /**
  * Por quanto tempo o `gravando` do último estado lido do vMix vale para a tela "No ar". Cerca de 3 vezes a leitura mais
  * lenta (~5,5 s, quando o detector espera um snapshot de uma live sem sinal): a leitura presa não pode apagar o "● REC"
@@ -60,6 +66,16 @@ export interface DetectorDoRuntime {
 }
 
 /**
+ * O que o runtime usa da central de avisos (`CentralDeAvisos`): nenhuma das duas espera a rede nem lança (mesmo assim,
+ * o runtime as chama dentro de `try`).
+ */
+export interface CentralDoRuntime {
+  /** Liga o sinal de vida se `saudavel` e parado; para se doente e ligado. */
+  manterSinal(saudavel: boolean): void;
+  relatarFalha(falha: Falha): void;
+}
+
+/**
  * Cada chamada a uma porta precisa terminar sozinha (os adaptadores têm timeout): o runtime nunca abandona um tick
  * em andamento, e um ciclo preso faz o sinal de vida parar, que é o alarme.
  */
@@ -76,7 +92,8 @@ export interface DependenciasRuntime {
   /** O vigia que reabre o vMix; `null` ou ausente: ninguém vigia. */
   vigia?: Pick<VigiaDoVmix, 'passo' | 'estado' | 'fimDaGrade'> | null;
   criarDetector(inputs: readonly string[], aoMudar: AoMudarSinal): DetectorDoRuntime;
-  sinalDeVida: { pulsar(): Promise<void> } | null;
+  /** A central de avisos: o sinal de vida e as falhas novas. `null` ou ausente: nenhum sinal, falhas só no log. */
+  central?: CentralDoRuntime | null;
   log: Registrador;
   /** Padrão: `TEMPOS_PADRAO`. */
   tempos?: Tempos;
@@ -98,7 +115,8 @@ const motivoDe = (erro: unknown): string => (erro instanceof Error ? erro.messag
 
 /**
  * Uma falha que se repete a cada volta de um laço (a cada 250 ms): vai para o log a primeira da sequência e a volta
- * ao normal, não cada uma.
+ * ao normal, não cada uma. Com `aoComecar`, a primeira da sequência também vai para ele, com a mesma linha do log (o
+ * relato à central: um por sequência, de novo só depois de uma volta). `aoComecar` não pode lançar.
  */
 class SequenciaDeFalhas {
   private emFalha = false;
@@ -107,12 +125,15 @@ class SequenciaDeFalhas {
     private readonly log: Registrador,
     private readonly textoDaFalha: (motivo: string) => string,
     private readonly textoDaVolta: string,
+    private readonly aoComecar?: (texto: string) => void,
   ) {}
 
   falhou(erro: unknown): void {
     if (this.emFalha) return;
     this.emFalha = true;
-    escreverNoLog(this.log, 'erro', this.textoDaFalha(motivoDe(erro)));
+    const texto = this.textoDaFalha(motivoDe(erro));
+    escreverNoLog(this.log, 'erro', texto);
+    this.aoComecar?.(texto);
   }
 
   passou(): void {
@@ -183,14 +204,15 @@ function mesmosInputs(a: readonly string[], b: readonly string[]): boolean {
 
 /**
  * Põe o motor para rodar: cria um `Motor` só para a grade em andamento (do preparo, 10 min antes do primeiro item, até
- * `encerrado`), dá os ticks, alimenta os sinais das lives, varre os inputs órfãos e pulsa o sinal de vida. Fora de
- * uma grade em andamento não chama o vMix nem o NTV-GC, nem lê o estado.
+ * `encerrado`), dá os ticks, alimenta os sinais das lives, varre os inputs órfãos, liga ou para o sinal de vida da
+ * central conforme a saúde do playout e relata a ela as falhas que se repetem. Fora de uma grade em andamento não chama
+ * o vMix nem o NTV-GC, nem lê o estado.
  *
  * Dois laços independentes: o ciclo do relógio (tick) e a leitura do vMix (estado e detector, que pode levar ~5,5 s
  * num snapshot: a espera do arquivo, o vMix e o ffmpeg), cada um sem se sobrepor a si mesmo; um nunca espera o
  * outro. Com `vigia` (a configuração tem `vmix.reabrir`), um terceiro laço, a cada 500 ms, o chama enquanto há motor
- * (`vigiar`): ele reabre o vMix quando ele cala, pela tarefa agendada. `ciclo`, `lerSinais`, `vigiar` e `pulsar` nunca
- * rejeitam.
+ * (`vigiar`): ele reabre o vMix quando ele cala, pela tarefa agendada. `ciclo`, `lerSinais` e `vigiar` nunca rejeitam;
+ * `cuidarDoSinal` nunca lança. Nenhum relato à central é esperado.
  */
 export class Runtime {
   private readonly fonte: FonteDeGrades;
@@ -198,7 +220,7 @@ export class Runtime {
   private readonly vmix: DependenciasRuntime['vmix'];
   private readonly vigia: DependenciasRuntime['vigia'];
   private readonly criarDetector: DependenciasRuntime['criarDetector'];
-  private readonly sinalDeVida: DependenciasRuntime['sinalDeVida'];
+  private readonly central: CentralDoRuntime | null;
   private readonly log: Registrador;
   private readonly _tempos: Tempos;
   private readonly _preparoMs: number;
@@ -221,8 +243,13 @@ export class Runtime {
   private varrendo = false;
   private ciclando = false;
   private lendo = false;
-  private pulsando = false;
   private ultimoCicloConcluido: Instante | null = null;
+  /** A primeira `cuidarDoSinal` doente da suspensão em curso; `null` com o playout saudável. */
+  private suspensoDesde: Instante | null = null;
+  /** A suspensão em curso já foi relatada como "Playout travado" (uma vez por suspensão). */
+  private travadoRelatado = false;
+  /** Um motor já nasceu neste processo: o motor seguinte (outra grade, ou outro trecho dela) não é um reinício. */
+  private motorJaCriado = false;
   /** O `gravando` do último estado do vMix lido por `lerSinais`, e quando; `null` antes da primeira leitura. */
   private ultimaGravacaoLida: { gravando: boolean; em: Instante } | null = null;
   private timers: NodeJS.Timeout[] = [];
@@ -232,6 +259,7 @@ export class Runtime {
   private readonly falhaLeitura: SequenciaDeFalhas;
   private readonly falhaDetector: SequenciaDeFalhas;
   private readonly pulsoSuspenso: SequenciaDeFalhas;
+  private readonly falhaDoSinal: SequenciaDeFalhas;
   private readonly falhaGanchoDeFatos: SequenciaDeFalhas;
   private readonly falhaGanchoDeAvisos: SequenciaDeFalhas;
   private readonly falhaVigia: SequenciaDeFalhas;
@@ -243,7 +271,7 @@ export class Runtime {
     this.vmix = deps.vmix;
     this.vigia = deps.vigia ?? null;
     this.criarDetector = deps.criarDetector;
-    this.sinalDeVida = deps.sinalDeVida;
+    this.central = deps.central ?? null;
     this.log = deps.log;
     this._tempos = deps.tempos ?? TEMPOS_PADRAO;
     this._preparoMs = deps.preparoMs ?? 600_000;
@@ -253,6 +281,12 @@ export class Runtime {
     this.aoAcrescentarFatos = deps.aoAcrescentarFatos?.bind(deps);
     this.aoAvisar = deps.aoAvisar?.bind(deps);
     this.relogio = deps.relogio ?? Date.now;
+    // As sequências que vão à central: a primeira falha de cada uma vira um relato, com a linha do log e a data da
+    // grade em andamento.
+    const relatarComo =
+      (tipo: TipoFalha) =>
+      (texto: string): void =>
+        this.relatar({ tipo, detalhe: texto, data: this.corrente?.data });
     this.falhaCiclo = new SequenciaDeFalhas(
       this.log,
       (motivo) => `Ciclo do relógio falhou: ${motivo}`,
@@ -272,26 +306,35 @@ export class Runtime {
       this.log,
       (motivo) => `Detector de sinal falhou: ${motivo}`,
       'Detector de sinal voltou a funcionar',
+      relatarComo('detectorComFalha'),
     );
     this.pulsoSuspenso = new SequenciaDeFalhas(
       this.log,
       (motivo) => `Sinal de vida suspenso: ${motivo} nos últimos ${CICLO_RECENTE_MS / 1000} s`,
       'Sinal de vida retomado',
     );
+    this.falhaDoSinal = new SequenciaDeFalhas(
+      this.log,
+      (motivo) => `Sinal de vida da central falhou: ${motivo}`,
+      'Sinal de vida da central voltou a funcionar',
+    );
     this.falhaGanchoDeFatos = new SequenciaDeFalhas(
       this.log,
       (motivo) => `Gancho de fatos falhou: ${motivo}`,
       'Gancho de fatos voltou a funcionar',
+      relatarComo('registroSemGravar'),
     );
     this.falhaGanchoDeAvisos = new SequenciaDeFalhas(
       this.log,
       (motivo) => `Gancho de avisos falhou: ${motivo}`,
       'Gancho de avisos voltou a funcionar',
+      relatarComo('registroSemGravar'),
     );
     this.falhaVigia = new SequenciaDeFalhas(
       this.log,
       (motivo) => `Vigia do vMix falhou: ${motivo}`,
       'Vigia do vMix voltou a funcionar',
+      relatarComo('vigiaComFalha'),
     );
     this.falhaVideoDaContingencia = new SequenciaDeFalhas(
       this.log,
@@ -476,28 +519,42 @@ export class Runtime {
   }
 
   /**
-   * Pulso do sinal de vida, só se o pulso anterior já terminou e, sem motor, o último ciclo concluído foi há no máximo
-   * 10 s; com motor, o último tick bem-sucedido (antes do primeiro, a criação do motor, que pode esperar até 5 s pela
-   * decisão de sinal das lives). Um ciclo que só capturou o erro do tick não conta.
+   * Diz à central se o playout está saudável, e ela liga ou para o sinal de vida. Saudável: sem motor, o último ciclo
+   * concluído foi há no máximo 10 s; com motor, o último tick bem-sucedido (antes do primeiro, a criação do motor, que
+   * pode esperar até 5 s pela decisão de sinal das lives). Um ciclo que só capturou o erro do tick não conta. Na
+   * partida, antes do primeiro ciclo, não diz nada (não conta como doente). Suspenso o sinal por 60 s seguidos
+   * (`TRAVADO_APOS_MS`), relata o playout travado, uma vez por suspensão. Sem central, não faz nada. Nunca lança.
    */
-  async pulsar(agora: Instante): Promise<void> {
-    const sinalDeVida = this.sinalDeVida;
-    if (!sinalDeVida || this.pulsando) return;
+  cuidarDoSinal(agora: Instante): void {
+    const central = this.central;
+    if (!central) return;
     const corrente = this.corrente;
     const referencia = corrente ? (corrente.ultimoTickOk ?? corrente.criadoEm) : this.ultimoCicloConcluido;
-    if (referencia === null || agora - referencia > CICLO_RECENTE_MS) {
-      this.pulsoSuspenso.falhou(corrente ? 'nenhum tick do motor bem-sucedido' : 'nenhum ciclo do relógio concluído');
+    if (referencia === null) return;
+    const saudavel = agora - referencia <= CICLO_RECENTE_MS;
+    try {
+      central.manterSinal(saudavel);
+      this.falhaDoSinal.passou();
+    } catch (erro) {
+      this.falhaDoSinal.falhou(erro);
+    }
+    if (saudavel) {
+      this.pulsoSuspenso.passou();
+      this.suspensoDesde = null;
+      this.travadoRelatado = false;
       return;
     }
-    this.pulsoSuspenso.passou();
-    this.pulsando = true;
-    try {
-      await sinalDeVida.pulsar();
-    } catch (erro) {
-      escreverNoLog(this.log, 'erro', `Sinal de vida falhou: ${motivoDe(erro)}`);
-    } finally {
-      this.pulsando = false;
-    }
+    const motivo = corrente ? 'nenhum tick do motor bem-sucedido' : 'nenhum ciclo do relógio concluído';
+    this.pulsoSuspenso.falhou(motivo);
+    this.suspensoDesde ??= agora;
+    if (this.travadoRelatado || agora - this.suspensoDesde < TRAVADO_APOS_MS) return;
+    this.travadoRelatado = true;
+    const detalhe = `${hora(agora)} — ${motivo} há ${Math.round((agora - referencia) / 1000)} s; o sinal de vida parou`;
+    this.relatar(
+      corrente
+        ? { tipo: 'playoutTravado', data: corrente.data, detalhe }
+        : { tipo: 'playoutTravadoSemGrade', detalhe },
+    );
   }
 
   /**
@@ -537,12 +594,12 @@ export class Runtime {
   }
 
   /**
-   * Laços reais: ciclo e leitura a cada 250 ms, o vigia (se há) a cada 500 ms, pulso a cada 60 s; não seguram o
-   * processo. Uma segunda chamada não faz nada.
+   * Laços reais: ciclo e leitura a cada 250 ms, o vigia (se há) a cada 500 ms, a saúde (o sinal de vida da central) a
+   * cada 5 s; não seguram o processo. Uma segunda chamada não faz nada.
    */
   iniciar(): void {
     if (this.timers.length > 0) return;
-    const laco = (intervaloMs: number, passo: () => Promise<void>): NodeJS.Timeout => {
+    const laco = (intervaloMs: number, passo: () => Promise<void> | void): NodeJS.Timeout => {
       const timer = setInterval(() => void passo(), intervaloMs);
       timer.unref();
       return timer;
@@ -551,11 +608,11 @@ export class Runtime {
       laco(INTERVALO_CICLO_MS, () => this.ciclo(Date.now())),
       laco(INTERVALO_LEITURA_MS, () => this.lerSinais(Date.now())),
       ...(this.vigia ? [laco(INTERVALO_VIGIA_MS, () => this.vigiar(Date.now()))] : []),
-      laco(INTERVALO_PULSO_MS, () => this.pulsar(Date.now())),
+      laco(INTERVALO_SAUDE_MS, () => this.cuidarDoSinal(Date.now())),
     ];
   }
 
-  /** Para os laços. Um ciclo, leitura, passo do vigia ou pulso em andamento termina sozinho. */
+  /** Para os laços. Um ciclo, leitura ou passo do vigia em andamento termina sozinho. */
   parar(): void {
     for (const timer of this.timers) clearInterval(timer);
     this.timers = [];
@@ -563,6 +620,7 @@ export class Runtime {
 
   /**
    * Motor da grade armada, se chegou o preparo e o trecho dela não encerrou; grade que o motor recusa encerra o trecho.
+   * O primeiro motor do processo que nasce de sementes com fatos é um reinício no meio da grade: vai para a central.
    */
   private criarMotor(agora: Instante): Corrente | null {
     const grade = this.fonte.gradeEm(agora);
@@ -570,10 +628,11 @@ export class Runtime {
     const inicio = inicioDaGrade(grade);
     if (agora < inicio - this._preparoMs) return null;
 
+    const sementes = this.lerSementes(grade.data);
     let motor: Motor;
     try {
       motor = new Motor(grade, this.portasDeAvisos(), this._tempos, {
-        sementes: this.lerSementes(grade.data),
+        sementes,
         aoAcrescentarFatos: (fatos) => this.entregarFatos(grade.data, fatos),
       });
     } catch (erro) {
@@ -592,6 +651,16 @@ export class Runtime {
     const detector = this.criarDetector(inputs, (input, presente, em) => motor.observarSinal(input, presente, em));
 
     escreverNoLog(this.log, 'info', `Grade de ${grade.data}: motor criado (primeiro item às ${hora(inicio)})`);
+    // Um trecho novo (ou a grade seguinte) no mesmo processo não é um reinício, mesmo com os fatos de antes nas
+    // sementes.
+    if (!this.motorJaCriado && (sementes?.fatos.length ?? 0) > 0) {
+      this.relatar({
+        tipo: 'reinicioNaGrade',
+        data: grade.data,
+        detalhe: `${hora(agora)} — o playout voltou no meio da grade e retomou de onde parou`,
+      });
+    }
+    this.motorJaCriado = true;
     // Pedidos de um motor anterior não valem para este; a varredura vem depois do primeiro tick.
     this.estadoDesconhecidoPedido = false;
     this.varreduraPedida = true;
@@ -619,6 +688,19 @@ export class Runtime {
       primeiraLeituraConcluida: false,
       posicaoDaContingencia: new PosicaoParada(),
     };
+  }
+
+  /**
+   * Uma falha para a central, sem esperar nada; sem central, só o log (que quem chama já escreveu). A central nunca
+   * lança, mas, se lançasse, o `try` não a deixa derrubar o laço, o tick ou o gancho que relatou.
+   */
+  private relatar(falha: Falha): void {
+    if (!this.central) return;
+    try {
+      this.central.relatarFalha(falha);
+    } catch (erro) {
+      escreverNoLog(this.log, 'erro', `Relato à central de avisos falhou: ${motivoDe(erro)}`);
+    }
   }
 
   /** As sementes da data; sem o gancho, `null` ou com o gancho lançando (vai para o log), o motor nasce sem elas. */
