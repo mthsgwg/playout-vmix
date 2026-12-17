@@ -13,7 +13,9 @@ import { CONFIG, DEPENDENCIAS, DependenciasServico, LACOS } from '../servico/dep
 import { motivoDe } from '../servico/erros';
 import { EventosService } from '../servico/eventos.service';
 import { Calendario, chaveDaTarefa, Tarefa, tarefasEm } from './agenda';
+import { ResultadoConferencia } from './conferencia';
 import { ConferenciaService } from './conferencia.service';
+import { textoDaConferencia } from './textos';
 
 /** De quanto em quanto tempo a agenda olha o relógio. A janela de cada tarefa (10 min) é bem maior que isto. */
 export const INTERVALO_DA_AGENDA_MS = 30_000;
@@ -22,9 +24,9 @@ export const INTERVALO_DA_AGENDA_MS = 30_000;
 const DIAS_A_FRENTE = 7;
 
 /**
- * A agenda do serviço: a conferência semanal da semana seguinte, a conferência 1 h antes de cada grade armada e o aviso
- * 1 h antes de uma grade que não está armada. Com os laços ligados, olha o relógio a cada 30 s; `rodar` é o que um olhar
- * faz (os testes chamam direto).
+ * A agenda do serviço: a conferência semanal da semana seguinte (um aviso só), a conferência 1 h antes de cada grade
+ * armada e o aviso 1 h antes de uma grade que não está armada. Com os laços ligados, olha o relógio a cada 30 s; `rodar`
+ * é o que um olhar faz (os testes chamam direto).
  *
  * Uma tarefa feita fica no registro como o evento `agenda` com a chave dela: nem um reinício a repete dentro da janela.
  * Ela só entra no registro depois de terminar, e não repete enquanto ainda roda. Feita, também fica na memória do
@@ -158,20 +160,48 @@ export class AgendaService implements OnModuleInit, BeforeApplicationShutdown {
 
   private async executar(tarefa: Tarefa, agora: Instante): Promise<void> {
     if (tarefa.tipo === 'semanal') {
-      for (const data of tarefa.datas) await this.conferir(data);
+      await this.avisarSemanal(tarefa, agora);
     } else if (tarefa.tipo === 'antes') {
-      await this.conferir(tarefa.data);
+      await this.conferir(tarefa.data, true);
     } else {
       await this.avisarNaoArmada(tarefa, agora);
     }
   }
 
-  /** A conferência com aviso. Se ela falha, o log diz e a tarefa segue: o que falhou não se refaz a cada 30 s. */
-  private async conferir(data: string): Promise<void> {
+  /**
+   * Confere a data (e grava o evento `conferencia` dela); `avisar` manda o resumo dela pelos avisos. Se ela falha, o log
+   * diz, a tarefa segue e o resultado é `null`: o que falhou não se refaz a cada 30 s.
+   */
+  private async conferir(data: string, avisar: boolean): Promise<ResultadoConferencia | null> {
     try {
-      await this.conferencia.conferir(data, { avisar: true });
+      return await this.conferencia.conferir(data, { avisar });
     } catch (erro) {
       escreverNoLog(this.dependencias.log, 'erro', `Agenda: a conferência de ${data} falhou (${motivoDe(erro)})`);
+      return null;
+    }
+  }
+
+  /**
+   * A conferência semanal num aviso só: confere cada data (sem avisar; cada uma grava o seu evento) e manda um aviso da
+   * semana, com o resumo das datas que têm problema, na ordem, separados por uma linha em branco. Sem problema em
+   * nenhuma, o aviso é `conferenciaOk`, com o resumo de todas. A data cuja conferência falha vai ao log e fica de fora;
+   * sem nenhuma conferida não há o que avisar.
+   */
+  private async avisarSemanal(tarefa: Extract<Tarefa, { tipo: 'semanal' }>, agora: Instante): Promise<void> {
+    const conferidas: ResultadoConferencia[] = [];
+    for (const data of tarefa.datas) {
+      const resultado = await this.conferir(data, false);
+      if (resultado !== null) conferidas.push(resultado);
+    }
+    if (conferidas.length === 0) return;
+    const comProblema = conferidas.filter((resultado) => resultado.problemas.length > 0);
+    const tipo = comProblema.length > 0 ? 'conferenciaSemanal' : 'conferenciaOk';
+    const texto = (comProblema.length > 0 ? comProblema : conferidas).map(textoDaConferencia).join('\n\n');
+    const chave = `conferencia:semanal:${agora}`;
+    try {
+      await this.dependencias.avisos.enviar({ chave, texto, em: agora, tipo }, dataDe(tarefa.em));
+    } catch (erro) {
+      escreverNoLog(this.dependencias.log, 'erro', `Agenda: o aviso ${chave} não saiu (${motivoDe(erro)})`);
     }
   }
 

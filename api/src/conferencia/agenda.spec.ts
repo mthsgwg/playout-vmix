@@ -6,7 +6,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Registrador } from '../adaptadores/registrador';
 import { GradeEntidade } from '../grades/grade.entity';
-import { instante } from '../grades/horarios';
+import { dataDe, instante } from '../grades/horarios';
 import { ModeloEntidade } from '../grades/modelo.entity';
 import { ItemDia, ItemModelo, ItemModeloGravado, Trecho } from '../grades/tipos';
 import { SistemaDeArquivos } from '../midia/arquivos';
@@ -21,7 +21,9 @@ import { AppDeTeste, criarAppDeTeste } from '../servico/testes/app-de-teste';
 import { criarRuntimeDeTeste } from '../servico/testes/runtime-de-teste';
 import { Calendario, chaveDaTarefa, tarefasEm } from './agenda';
 import { AgendaService, INTERVALO_DA_AGENDA_MS } from './agenda.service';
+import { ResultadoConferencia } from './conferencia';
 import { ConferenciaService } from './conferencia.service';
+import { textoDaConferencia } from './textos';
 
 const QUINTA = '2026-12-10';
 const SEXTA = '2026-12-11';
@@ -244,6 +246,15 @@ describe('agenda: o serviço', () => {
   const resumo = (eventos: Evento[]) =>
     eventos.map((e) => ({ data: e.data, tipo: e.tipo, chave: e.chave, texto: e.texto }));
   const textosDosAvisos = (): string[] => avisos.enviar.mock.calls.map(([aviso]) => aviso.texto);
+  /** A conferência de cada data com os problemas que o teste manda (as outras datas saem sem problema). */
+  const conferenciaCom =
+    (agora: Instante, problemasPorData: Record<string, string[]>) =>
+    async (data: string): Promise<ResultadoConferencia> => ({
+      data,
+      em: agora,
+      problemas: problemasPorData[data] ?? [],
+      observacoes: [],
+    });
 
   /** Espera a condição (uma consulta ao banco, por exemplo) valer, sem passar de 2 s. */
   async function ate(condicao: () => boolean | Promise<boolean>, limiteMs = 2000): Promise<void> {
@@ -264,35 +275,95 @@ describe('agenda: o serviço', () => {
   }
 
   describe('as tarefas', () => {
-    it('semanal manda um aviso por data', async () => {
+    it('a semanal confere cada data e manda um aviso só, com o texto das datas com problema', async () => {
+      const agora = em(SEXTA, '18:00:00');
       const servico = await subir(iso(SEXTA, '18:00:00'));
       // Sexta, sábado e domingo têm modelo; a sexta de hoje fica de fora, e a da semana seguinte (hoje + 7) entra.
       await servico.modelo(5);
       await servico.modelo(6);
       await servico.modelo(0);
-      await servico.rodarEm(em(SEXTA, '18:00:00'));
+      const conferir = jest
+        .spyOn(servico.conferencia, 'conferir')
+        .mockImplementation(
+          conferenciaCom(agora, { [SABADO]: ['o arquivo "D:\\jornal.mp4" não existe'], '2026-12-18': ['o vMix não responde'] }),
+        );
+      await servico.rodarEm(agora);
 
-      expect(textosDosAvisos()).toEqual([
-        expect.stringMatching(/^18h00 — conferência de sábado 12\/12: /),
-        expect.stringMatching(/^18h00 — conferência de domingo 13\/12: /),
-        expect.stringMatching(/^18h00 — conferência de sexta 18\/12: /),
+      // Cada data é conferida sem aviso; quem avisa é a semanal, uma vez.
+      expect(conferir.mock.calls).toEqual([
+        [SABADO, { avisar: false }],
+        [DOMINGO, { avisar: false }],
+        ['2026-12-18', { avisar: false }],
       ]);
-      expect(resumo(await servico.eventos()).map((e) => [e.data, e.tipo])).toEqual([
+      expect(avisos.enviar).toHaveBeenCalledTimes(1);
+      const [[aviso, data]] = avisos.enviar.mock.calls;
+      expect(aviso).toMatchObject({ tipo: 'conferenciaSemanal', chave: `conferencia:semanal:${agora}`, em: agora });
+      // As datas com problema, na ordem, separadas por uma linha em branco; a sem problema (domingo) fica de fora.
+      expect(aviso.texto).toBe(
+        '18h00 — conferência de sábado 12/12: 1 problema\n• o arquivo "D:\\jornal.mp4" não existe\n\n' +
+          '18h00 — conferência de sexta 18/12: 1 problema\n• o vMix não responde',
+      );
+      expect(aviso.texto).not.toContain('domingo');
+      expect(data).toBe(dataDe(agora));
+      expect(data).toBe(SEXTA);
+    });
+
+    it('sem problema em nenhuma data, um aviso conferenciaOk com o texto de todas', async () => {
+      const agora = em(SEXTA, '18:00:00');
+      const servico = await subir(iso(SEXTA, '18:00:00'));
+      await servico.modelo(6);
+      await servico.modelo(0);
+      jest.spyOn(servico.conferencia, 'conferir').mockImplementation(conferenciaCom(agora, {}));
+      await servico.rodarEm(agora);
+
+      expect(avisos.enviar.mock.calls).toEqual([
+        [
+          {
+            chave: `conferencia:semanal:${agora}`,
+            tipo: 'conferenciaOk',
+            texto: '18h00 — conferência de sábado 12/12: OK\n\n18h00 — conferência de domingo 13/12: OK',
+            em: agora,
+          },
+          SEXTA,
+        ],
+      ]);
+    });
+
+    it('cada data ainda grava o seu evento conferencia', async () => {
+      const agora = em(SEXTA, '18:00:00');
+      const servico = await subir(iso(SEXTA, '18:00:00'));
+      await servico.modelo(5);
+      await servico.modelo(6);
+      await servico.modelo(0);
+      await servico.rodarEm(agora);
+
+      const eventos = await servico.eventos();
+      expect(resumo(eventos).map((e) => [e.data, e.tipo])).toEqual([
         [SABADO, 'conferencia'],
         [DOMINGO, 'conferencia'],
         ['2026-12-18', 'conferencia'],
         [SEXTA, 'agenda'],
       ]);
-      expect((await servico.eventos()).at(-1)).toMatchObject({
+      expect(eventos.at(-1)).toMatchObject({
         data: SEXTA,
-        em: em(SEXTA, '18:00:00'),
+        em: agora,
         tipo: 'agenda',
         chave: 'agenda:semanal:2026-12-11',
         texto: 'tarefa agenda:semanal:2026-12-11 feita',
       });
+      // Sem grade, cada data sai com problema: o aviso único leva o mesmo resumo que cada evento guardou.
+      expect(avisos.enviar).toHaveBeenCalledTimes(1);
+      const [[aviso]] = avisos.enviar.mock.calls;
+      expect(aviso.tipo).toBe('conferenciaSemanal');
+      expect(aviso.texto).toBe(
+        eventos
+          .filter((e) => e.tipo === 'conferencia')
+          .map((e) => e.texto)
+          .join('\n\n'),
+      );
     });
 
-    it('semanal sem datas: nenhum aviso, e a tarefa fica feita', async () => {
+    it('a semanal sem nenhuma data não manda aviso, e a tarefa fica feita', async () => {
       const servico = await subir(iso(SEXTA, '18:00:00'));
       await servico.rodarEm(em(SEXTA, '18:00:00'));
       expect(avisos.enviar).not.toHaveBeenCalled();
@@ -466,7 +537,7 @@ describe('agenda: o serviço', () => {
   });
 
   describe('o que dá errado', () => {
-    it('conferência que falha vai para o log, as outras datas seguem e a tarefa fica feita', async () => {
+    it('a data cuja conferência lança vai ao log e as outras seguem no aviso', async () => {
       const servico = await subir(iso(SEXTA, '18:00:00'));
       await servico.modelo(6);
       await servico.modelo(0);
@@ -476,11 +547,39 @@ describe('agenda: o serviço', () => {
 
       expect(conferir.mock.calls.map(([data]) => data)).toEqual([SABADO, DOMINGO]);
       expect(linhasDoLog).toEqual([`Agenda: a conferência de ${SABADO} falhou (a conferência travou)`]);
+      expect(avisos.enviar).toHaveBeenCalledTimes(1);
       expect(textosDosAvisos()).toEqual([expect.stringMatching(/^18h00 — conferência de domingo 13\/12: /)]);
+      expect(textosDosAvisos()[0]).not.toContain('sábado');
       expect(resumo(await servico.eventos()).map((e) => [e.tipo, e.chave])).toEqual([
         ['conferencia', null],
         ['agenda', 'agenda:semanal:2026-12-11'],
       ]);
+    });
+
+    it('a semanal em que toda conferência lança não manda aviso, e a tarefa fica feita', async () => {
+      const servico = await subir(iso(SEXTA, '18:00:00'));
+      await servico.modelo(6);
+      await servico.modelo(0);
+      jest.spyOn(servico.conferencia, 'conferir').mockRejectedValue(new Error('a conferência travou'));
+      await servico.rodarEm(em(SEXTA, '18:00:00'));
+
+      expect(avisos.enviar).not.toHaveBeenCalled();
+      expect(linhasDoLog).toEqual([
+        `Agenda: a conferência de ${SABADO} falhou (a conferência travou)`,
+        `Agenda: a conferência de ${DOMINGO} falhou (a conferência travou)`,
+      ]);
+      expect(resumo(await servico.eventos()).map((e) => e.chave)).toEqual(['agenda:semanal:2026-12-11']);
+    });
+
+    it('o aviso da semanal que não sai vai para o log, e a tarefa fica feita', async () => {
+      const agora = em(SEXTA, '18:00:00');
+      const servico = await subir(iso(SEXTA, '18:00:00'));
+      await servico.modelo(6);
+      avisos.enviar.mockRejectedValueOnce(new Error('a fila não aceitou'));
+      await servico.rodarEm(agora);
+
+      expect(linhasDoLog).toEqual([`Agenda: o aviso conferencia:semanal:${agora} não saiu (a fila não aceitou)`]);
+      expect(resumo(await servico.eventos()).map((e) => e.chave)).toEqual([null, 'agenda:semanal:2026-12-11']);
     });
 
     it('aviso que não sai vai para o log, e a tarefa fica feita', async () => {
