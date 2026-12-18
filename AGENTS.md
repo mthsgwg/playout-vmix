@@ -1,32 +1,36 @@
 # NTV Playout: instruções para agentes
 
-## Consulte o vault antes de mexer
+## Consulte a central antes de mexer
 
 O que já se sabe sobre o **vMix** (API HTTP, estado em XML, inputs, transições, gravação, snapshots, saída SDI, processo
 no Windows, spikes) e sobre o **funcionamento deste sistema** (motor, runtime, vigia, rotas, telas, configuração,
-instalação, testes, decisões, pendências) está num vault do Obsidian, **fora deste repositório**:
+instalação, testes, decisões, pendências) está na central da FECAP (um vault do Obsidian, repositório
+`fundacaoecap/central`), **fora deste repositório**:
 
 ```
-../playout-vmix-vault/
+../central/
 ```
 
-- Comece por `../playout-vmix-vault/00 Início.md`, que é o índice.
-- Antes de mudar algo que fala com o vMix, leia as notas de `vMix/` e `Playout/Adaptador do vMix.md`.
-- Antes de mudar o vigia, o instalador ou uma regra decidida, leia `Playout/Vigia do vMix.md`,
-  `Playout/Instalação no Windows.md` e `Playout/Decisões.md`.
+- Comece por `../central/00 Início.md`, que é o índice.
+- A ficha deste sistema é `../central/NTV/Playout.md`: atualize-a quando mudar porta, máquina, rota entre sistemas,
+  variável de ambiente ou a forma de implantar.
+- Antes de mudar algo que fala com o vMix, leia as notas de `../central/NTV/vMix/` e
+  `../central/NTV/Playout/Adaptador do vMix.md`.
+- Antes de mudar o vigia, o instalador ou uma regra decidida, leia `../central/NTV/Playout/Vigia do vMix.md`,
+  `../central/NTV/Playout/Instalação no Windows.md` e `../central/NTV/Playout/Decisões.md`.
 
-## Mantenha o vault atualizado
+## Mantenha a central atualizada
 
 Quando descobrir algo novo sobre o vMix ou mudar o comportamento do sistema, atualize a nota correspondente no mesmo
-trabalho, seguindo `../playout-vmix-vault/Como manter este vault.md`:
+trabalho, seguindo `../central/Como manter esta central.md`:
 - status **confirmado**, **no código** ou **não verificado**;
 - fonte como caminho do repositório;
 - valores exatos;
 - `atualizado:` no frontmatter.
 
-O vault fica fora do git deste repositório: as mudanças nele não entram em commit.
+A central é outro repositório (`fundacaoecap/central`): as mudanças nela têm commit e push próprios, direto na `main`.
 
-Se o vault não existir na máquina, siga sem ele. A fonte da verdade é o código; os documentos de desenho e o relatório dos
+Se a central não existir na máquina, siga sem ela. A fonte da verdade é o código; os documentos de desenho e o relatório dos
 spikes estão em `docs/superpowers/`.
 
 ## Regras deste projeto
