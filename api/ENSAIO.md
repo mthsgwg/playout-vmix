@@ -427,7 +427,7 @@ interessa. Mande as anotações junto com o texto do log.
        item 2), mesmo cortando o vídeo da vez no meio. Anote o ponto em que o vídeo foi cortado.
     4. **O vMix dá a posição do vídeo da vez?** Com a lista no ar, abra `http://127.0.0.1:8088/api` no navegador,
        procure a linha `<input` da lista (`type="VideoList"`) e **copie-a inteira, com a lista no ar e com ela fora
-       do ar**: ela vai para o vault (`vMix/Estado XML.md`), junto com as suas anotações. Anote o `state`, a
+       do ar**: ela vai para a central (`NTV/vMix/Estado XML.md`), junto com as suas anotações. Anote o `state`, a
        `position` e a `duration` de cada uma: o
        desenho conta com `state="Running"` e com `position` e `duration` do **vídeo da vez**, em ms, a `position`
        voltando a zero a cada vídeo. Anote também se a lista **continua rodando fora do ar** ou pausa. Se o vMix não
