@@ -4,8 +4,9 @@
 
 O que já se sabe sobre o **vMix** (API HTTP, estado em XML, inputs, transições, gravação, snapshots, saída SDI, processo
 no Windows, spikes) e sobre o **funcionamento deste sistema** (motor, runtime, vigia, rotas, telas, configuração,
-instalação, testes, decisões, pendências) está na central da FECAP (um vault do Obsidian, repositório
-`fundacaoecap/central`), **fora deste repositório**:
+instalação, testes, decisões, pendências) está na **central da FECAP (documentação)**, um vault do Obsidian no
+repositório `fundacaoecap/central`, **fora deste repositório**. Não é a "central de avisos" (o serviço NTV Avisos, que o
+playout usa): "a central", neste arquivo, é sempre a documentação.
 
 ```
 ../central/
@@ -28,7 +29,8 @@ trabalho, seguindo `../central/Como manter esta central.md`:
 - valores exatos;
 - `atualizado:` no frontmatter.
 
-A central é outro repositório (`fundacaoecap/central`): as mudanças nela têm commit e push próprios, direto na `main`.
+A central é outro repositório (`fundacaoecap/central`): as mudanças nela têm commit e push próprios, direto na `main` (isso vale
+para o repositório da central, não para este).
 
 Se a central não existir na máquina, siga sem ela. A fonte da verdade é o código; os documentos de desenho e o relatório dos
 spikes estão em `docs/superpowers/`.
